@@ -7,6 +7,15 @@ from typing import Any
 from clipforge.config import Settings, get_settings
 from clipforge.pipeline.common import run_command, video_info
 
+YTDLP_FORMAT_SELECTOR = "/".join(
+    [
+        "bestvideo*[height<=1080]+bestaudio",
+        "best[height<=1080]",
+        "bestvideo*+bestaudio",
+        "best",
+    ]
+)
+
 
 def validate_video_file(path: Path, settings: Settings) -> dict[str, Any]:
     duration, width, height, has_audio = video_info(path)
@@ -60,7 +69,7 @@ def ingest_url(url: str, job_dir: Path, title: str) -> dict[str, Any]:
         "--convert-subs",
         "srt",
         "-f",
-        "best[ext=mp4][height<=1080]/best[height<=1080]/best",
+        YTDLP_FORMAT_SELECTOR,
         "--merge-output-format",
         "mp4",
         "-o",
