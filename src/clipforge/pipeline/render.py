@@ -57,7 +57,7 @@ def _render_line_segment(
 
     concat_inputs = "".join(trim_labels)
     filters.append(f"{concat_inputs}concat=n={len(shot_ids)}:v=1:a=0[cat]")
-    pad_filter = f",tpad=stop_mode=clone:stop={GAP_SECONDS:.2f}" if pad_end else ""
+    pad_filter = f",tpad=stop_mode=clone:stop_duration={GAP_SECONDS:.2f}" if pad_end else ""
     filters.append(
         f"[cat]setpts=PTS/{speed_ratio:.6f},scale=1080:-2:flags=lanczos,fps=30,"
         f"format=yuv420p{pad_filter}[vout]"
