@@ -11,7 +11,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-打开 <http://localhost:8000>。配置 `WEB_AUTH_USER` 与 `WEB_AUTH_PASS` 后会启用 HTTP Basic Auth。
+打开 <http://localhost:8000>。配置 `WEB_AUTH_USER` 与 `WEB_AUTH_PASS` 后会启用 HTTP Basic Auth。Compose 默认只绑定 `127.0.0.1`；远程访问请放在 HTTPS 反向代理之后，或使用 SSH 端口转发，避免 Basic Auth 凭据走明文 HTTP。
 
 ## 本地开发（无需外部 API Key）
 
