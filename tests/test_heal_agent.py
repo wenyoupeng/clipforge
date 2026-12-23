@@ -67,6 +67,33 @@ def test_heal_agent_replaces_short_fallback_shot_instead_of_oscillating() -> Non
     assert len(update_rounds) == 1
 
 
+def test_heal_agent_combines_two_short_shots_before_shortening_narration() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "短镜头组合测试")
+    shots = make_shots(count=2, duration=1.0)
+    storyboard = make_storyboard(text="字" * 30, shot_ids=["S01"], audio_duration=3.0)
+    agent = HealingAgent(job_id, storyboard, shots, fake_regenerate)
+
+    report = agent.heal(max_rounds=2)
+
+    assert report.green is True
+    assert len(storyboard.lines[0].shot_ids) == 2
+    assert len(storyboard.lines[0].text) < 30
+
+
+def test_heal_agent_does_not_swap_short_narration_onto_impossible_short_shot() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "短音频镜头测试")
+    shots = make_shots(count=2, duration=3.0)
+    shots[1] = shots[1].model_copy(update={"duration": 1.0, "end": shots[1].start + 1.0})
+    storyboard = make_storyboard(text="字" * 12, shot_ids=["S01"], audio_duration=1.0)
+    agent = HealingAgent(job_id, storyboard, shots, fake_regenerate)
+
+    report = agent.heal(max_rounds=2)
+
+    assert report.green is True
+    assert storyboard.lines[0].shot_ids == ["S01"]
+    assert (storyboard.lines[0].audio_duration or 0) >= 1.2
+
+
 def test_heal_agent_rejects_text_card_tool_update() -> None:
     job_id = create_job("upload", "/tmp/a.mp4", "工具测试")
     shots = make_shots(count=2)

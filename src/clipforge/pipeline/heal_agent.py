@@ -12,6 +12,7 @@ from clipforge.pipeline.tts import synthesize_line
 from clipforge.pipeline.validator import (
     GREEN_MAX_RATIO,
     GREEN_MIN_RATIO,
+    MIN_AUDIO_SECONDS,
     validate_storyboard_timing,
 )
 from clipforge.schemas import (
@@ -185,39 +186,92 @@ class HealingAgent:
                 continue
 
             speed_out_of_range = not GREEN_MIN_RATIO <= line_report.speed_ratio <= GREEN_MAX_RATIO
+            audio_duration = float(line.audio_duration or 0)
             if speed_out_of_range:
-                best_shot_ids = self._best_green_shot_ids(line, available)
+                best_shot_ids = None
+                if audio_duration >= MIN_AUDIO_SECONDS:
+                    best_shot_ids = self._best_green_shot_ids(line, available)
                 if best_shot_ids is not None:
                     self.update_line_shots(line.id, best_shot_ids, round_num)
-                elif line_report.speed_ratio < GREEN_MIN_RATIO:
-                    shortened = self._shortened_text_for_ratio(line, line_report.visual_duration)
+                    continue
+
+                visual_duration = self._move_to_feasible_shots(line, available, round_num)
+                if visual_duration is None:
+                    visual_duration = line_report.visual_duration
+                if line_report.speed_ratio < GREEN_MIN_RATIO:
+                    shortened = self._shortened_text_for_ratio(line, visual_duration)
                     if shortened != line.text:
                         self.rewrite_line(line.id, shortened, round_num)
                 else:
-                    new_text = self._extended_text(line, line_report.visual_duration)
+                    new_text = self._extended_text(line, visual_duration)
                     self.rewrite_line(line.id, new_text, round_num)
-            elif (line.audio_duration or 0) < 1.2:
-                self.rewrite_line(line.id, line.text.rstrip("。") + "，日常用着更省心。", round_num)
+            elif audio_duration < MIN_AUDIO_SECONDS:
+                visual_duration = self._move_to_feasible_shots(line, available, round_num)
+                if visual_duration is None:
+                    visual_duration = line_report.visual_duration
+                new_text = self._extended_text(line, visual_duration)
+                self.rewrite_line(line.id, new_text, round_num)
+
+    def _move_to_feasible_shots(
+        self, line: Line, available: list[str], round_num: int
+    ) -> float | None:
+        shot_ids = self._best_feasible_shot_ids(line, available)
+        if shot_ids is None:
+            return None
+        if Counter(shot_ids) != Counter(line.shot_ids):
+            self.update_line_shots(line.id, shot_ids, round_num)
+        return self._visual_duration(shot_ids)
+
+    def _visual_duration(self, shot_ids: list[str]) -> float:
+        durations = {shot.id: shot.duration for shot in self.shots}
+        return sum(durations[shot_id] for shot_id in shot_ids)
+
+    @staticmethod
+    def _shot_options(available: list[str]) -> list[list[str]]:
+        options = [[shot_id] for shot_id in available]
+        for index, first in enumerate(available):
+            options.extend([first, second] for second in available[index:])
+        return options
+
+    @staticmethod
+    def _change_count(line: Line, shot_ids: list[str]) -> int:
+        candidate_counts = Counter(shot_ids)
+        current_counts = Counter(line.shot_ids)
+        return sum((candidate_counts - current_counts).values()) + sum(
+            (current_counts - candidate_counts).values()
+        )
 
     def _best_green_shot_ids(self, line: Line, available: list[str]) -> list[str] | None:
         audio_duration = float(line.audio_duration or 0)
         if audio_duration <= 0:
             return None
-        durations = {shot.id: shot.duration for shot in self.shots}
         candidates: list[tuple[int, int, float, list[str]]] = []
-        shot_options = [[first] for first in available]
-        shot_options.extend([first, second] for first in available for second in available)
-        for shot_ids in shot_options:
-            visual = sum(durations[shot_id] for shot_id in shot_ids)
+        for shot_ids in self._shot_options(available):
+            visual = self._visual_duration(shot_ids)
             ratio = visual / audio_duration
             if GREEN_MIN_RATIO <= ratio <= GREEN_MAX_RATIO:
                 duplicate_count = len(shot_ids) - len(set(shot_ids))
-                candidate_counts = Counter(shot_ids)
-                current_counts = Counter(line.shot_ids)
-                changes = sum((candidate_counts - current_counts).values()) + sum(
-                    (current_counts - candidate_counts).values()
-                )
+                changes = self._change_count(line, shot_ids)
                 candidates.append((duplicate_count, changes, abs(ratio - 1.05), list(shot_ids)))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        return candidates[0][3]
+
+    def _best_feasible_shot_ids(self, line: Line, available: list[str]) -> list[str] | None:
+        current_visual = self._visual_duration(
+            [shot_id for shot_id in line.shot_ids if shot_id in available]
+        )
+        candidates: list[tuple[int, int, float, list[str]]] = []
+        for shot_ids in self._shot_options(available):
+            visual = self._visual_duration(shot_ids)
+            if visual / MIN_AUDIO_SECONDS < GREEN_MIN_RATIO:
+                continue
+            duplicate_count = len(shot_ids) - len(set(shot_ids))
+            changes = self._change_count(line, shot_ids)
+            candidates.append(
+                (duplicate_count, changes, abs(visual - current_visual), list(shot_ids))
+            )
         if not candidates:
             return None
         candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
@@ -228,23 +282,25 @@ class HealingAgent:
         plain = line.text.rstrip("。！？")
         audio_duration = max(float(line.audio_duration or 0), 0.1)
         chars_per_second = max(1.0, len(plain) / audio_duration)
-        target_audio = visual_duration / 1.05
-        target_chars = max(len(plain) + 1, round(target_audio * chars_per_second))
-        needed = target_chars - len(plain)
+        target_audio = max(MIN_AUDIO_SECONDS, visual_duration / 1.05)
+        target_chars = max(len(plain) + 2, round(target_audio * chars_per_second))
+        extension_len = target_chars - len(plain) - 1
         filler = "用起来也更安心，关键时候真的能省不少事"
-        repeated = (filler * (needed // len(filler) + 1))[:needed]
-        return plain + "，" + repeated.rstrip("，、；：") + "。"
+        repeated = (filler * (extension_len // len(filler) + 1))[:extension_len]
+        extension = ("，" + repeated)[:extension_len]
+        return plain + extension + "。"
 
     @staticmethod
     def _shortened_text_for_ratio(line: Line, visual_duration: float) -> str:
         plain = line.text.rstrip("。！？")
         audio_duration = max(float(line.audio_duration or 0), 0.1)
         chars_per_second = max(1.0, len(plain) / audio_duration)
-        target_audio = visual_duration / 1.05
+        target_audio = max(MIN_AUDIO_SECONDS, visual_duration / 1.05)
         target = max(8, round(target_audio * chars_per_second))
         if target >= len(plain):
             return line.text
-        return plain[:target].rstrip("，、；：") + "。"
+        body = plain[: max(1, target - 1)].rstrip("，、；：")
+        return body + "。"
 
 
 def default_regenerate_callback(job_dir: Path) -> RegenerateCallback:
