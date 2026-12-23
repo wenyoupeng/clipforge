@@ -174,7 +174,9 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     @app.post("/jobs/{job_id}/render")
     async def request_render(request: Request, job_id: str) -> RedirectResponse:
         job = require_job(job_id)
-        if str(job["status"]) not in {"WAIT_REVIEW", "RENDERED", "FAILED"}:
+        status = str(job["status"])
+        can_retry_render = status == "FAILED" and job.get("failed_step") == "RENDERING"
+        if status not in {"WAIT_REVIEW", "RENDERED"} and not can_retry_render:
             raise HTTPException(status_code=409, detail="任务尚未进入人工审片阶段")
         update_job_status(job_id, "RENDERING")
         worker(request).submit(job_id)

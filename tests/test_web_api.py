@@ -140,6 +140,15 @@ def test_update_line_shots_rejects_text_card() -> None:
         assert response.status_code == 400
 
 
+def test_render_rejected_for_non_render_failure() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "提前渲染")
+    update_job_status(job_id, "FAILED", failed_step="INGESTED", error_message="bad input")
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(f"/jobs/{job_id}/render", follow_redirects=False)
+        assert response.status_code == 409
+
+
 def test_review_edit_rejected_before_wait_review() -> None:
     job_id = create_job("upload", "/tmp/a.mp4", "提前编辑")
     app = create_app(autostart_worker=False)
