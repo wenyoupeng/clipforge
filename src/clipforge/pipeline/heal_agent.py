@@ -246,6 +246,7 @@ class HealingAgent:
 
         for shot_id in available:
             yield from emit([shot_id])
+            yield from emit([shot_id, shot_id])
 
         current_ids = list(
             dict.fromkeys(shot_id for shot_id in line.shot_ids if shot_id in available)
@@ -268,6 +269,42 @@ class HealingAgent:
             (current_counts - candidate_counts).values()
         )
 
+    def _closest_green_pair_shot_ids(
+        self, line: Line, available: list[str], audio_duration: float
+    ) -> list[str] | None:
+        durations = {shot.id: shot.duration for shot in self.shots}
+        entries: list[tuple[float, str]] = []
+        for shot_id in available:
+            entries.append((durations[shot_id], shot_id))
+        entries.sort(key=lambda item: (item[0], item[1]))
+
+        current_counts = Counter(line.shot_ids)
+        target_visual = audio_duration * 1.05
+        min_visual = audio_duration * GREEN_MIN_RATIO
+        max_visual = audio_duration * GREEN_MAX_RATIO
+        best: tuple[int, int, float, list[str]] | None = None
+        left = 0
+        right = len(entries) - 1
+        while left < right:
+            first_duration, first_id = entries[left]
+            second_duration, second_id = entries[right]
+            visual = first_duration + second_duration
+            if min_visual <= visual <= max_visual:
+                shot_ids = [first_id, second_id]
+                candidate = (
+                    len(shot_ids) - len(set(shot_ids)),
+                    self._change_count(current_counts, shot_ids),
+                    abs(visual / audio_duration - 1.05),
+                    shot_ids,
+                )
+                if best is None or candidate < best:
+                    best = candidate
+            if visual < target_visual:
+                left += 1
+            else:
+                right -= 1
+        return best[3] if best is not None else None
+
     def _best_green_shot_ids(self, line: Line, available: list[str]) -> list[str] | None:
         audio_duration = float(line.audio_duration or 0)
         if audio_duration <= 0:
@@ -275,7 +312,9 @@ class HealingAgent:
         durations = {shot.id: shot.duration for shot in self.shots}
         current_counts = Counter(line.shot_ids)
         best: tuple[int, int, float, list[str]] | None = None
-        for shot_ids in self._shot_options(line, available):
+
+        def consider(shot_ids: list[str]) -> None:
+            nonlocal best
             visual = self._visual_duration(shot_ids, durations)
             ratio = visual / audio_duration
             if GREEN_MIN_RATIO <= ratio <= GREEN_MAX_RATIO:
@@ -287,6 +326,12 @@ class HealingAgent:
                 )
                 if best is None or candidate < best:
                     best = candidate
+
+        for shot_ids in self._shot_options(line, available):
+            consider(shot_ids)
+        pair_shot_ids = self._closest_green_pair_shot_ids(line, available, audio_duration)
+        if pair_shot_ids is not None:
+            consider(pair_shot_ids)
         return best[3] if best is not None else None
 
     def _best_feasible_shot_ids(self, line: Line, available: list[str]) -> list[str] | None:

@@ -96,6 +96,24 @@ def test_heal_agent_does_not_swap_short_narration_onto_impossible_short_shot() -
     assert (storyboard.lines[0].audio_duration or 0) >= 1.2
 
 
+def test_heal_agent_can_preserve_text_with_two_unassigned_mid_length_shots() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "双中镜头保文案测试")
+    shots = make_shots(count=3, duration=1.0)
+    for index in (1, 2):
+        shots[index] = shots[index].model_copy(
+            update={"duration": 2.0, "end": shots[index].start + 2.0}
+        )
+    original_text = "字" * 40
+    storyboard = make_storyboard(text=original_text, shot_ids=["S01"], audio_duration=4.0)
+    agent = HealingAgent(job_id, storyboard, shots, fake_regenerate)
+
+    report = agent.heal(max_rounds=2)
+
+    assert report.green is True
+    assert storyboard.lines[0].shot_ids == ["S02", "S03"]
+    assert storyboard.lines[0].text == original_text
+
+
 def test_heal_agent_handles_hundreds_of_shots_quickly() -> None:
     job_id = create_job("upload", "/tmp/a.mp4", "大量镜头性能测试")
     shots = make_shots(count=300, duration=1.0)
