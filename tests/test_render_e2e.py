@@ -116,6 +116,19 @@ def test_subtitle_chunks_preserve_highlight_keywords() -> None:
     assert "".join(chunks) == text
 
 
+def test_multiline_narration_uses_ass_line_breaks(tmp_path) -> None:
+    from clipforge.pipeline.render import write_subtitles
+    from tests.conftest import make_storyboard
+
+    target = tmp_path / "subtitles.ass"
+    write_subtitles(make_storyboard(text="第一行\n第二行"), target)
+
+    lines = target.read_text(encoding="utf-8").splitlines()
+    events = [line for line in lines if line.startswith("Dialogue:")]
+    assert len(events) == 1
+    assert r"\N" in events[0]
+
+
 def test_full_mock_pipeline_with_real_ffmpeg_render(tmp_path) -> None:
     source = tmp_path / "source.mp4"
     make_input_video(source)

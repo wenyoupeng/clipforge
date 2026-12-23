@@ -117,7 +117,9 @@ def make_hook_overlay(storyboard: Storyboard, target: Path) -> None:
 
 
 def _ass_escape(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("{", r"\{").replace("}", r"\}")
+    escaped = text.replace("\\", "\\\\")
+    escaped = escaped.replace("\r\n", r"\N").replace("\n", r"\N").replace("\r", r"\N")
+    return escaped.replace("{", r"\{").replace("}", r"\}")
 
 
 def _highlight_text(text: str, keywords: list[str]) -> str:
