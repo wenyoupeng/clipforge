@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -181,22 +182,46 @@ class HealingAgent:
 
             if has_invalid_reference:
                 self.update_line_shots(line.id, [available[0]], round_num)
-            elif line_report.speed_ratio < GREEN_MIN_RATIO:
-                candidates = [shot_id for shot_id in available if shot_id not in line.shot_ids]
-                if len(line.shot_ids) < 2 and candidates:
-                    self.update_line_shots(line.id, [*line.shot_ids, candidates[0]], round_num)
-                else:
-                    shortened = self._shortened_text(line.text)
+                continue
+
+            speed_out_of_range = not GREEN_MIN_RATIO <= line_report.speed_ratio <= GREEN_MAX_RATIO
+            if speed_out_of_range:
+                best_shot_ids = self._best_green_shot_ids(line, available)
+                if best_shot_ids is not None:
+                    self.update_line_shots(line.id, best_shot_ids, round_num)
+                elif line_report.speed_ratio < GREEN_MIN_RATIO:
+                    shortened = self._shortened_text_for_ratio(line, line_report.visual_duration)
                     if shortened != line.text:
                         self.rewrite_line(line.id, shortened, round_num)
-            elif line_report.speed_ratio > GREEN_MAX_RATIO:
-                if len(line.shot_ids) > 1:
-                    self.update_line_shots(line.id, line.shot_ids[:1], round_num)
                 else:
                     new_text = self._extended_text(line, line_report.visual_duration)
                     self.rewrite_line(line.id, new_text, round_num)
             elif (line.audio_duration or 0) < 1.2:
                 self.rewrite_line(line.id, line.text.rstrip("。") + "，日常用着更省心。", round_num)
+
+    def _best_green_shot_ids(self, line: Line, available: list[str]) -> list[str] | None:
+        audio_duration = float(line.audio_duration or 0)
+        if audio_duration <= 0:
+            return None
+        durations = {shot.id: shot.duration for shot in self.shots}
+        candidates: list[tuple[int, int, float, list[str]]] = []
+        shot_options = [[first] for first in available]
+        shot_options.extend([first, second] for first in available for second in available)
+        for shot_ids in shot_options:
+            visual = sum(durations[shot_id] for shot_id in shot_ids)
+            ratio = visual / audio_duration
+            if GREEN_MIN_RATIO <= ratio <= GREEN_MAX_RATIO:
+                duplicate_count = len(shot_ids) - len(set(shot_ids))
+                candidate_counts = Counter(shot_ids)
+                current_counts = Counter(line.shot_ids)
+                changes = sum((candidate_counts - current_counts).values()) + sum(
+                    (current_counts - candidate_counts).values()
+                )
+                candidates.append((duplicate_count, changes, abs(ratio - 1.05), list(shot_ids)))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        return candidates[0][3]
 
     @staticmethod
     def _extended_text(line: Line, visual_duration: float) -> str:
@@ -211,11 +236,14 @@ class HealingAgent:
         return plain + "，" + repeated.rstrip("，、；：") + "。"
 
     @staticmethod
-    def _shortened_text(text: str) -> str:
-        plain = text.rstrip("。！？")
-        target = max(8, int(len(plain) * 0.72))
+    def _shortened_text_for_ratio(line: Line, visual_duration: float) -> str:
+        plain = line.text.rstrip("。！？")
+        audio_duration = max(float(line.audio_duration or 0), 0.1)
+        chars_per_second = max(1.0, len(plain) / audio_duration)
+        target_audio = visual_duration / 1.05
+        target = max(8, round(target_audio * chars_per_second))
         if target >= len(plain):
-            return text
+            return line.text
         return plain[:target].rstrip("，、；：") + "。"
 
 

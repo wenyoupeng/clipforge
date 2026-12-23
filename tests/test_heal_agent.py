@@ -47,6 +47,26 @@ def test_heal_agent_can_rewrite_and_regenerate_long_visual_line() -> None:
     assert any(log["tool_name"] == "rewrite_line" for log in list_agent_logs(job_id))
 
 
+def test_heal_agent_replaces_short_fallback_shot_instead_of_oscillating() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "兜底镜头自愈测试")
+    shots = make_shots(count=5, duration=3.0)
+    shots[4] = shots[4].model_copy(update={"duration": 1.0, "end": shots[4].start + 1.0})
+    storyboard = make_storyboard(shot_ids=["S05"], audio_duration=3.0)
+    agent = HealingAgent(job_id, storyboard, shots, fake_regenerate)
+
+    report = agent.heal(max_rounds=2)
+
+    assert report.green is True
+    assert storyboard.lines[0].shot_ids == ["S01"]
+    assert storyboard.lines[0].text != ""
+    update_rounds = [
+        log["round_num"]
+        for log in list_agent_logs(job_id)
+        if log["tool_name"] == "update_line_shots"
+    ]
+    assert len(update_rounds) == 1
+
+
 def test_heal_agent_rejects_text_card_tool_update() -> None:
     job_id = create_job("upload", "/tmp/a.mp4", "工具测试")
     shots = make_shots(count=2)
