@@ -1,0 +1,119 @@
+from fastapi.testclient import TestClient
+
+from clipforge.db import create_job
+from clipforge.web.app import create_app
+
+
+def test_index_and_job_submission_api() -> None:
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "贴链接入库" in response.text
+        assert "上传 MP4" in response.text
+
+        created = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "网页测试"},
+            follow_redirects=False,
+        )
+        assert created.status_code == 303
+
+        jobs = client.get("/api/jobs")
+        assert jobs.status_code == 200
+        payload = jobs.json()
+        assert payload[0]["title"] == "网页测试"
+        assert payload[0]["status"] == "QUEUED"
+
+
+def test_review_page_handles_incomplete_job() -> None:
+    create_job("url", "https://example.com/a", "未完成")
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        jobs = client.get("/api/jobs").json()
+        response = client.get(f"/jobs/{jobs[0]['id']}")
+        assert response.status_code == 200
+        assert "分镜尚未生成" in response.text
+
+
+def test_review_page_renders_storyboard_and_shots() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "完整审片")
+    from clipforge.config import get_settings
+    from clipforge.schemas import dump_shots, dump_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get(f"/jobs/{job_id}")
+        assert response.status_code == 200
+        assert "一键换镜" in response.text
+        assert "单句重配" in response.text
+        assert "倍速 1.0" in response.text
+
+
+def test_update_line_shots_endpoint() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "换镜测试")
+    from clipforge.config import get_settings
+    from clipforge.schemas import dump_shots, dump_storyboard, load_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/jobs/{job_id}/lines/L01/shots",
+            data={"shot_ids": ["S01", "S02"]},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+    updated = load_storyboard(job_dir / "storyboard.json")
+    assert updated.lines[0].shot_ids == ["S01", "S02"]
+
+
+def test_regenerate_line_tts_endpoint() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "重配测试")
+    from clipforge.config import get_settings
+    from clipforge.schemas import dump_shots, dump_storyboard, load_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/jobs/{job_id}/lines/L01/tts",
+            data={"text": "这是一句重新生成的口播。"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+    updated = load_storyboard(job_dir / "storyboard.json")
+    assert updated.lines[0].text == "这是一句重新生成的口播。"
+    assert (job_dir / "audio" / "L01.mp3").exists()
+    assert (updated.lines[0].audio_duration or 0) >= 1.2
+
+
+def test_basic_auth_when_configured(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "auth-data"))
+    monkeypatch.setenv("ASSETS_DIR", str(tmp_path / "auth-assets"))
+    monkeypatch.setenv("WEB_AUTH_USER", "u")
+    monkeypatch.setenv("WEB_AUTH_PASS", "p")
+    from clipforge.config import reset_settings_cache
+
+    reset_settings_cache()
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        assert client.get("/").status_code == 401
+        assert client.get("/", auth=("u", "p")).status_code == 200
+    reset_settings_cache()

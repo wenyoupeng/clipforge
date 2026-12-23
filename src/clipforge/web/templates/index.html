@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClipForge 任务台</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif; }
+    body { margin: 0; background: #111318; color: #f4f5f7; }
+    main { max-width: 1180px; margin: 0 auto; padding: 28px; }
+    .card { background: #1b1e26; border: 1px solid #303643; border-radius: 14px; padding: 20px; margin-bottom: 20px; }
+    input { background: #111318; color: #fff; border: 1px solid #404755; border-radius: 8px; padding: 10px; min-width: 280px; }
+    button, .button { background: #ffd23f; border: 0; color: #171717; border-radius: 8px; padding: 10px 16px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 12px; border-bottom: 1px solid #303643; text-align: left; vertical-align: top; }
+    .badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #343a46; font-size: 12px; }
+    .WAIT_REVIEW { background: #275d38; } .FAILED { background: #7e2d35; } .RENDERED { background: #245c86; }
+    .error { color: #ff9aa4; white-space: pre-wrap; max-width: 360px; }
+    form.inline { display: inline; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>ClipForge 任务台</h1>
+
+  <section class="card">
+    <h2>新建任务</h2>
+    <form method="post" action="/jobs/url">
+      <input name="video_url" type="url" placeholder="海外产品视频链接" required>
+      <input name="title" placeholder="标题备注（可选）">
+      <button type="submit">贴链接入库</button>
+    </form>
+    <hr style="border-color:#303643;margin:18px 0">
+    <form method="post" action="/jobs/upload" enctype="multipart/form-data">
+      <input name="file" type="file" accept="video/mp4" required>
+      <input name="title" placeholder="标题备注（可选）">
+      <button type="submit">上传 MP4</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>任务列表</h2>
+    <table>
+      <thead><tr><th>任务</th><th>状态</th><th>更新时间</th><th>报错</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr>
+          <td><strong>{{ job.title }}</strong><br><small>{{ job.id }}</small></td>
+          <td><span class="badge {{ job.status }}">{{ job.status }}</span></td>
+          <td>{{ job.updated_at }}</td>
+          <td>
+            {% if job.error_message %}
+            <details class="error"><summary>{{ job.failed_step }} 失败</summary>{{ job.error_message }}</details>
+            {% endif %}
+          </td>
+          <td>
+            <a class="button" href="/jobs/{{ job.id }}">审片</a>
+            {% if job.status == 'FAILED' %}
+            <form class="inline" method="post" action="/jobs/{{ job.id }}/retry"><button>从失败步重试</button></form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

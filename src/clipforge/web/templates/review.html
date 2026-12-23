@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClipForge 审片 {{ job_id }}</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif; }
+    body { margin: 0; background: #111318; color: #f4f5f7; }
+    header { padding: 18px 28px; background: #1b1e26; border-bottom: 1px solid #303643; display: flex; gap: 16px; align-items: center; }
+    main { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 16px; padding: 18px; }
+    section { background: #1b1e26; border: 1px solid #303643; border-radius: 14px; padding: 16px; min-width: 0; }
+    button, .button { background: #ffd23f; border: 0; color: #171717; border-radius: 8px; padding: 8px 13px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; margin: 3px 0; }
+    .line { border: 1px solid #343b48; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+    .green { color: #70dc91; } .red { color: #ff91a0; }
+    .shots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .shot { background: #12141a; border-radius: 10px; padding: 8px; }
+    img, video { max-width: 100%; border-radius: 8px; background: #000; }
+    input, textarea { width: 95%; background: #111318; color: #fff; border: 1px solid #404755; border-radius: 8px; padding: 8px; margin: 5px 0; }
+    dialog { background: #1b1e26; color: white; border: 1px solid #566173; border-radius: 14px; max-width: 720px; }
+    dialog::backdrop { background: rgba(0,0,0,.72); }
+    pre { white-space: pre-wrap; background: #111318; padding: 10px; border-radius: 8px; }
+    .muted { color: #9aa3b2; }
+  </style>
+</head>
+<body>
+<header>
+  <a class="button" href="/">← 任务列表</a>
+  <h1>审片 {{ job.title }}</h1>
+  <span>{{ job.status }}</span>
+  {% if job.status in ['WAIT_REVIEW', 'RENDERED'] %}
+  <form method="post" action="/jobs/{{ job_id }}/render"><button>确认并渲染</button></form>
+  {% endif %}
+  {% if job.status == 'FAILED' %}
+  <form method="post" action="/jobs/{{ job_id }}/retry"><button>从失败步重试</button></form>
+  {% endif %}
+</header>
+
+<main>
+  <section>
+    <h2>口播与节奏</h2>
+    {% if validation %}
+      <p class="{{ 'green' if validation.green else 'red' }}">{{ '体检全绿' if validation.green else '存在红灯行' }}</p>
+    {% endif %}
+    {% if storyboard %}
+      {% for line in storyboard.lines %}
+      {% set check = validation.lines[loop.index0] if validation else none %}
+      <article class="line">
+        <strong>{{ line.id }}</strong>
+        {% if check %}<span class="{{ 'green' if check.green else 'red' }}">倍速 {{ check.speed_ratio }}</span>{% endif %}
+        <p>{{ line.text }}</p>
+        <p class="muted">镜头：{{ line.shot_ids|join(', ') }}；音频：{{ '%.2f'|format(line.audio_duration or 0) }}s；关键词：{{ line.highlight_keywords|join(', ') }}</p>
+        {% if line.audio_path %}<audio controls preload="none" src="/files/jobs/{{ job_id }}/{{ line.audio_path }}" style="width:100%"></audio>{% endif %}
+        {% if check and check.issues %}
+          {% for issue in check.issues %}<p class="red">{{ issue.reason }} — {{ issue.suggestion }}</p>{% endfor %}
+        {% endif %}
+        <button type="button" onclick="document.getElementById('shots-{{ line.id }}').showModal()">一键换镜</button>
+        <details>
+          <summary>单句重配</summary>
+          <form method="post" action="/jobs/{{ job_id }}/lines/{{ line.id }}/tts">
+            <textarea name="text" rows="3">{{ line.text }}</textarea>
+            <button>重新配音</button>
+          </form>
+        </details>
+        <dialog id="shots-{{ line.id }}">
+          <h3>选择 {{ line.id }} 绑定镜头（1-2 个）</h3>
+          <form method="post" action="/jobs/{{ job_id }}/lines/{{ line.id }}/shots">
+            {% for shot in shots %}
+              {% if not shot.is_text_card %}
+              <label style="display:block;margin:8px 0">
+                <input style="width:auto" type="checkbox" name="shot_ids" value="{{ shot.id }}" {% if shot.id in line.shot_ids %}checked{% endif %}>
+                {{ shot.id }}（{{ '%.1f'|format(shot.duration) }}s）
+              </label>
+              {% endif %}
+            {% endfor %}
+            <button>保存镜头</button>
+            <button type="button" onclick="this.closest('dialog').close()">取消</button>
+          </form>
+        </dialog>
+      </article>
+      {% endfor %}
+    {% else %}
+      <p class="muted">分镜尚未生成。</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>镜头预览</h2>
+    <div class="shots">
+    {% for shot in shots %}
+      <div class="shot">
+        <strong>{{ shot.id }}</strong> <span class="muted">{{ '%.1f'|format(shot.duration) }}s{% if shot.is_text_card %} · 字卡{% endif %}</span>
+        <video controls preload="none" poster="/files/jobs/{{ job_id }}/{{ shot.thumb }}" src="/files/jobs/{{ job_id }}/{{ shot.preview }}"></video>
+      </div>
+    {% endfor %}
+    </div>
+  </section>
+
+  <section>
+    <h2>Agent 日志与成片</h2>
+    {% if agent_logs %}
+      {% for log in agent_logs %}
+      <pre>第 {{ log.round_num }} 轮 · {{ log.tool_name }}
+{{ log.args_json }}
+{{ log.result_summary }}</pre>
+      {% endfor %}
+    {% else %}<p class="muted">暂无自愈日志。</p>{% endif %}
+
+    {% if has_video %}
+      <h3>9:16 成片</h3>
+      <video controls src="/files/jobs/{{ job_id }}/output/video_9x16.mp4" style="max-height:520px"></video>
+      <p><a class="button" href="/files/jobs/{{ job_id }}/output/video_9x16.mp4" download>下载成片</a></p>
+    {% endif %}
+    {% if has_cover %}
+      <h3>3:4 小红书封面</h3>
+      <img src="/files/jobs/{{ job_id }}/output/cover_3x4.jpg" alt="封面">
+      <p><a class="button" href="/files/jobs/{{ job_id }}/output/cover_3x4.jpg" download>下载封面</a></p>
+    {% endif %}
+    {% if storyboard %}
+      <h3>发布文案</h3>
+      <pre>{{ storyboard.douyin_caption }}
+{{ storyboard.hashtags|join(' ') }}
+
+{{ storyboard.xhs_title }}
+{{ storyboard.xhs_body }}</pre>
+    {% endif %}
+  </section>
+</main>
+</body>
+</html>
