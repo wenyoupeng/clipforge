@@ -3,7 +3,7 @@ import threading
 import traceback as traceback_module
 from typing import Any
 
-from clipforge.db import mark_failed, require_job, update_job_status
+from clipforge.db import list_jobs, mark_failed, require_job, update_job_status
 from clipforge.pipeline.analyze import analyze_job
 from clipforge.pipeline.heal_agent import heal_job
 from clipforge.pipeline.ingest import ingest_job
@@ -65,8 +65,26 @@ class JobWorker:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop_event.clear()
+        self._queue = queue.Queue()
+        self.requeue_unfinished_jobs()
         self._thread = threading.Thread(target=self._run, name="clipforge-worker", daemon=True)
         self._thread.start()
+
+    def requeue_unfinished_jobs(self) -> int:
+        active_statuses = {
+            "QUEUED",
+            "INGESTED",
+            "SHOTS_READY",
+            "SCRIPT_READY",
+            "TTS_READY",
+            "RENDERING",
+        }
+        count = 0
+        for job in reversed(list_jobs()):
+            if str(job["status"]) in active_statuses:
+                self.submit(str(job["id"]))
+                count += 1
+        return count
 
     def submit(self, job_id: str) -> None:
         self._queue.put(job_id)

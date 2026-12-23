@@ -45,6 +45,18 @@ def test_agent_logs_are_persisted() -> None:
     assert all(log["round_num"] == 1 for log in logs)
 
 
+def test_worker_requeues_unfinished_jobs() -> None:
+    queued_id = create_job("url", "https://example.com/pending", "待恢复")
+    rendered_id = create_job("url", "https://example.com/done", "已完成")
+    update_job_status(rendered_id, "RENDERED")
+    from clipforge.worker import JobWorker
+
+    worker = JobWorker()
+
+    assert worker.requeue_unfinished_jobs() == 1
+    assert worker._queue.get_nowait() == queued_id
+
+
 def test_invalid_source_type_rejected() -> None:
     with pytest.raises(ValueError, match="source_type"):
         create_job("bad", "x")
