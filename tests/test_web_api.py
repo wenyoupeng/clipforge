@@ -1,3 +1,5 @@
+import threading
+
 from fastapi.testclient import TestClient
 
 from clipforge.db import create_job, get_job, update_job_status
@@ -215,6 +217,51 @@ def test_failed_tts_edit_preserves_existing_export(monkeypatch) -> None:
     job = get_job(job_id)
     assert job is not None
     assert job["status"] == "RENDERED"
+
+
+def test_overlapping_narration_edits_are_serialized(monkeypatch) -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "并发重配")
+    update_job_status(job_id, "RENDERED")
+
+    import clipforge.web.app as web_app
+
+    first_started = threading.Event()
+    second_started = threading.Event()
+    release_first = threading.Event()
+
+    def slow_regenerate(job_id: str, line_id: str, text: str) -> None:
+        if text == "第一句":
+            first_started.set()
+            release_first.wait(timeout=3)
+        else:
+            second_started.set()
+
+    monkeypatch.setattr(web_app, "regenerate_single_line_tts", slow_regenerate)
+    app = create_app(autostart_worker=False)
+
+    def post_text(text: str) -> None:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            response = client.post(
+                f"/jobs/{job_id}/lines/L01/tts",
+                data={"text": text},
+                follow_redirects=False,
+            )
+            assert response.status_code == 303
+
+    first = threading.Thread(target=post_text, args=("第一句",))
+    first.start()
+    assert first_started.wait(timeout=2)
+    second = threading.Thread(target=post_text, args=("第二句",))
+    second.start()
+    second.join(timeout=0.15)
+    assert not second_started.is_set()
+
+    release_first.set()
+    first.join(timeout=3)
+    second.join(timeout=3)
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert second_started.is_set()
 
 
 def test_oversized_upload_is_rejected_and_removed(monkeypatch) -> None:

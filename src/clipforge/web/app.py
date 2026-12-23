@@ -1,6 +1,7 @@
 import base64
 import secrets
 import shutil
+import threading
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -28,6 +29,7 @@ from clipforge.schemas import dump_storyboard, load_shots, load_storyboard
 from clipforge.worker import JobWorker
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
+REVIEW_EDIT_LOCK = threading.Lock()
 
 
 def _redirect(path: str) -> RedirectResponse:
@@ -172,15 +174,16 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         return _redirect(f"/jobs/{job_id}")
 
     @app.post("/jobs/{job_id}/render")
-    async def request_render(request: Request, job_id: str) -> RedirectResponse:
-        job = require_job(job_id)
-        status = str(job["status"])
-        can_retry_render = status == "FAILED" and job.get("failed_step") == "RENDERING"
-        if status not in {"WAIT_REVIEW", "RENDERED"} and not can_retry_render:
-            raise HTTPException(status_code=409, detail="任务尚未进入人工审片阶段")
-        update_job_status(job_id, "RENDERING")
-        worker(request).submit(job_id)
-        return _redirect(f"/jobs/{job_id}")
+    def request_render(request: Request, job_id: str) -> RedirectResponse:
+        with REVIEW_EDIT_LOCK:
+            job = require_job(job_id)
+            status = str(job["status"])
+            can_retry_render = status == "FAILED" and job.get("failed_step") == "RENDERING"
+            if status not in {"WAIT_REVIEW", "RENDERED"} and not can_retry_render:
+                raise HTTPException(status_code=409, detail="任务尚未进入人工审片阶段")
+            update_job_status(job_id, "RENDERING")
+            worker(request).submit(job_id)
+            return _redirect(f"/jobs/{job_id}")
 
     def require_editable_job(job_id: str) -> None:
         job = require_job(job_id)
@@ -196,37 +199,38 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
             update_job_status(job_id, "WAIT_REVIEW")
 
     @app.post("/jobs/{job_id}/lines/{line_id}/shots")
-    async def update_line_shots(
+    def update_line_shots(
         job_id: str,
         line_id: str,
         shot_ids: Annotated[list[str], Form(...)],
     ) -> RedirectResponse:
-        require_editable_job(job_id)
-        job_dir = settings.jobs_dir / job_id
-        storyboard_path = job_dir / "storyboard.json"
-        shots = load_shots(job_dir / "shots.json")
-        shot_map = {shot.id: shot for shot in shots}
-        if not 1 <= len(shot_ids) <= 2:
-            raise HTTPException(status_code=400, detail="每行只能绑定 1-2 个镜头")
-        invalid = [shot_id for shot_id in shot_ids if shot_id not in shot_map]
-        if invalid:
-            raise HTTPException(status_code=400, detail=f"无效镜头: {','.join(invalid)}")
-        text_cards = [shot_id for shot_id in shot_ids if shot_map[shot_id].is_text_card]
-        if text_cards:
-            raise HTTPException(status_code=400, detail="字卡镜头不能绑定点读口播")
-        storyboard = load_storyboard(storyboard_path)
-        existing_line = next((line for line in storyboard.lines if line.id == line_id), None)
-        if existing_line is None:
-            raise HTTPException(status_code=404, detail="口播句不存在")
-        if existing_line.shot_ids == shot_ids:
+        with REVIEW_EDIT_LOCK:
+            require_editable_job(job_id)
+            job_dir = settings.jobs_dir / job_id
+            storyboard_path = job_dir / "storyboard.json"
+            shots = load_shots(job_dir / "shots.json")
+            shot_map = {shot.id: shot for shot in shots}
+            if not 1 <= len(shot_ids) <= 2:
+                raise HTTPException(status_code=400, detail="每行只能绑定 1-2 个镜头")
+            invalid = [shot_id for shot_id in shot_ids if shot_id not in shot_map]
+            if invalid:
+                raise HTTPException(status_code=400, detail=f"无效镜头: {','.join(invalid)}")
+            text_cards = [shot_id for shot_id in shot_ids if shot_map[shot_id].is_text_card]
+            if text_cards:
+                raise HTTPException(status_code=400, detail="字卡镜头不能绑定点读口播")
+            storyboard = load_storyboard(storyboard_path)
+            existing_line = next((line for line in storyboard.lines if line.id == line_id), None)
+            if existing_line is None:
+                raise HTTPException(status_code=404, detail="口播句不存在")
+            if existing_line.shot_ids == shot_ids:
+                return _redirect(f"/jobs/{job_id}")
+            lines = [
+                line.model_copy(update={"shot_ids": shot_ids}) if line.id == line_id else line
+                for line in storyboard.lines
+            ]
+            invalidate_render_output(job_id)
+            dump_storyboard(storyboard_path, storyboard.model_copy(update={"lines": lines}))
             return _redirect(f"/jobs/{job_id}")
-        lines = [
-            line.model_copy(update={"shot_ids": shot_ids}) if line.id == line_id else line
-            for line in storyboard.lines
-        ]
-        invalidate_render_output(job_id)
-        dump_storyboard(storyboard_path, storyboard.model_copy(update={"lines": lines}))
-        return _redirect(f"/jobs/{job_id}")
 
     @app.post("/jobs/{job_id}/lines/{line_id}/tts")
     def regenerate_line_tts(
@@ -234,12 +238,13 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         line_id: str,
         text: Annotated[str, Form(...)],
     ) -> RedirectResponse:
-        require_editable_job(job_id)
-        if not text.strip():
-            raise HTTPException(status_code=400, detail="文案不能为空")
-        regenerate_single_line_tts(job_id, line_id, text.strip())
-        invalidate_render_output(job_id)
-        return _redirect(f"/jobs/{job_id}")
+        with REVIEW_EDIT_LOCK:
+            require_editable_job(job_id)
+            if not text.strip():
+                raise HTTPException(status_code=400, detail="文案不能为空")
+            regenerate_single_line_tts(job_id, line_id, text.strip())
+            invalidate_render_output(job_id)
+            return _redirect(f"/jobs/{job_id}")
 
     return app
 
