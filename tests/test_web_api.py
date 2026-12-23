@@ -87,6 +87,30 @@ def test_update_line_shots_endpoint() -> None:
     assert job["status"] == "WAIT_REVIEW"
 
 
+def test_update_line_shots_rejects_text_card() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "字卡换镜")
+    update_job_status(job_id, "WAIT_REVIEW")
+    from clipforge.config import get_settings
+    from clipforge.schemas import dump_shots, dump_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    shots = make_shots()
+    shots[1] = shots[1].model_copy(update={"is_text_card": True})
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dump_shots(job_dir / "shots.json", shots)
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/jobs/{job_id}/lines/L01/shots",
+            data={"shot_ids": ["S02"]},
+            follow_redirects=False,
+        )
+        assert response.status_code == 400
+
+
 def test_review_edit_rejected_before_wait_review() -> None:
     job_id = create_job("upload", "/tmp/a.mp4", "提前编辑")
     app = create_app(autostart_worker=False)

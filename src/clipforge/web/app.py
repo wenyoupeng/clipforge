@@ -209,6 +209,9 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         invalid = [shot_id for shot_id in shot_ids if shot_id not in shot_map]
         if invalid:
             raise HTTPException(status_code=400, detail=f"无效镜头: {','.join(invalid)}")
+        text_cards = [shot_id for shot_id in shot_ids if shot_map[shot_id].is_text_card]
+        if text_cards:
+            raise HTTPException(status_code=400, detail="字卡镜头不能绑定点读口播")
         storyboard = load_storyboard(storyboard_path)
         lines = [
             line.model_copy(update={"shot_ids": shot_ids}) if line.id == line_id else line
