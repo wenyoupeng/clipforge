@@ -104,6 +104,12 @@ def test_regenerate_line_tts_endpoint() -> None:
     assert (updated.lines[0].audio_duration or 0) >= 1.2
 
 
+def test_files_route_does_not_expose_database() -> None:
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        assert client.get("/files/clipforge.db").status_code == 404
+
+
 def test_basic_auth_when_configured(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "auth-data"))
     monkeypatch.setenv("ASSETS_DIR", str(tmp_path / "auth-assets"))

@@ -50,7 +50,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app = FastAPI(title="ClipForge", lifespan=lifespan)
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
     settings.ensure_directories()
-    app.mount("/files", StaticFiles(directory=settings.data_dir), name="files")
+    app.mount("/files", StaticFiles(directory=settings.jobs_dir), name="files")
 
     @app.middleware("http")
     async def basic_auth(request: Request, call_next: Any) -> Any:
