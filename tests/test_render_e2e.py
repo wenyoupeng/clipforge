@@ -66,6 +66,45 @@ def test_video_info_uses_picture_duration_with_trailing_audio(tmp_path) -> None:
     assert (width, height, has_audio) == (320, 180, True)
 
 
+def test_repeated_shot_is_rendered_for_each_binding(tmp_path) -> None:
+    source = tmp_path / "source.mp4"
+    run_command(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=15:duration=5",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(source),
+        ]
+    )
+    from clipforge.pipeline.common import media_duration
+    from clipforge.pipeline.render import _render_line_segment
+    from clipforge.schemas import Line, Shot
+
+    shot = Shot(id="S01", start=0.0, end=2.0, duration=2.0)
+    line = Line(
+        id="L01",
+        text="重复镜头测试",
+        highlight_keywords=[],
+        shot_ids=["S01", "S01"],
+        audio_duration=4.0,
+    )
+    target = tmp_path / "segment.mp4"
+
+    _render_line_segment(source, line, {"S01": shot}, target, pad_end=False)
+
+    assert abs(media_duration(target) - 4.0) < 0.15
+
+
 def test_subtitle_chunks_preserve_highlight_keywords() -> None:
     from clipforge.pipeline.render import _chunks
 

@@ -29,7 +29,7 @@ def _render_line_segment(
     target: Path,
     pad_end: bool = True,
 ) -> None:
-    shot_ids = list(dict.fromkeys(line.shot_ids))
+    shot_ids = list(line.shot_ids)
     if not shot_ids:
         raise ValueError(f"{line.id} 没有绑定镜头")
     audio_duration = float(line.audio_duration or 0)
