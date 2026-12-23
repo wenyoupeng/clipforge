@@ -38,7 +38,17 @@ def video_info(path: Path) -> tuple[float, int, int, bool]:
     video = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
     if video is None:
         raise ValueError("文件不包含有效视频轨")
-    duration = float(data.get("format", {}).get("duration") or video.get("duration") or 0)
+    duration_value = video.get("duration")
+    if duration_value is None and video.get("nb_frames") and video.get("r_frame_rate"):
+        try:
+            numerator, denominator = str(video["r_frame_rate"]).split("/", 1)
+            frame_rate = int(numerator) / max(1, int(denominator))
+            duration_value = float(video["nb_frames"]) / frame_rate if frame_rate > 0 else None
+        except (TypeError, ValueError, ZeroDivisionError):
+            duration_value = None
+    if duration_value is None:
+        duration_value = data.get("format", {}).get("duration") or 0
+    duration = float(duration_value)
     width = int(video.get("width") or 0)
     height = int(video.get("height") or 0)
     has_audio = any(stream.get("codec_type") == "audio" for stream in streams)

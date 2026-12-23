@@ -33,6 +33,39 @@ def make_input_video(path: Path) -> None:
     )
 
 
+def test_video_info_uses_picture_duration_with_trailing_audio(tmp_path) -> None:
+    target = tmp_path / "trailing-audio.mp4"
+    run_command(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=10:duration=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(target),
+        ]
+    )
+    from clipforge.pipeline.common import video_info
+
+    duration, width, height, has_audio = video_info(target)
+    assert abs(duration - 1.0) < 0.15
+    assert (width, height, has_audio) == (320, 180, True)
+
+
 def test_subtitle_chunks_preserve_highlight_keywords() -> None:
     from clipforge.pipeline.render import _chunks
 
@@ -78,6 +111,12 @@ def test_full_mock_pipeline_with_real_ffmpeg_render(tmp_path) -> None:
     cover_path = job_dir / "output" / "cover_3x4.jpg"
     assert video_path.exists()
     assert cover_path.exists()
+    from clipforge.pipeline.common import media_duration
+    from clipforge.pipeline.render import GAP_SECONDS
+
+    first_line = storyboard.lines[0]
+    first_segment_duration = media_duration(job_dir / "segments" / f"{first_line.id}.mp4")
+    assert abs(first_segment_duration - (float(first_line.audio_duration) + GAP_SECONDS)) < 0.12
 
     probe = ffprobe_json(video_path)
     video_stream = next(stream for stream in probe["streams"] if stream["codec_type"] == "video")
