@@ -198,19 +198,23 @@ class HealingAgent:
                 visual_duration = self._move_to_feasible_shots(line, available, round_num)
                 if visual_duration is None:
                     visual_duration = line_report.visual_duration
-                if line_report.speed_ratio < GREEN_MIN_RATIO:
-                    shortened = self._shortened_text_for_ratio(line, visual_duration)
-                    if shortened != line.text:
-                        self.rewrite_line(line.id, shortened, round_num)
-                else:
-                    new_text = self._extended_text(line, visual_duration)
-                    self.rewrite_line(line.id, new_text, round_num)
+                self._rewrite_toward_visual(line, visual_duration, round_num)
             elif audio_duration < MIN_AUDIO_SECONDS:
                 visual_duration = self._move_to_feasible_shots(line, available, round_num)
                 if visual_duration is None:
                     visual_duration = line_report.visual_duration
-                new_text = self._extended_text(line, visual_duration)
+                self._rewrite_toward_visual(line, visual_duration, round_num)
+
+    def _rewrite_toward_visual(self, line: Line, visual_duration: float, round_num: int) -> None:
+        audio_duration = max(float(line.audio_duration or 0), 0.1)
+        target_audio = max(MIN_AUDIO_SECONDS, visual_duration / 1.05)
+        if target_audio < audio_duration:
+            new_text = self._shortened_text_for_ratio(line, visual_duration)
+            if new_text != line.text:
                 self.rewrite_line(line.id, new_text, round_num)
+        else:
+            new_text = self._extended_text(line, visual_duration)
+            self.rewrite_line(line.id, new_text, round_num)
 
     def _move_to_feasible_shots(
         self, line: Line, available: list[str], round_num: int
