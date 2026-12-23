@@ -1,6 +1,7 @@
 import json
 from collections import Counter
 from collections.abc import Callable, Iterator
+from heapq import nsmallest
 from pathlib import Path
 
 from openai import OpenAI
@@ -254,7 +255,7 @@ class HealingAgent:
                 yield from emit([current, shot_id])
 
         durations = {shot.id: shot.duration for shot in self.shots}
-        by_duration = sorted(available, key=lambda shot_id: (-durations[shot_id], shot_id))
+        by_duration = nsmallest(2, available, key=lambda shot_id: (-durations[shot_id], shot_id))
         longest = by_duration[0]
         yield from emit([longest, longest])
         if len(by_duration) > 1:
