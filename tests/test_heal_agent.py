@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from clipforge.db import create_job, list_agent_logs
@@ -92,6 +94,20 @@ def test_heal_agent_does_not_swap_short_narration_onto_impossible_short_shot() -
     assert report.green is True
     assert storyboard.lines[0].shot_ids == ["S01"]
     assert (storyboard.lines[0].audio_duration or 0) >= 1.2
+
+
+def test_heal_agent_handles_hundreds_of_shots_quickly() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "大量镜头性能测试")
+    shots = make_shots(count=300, duration=1.0)
+    storyboard = make_storyboard(text="字" * 30, shot_ids=["S01"], audio_duration=3.0)
+    agent = HealingAgent(job_id, storyboard, shots, fake_regenerate)
+
+    started = time.perf_counter()
+    report = agent.heal(max_rounds=2)
+    elapsed = time.perf_counter() - started
+
+    assert report.green is True
+    assert elapsed < 1.0
 
 
 def test_heal_agent_rejects_text_card_tool_update() -> None:

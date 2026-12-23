@@ -1,6 +1,6 @@
 import json
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from openai import OpenAI
@@ -226,21 +226,43 @@ class HealingAgent:
             self.update_line_shots(line.id, shot_ids, round_num)
         return self._visual_duration(shot_ids)
 
-    def _visual_duration(self, shot_ids: list[str]) -> float:
-        durations = {shot.id: shot.duration for shot in self.shots}
+    def _visual_duration(
+        self, shot_ids: list[str], durations: dict[str, float] | None = None
+    ) -> float:
+        if durations is None:
+            durations = {shot.id: shot.duration for shot in self.shots}
         return sum(durations[shot_id] for shot_id in shot_ids)
 
-    @staticmethod
-    def _shot_options(available: list[str]) -> list[list[str]]:
-        options = [[shot_id] for shot_id in available]
-        for index, first in enumerate(available):
-            options.extend([first, second] for second in available[index:])
-        return options
+    def _shot_options(self, line: Line, available: list[str]) -> Iterator[list[str]]:
+        # Keep the fallback linear in shot count; rewriting can compensate for imperfect durations.
+        seen: set[tuple[str, ...]] = set()
+
+        def emit(shot_ids: list[str]) -> Iterator[list[str]]:
+            key = tuple(shot_ids)
+            if key not in seen:
+                seen.add(key)
+                yield shot_ids
+
+        for shot_id in available:
+            yield from emit([shot_id])
+
+        current_ids = list(
+            dict.fromkeys(shot_id for shot_id in line.shot_ids if shot_id in available)
+        )
+        for current in current_ids:
+            for shot_id in available:
+                yield from emit([current, shot_id])
+
+        durations = {shot.id: shot.duration for shot in self.shots}
+        by_duration = sorted(available, key=lambda shot_id: (-durations[shot_id], shot_id))
+        longest = by_duration[0]
+        yield from emit([longest, longest])
+        if len(by_duration) > 1:
+            yield from emit([longest, by_duration[1]])
 
     @staticmethod
-    def _change_count(line: Line, shot_ids: list[str]) -> int:
+    def _change_count(current_counts: Counter[str], shot_ids: list[str]) -> int:
         candidate_counts = Counter(shot_ids)
-        current_counts = Counter(line.shot_ids)
         return sum((candidate_counts - current_counts).values()) + sum(
             (current_counts - candidate_counts).values()
         )
@@ -249,37 +271,43 @@ class HealingAgent:
         audio_duration = float(line.audio_duration or 0)
         if audio_duration <= 0:
             return None
-        candidates: list[tuple[int, int, float, list[str]]] = []
-        for shot_ids in self._shot_options(available):
-            visual = self._visual_duration(shot_ids)
+        durations = {shot.id: shot.duration for shot in self.shots}
+        current_counts = Counter(line.shot_ids)
+        best: tuple[int, int, float, list[str]] | None = None
+        for shot_ids in self._shot_options(line, available):
+            visual = self._visual_duration(shot_ids, durations)
             ratio = visual / audio_duration
             if GREEN_MIN_RATIO <= ratio <= GREEN_MAX_RATIO:
-                duplicate_count = len(shot_ids) - len(set(shot_ids))
-                changes = self._change_count(line, shot_ids)
-                candidates.append((duplicate_count, changes, abs(ratio - 1.05), list(shot_ids)))
-        if not candidates:
-            return None
-        candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-        return candidates[0][3]
+                candidate = (
+                    len(shot_ids) - len(set(shot_ids)),
+                    self._change_count(current_counts, shot_ids),
+                    abs(ratio - 1.05),
+                    shot_ids,
+                )
+                if best is None or candidate < best:
+                    best = candidate
+        return best[3] if best is not None else None
 
     def _best_feasible_shot_ids(self, line: Line, available: list[str]) -> list[str] | None:
         current_visual = self._visual_duration(
             [shot_id for shot_id in line.shot_ids if shot_id in available]
         )
-        candidates: list[tuple[int, int, float, list[str]]] = []
-        for shot_ids in self._shot_options(available):
-            visual = self._visual_duration(shot_ids)
+        durations = {shot.id: shot.duration for shot in self.shots}
+        current_counts = Counter(line.shot_ids)
+        best: tuple[int, int, float, list[str]] | None = None
+        for shot_ids in self._shot_options(line, available):
+            visual = self._visual_duration(shot_ids, durations)
             if visual / MIN_AUDIO_SECONDS < GREEN_MIN_RATIO:
                 continue
-            duplicate_count = len(shot_ids) - len(set(shot_ids))
-            changes = self._change_count(line, shot_ids)
-            candidates.append(
-                (duplicate_count, changes, abs(visual - current_visual), list(shot_ids))
+            candidate = (
+                len(shot_ids) - len(set(shot_ids)),
+                self._change_count(current_counts, shot_ids),
+                abs(visual - current_visual),
+                shot_ids,
             )
-        if not candidates:
-            return None
-        candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-        return candidates[0][3]
+            if best is None or candidate < best:
+                best = candidate
+        return best[3] if best is not None else None
 
     @staticmethod
     def _extended_text(line: Line, visual_duration: float) -> str:
