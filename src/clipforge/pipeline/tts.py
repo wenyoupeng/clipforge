@@ -126,8 +126,10 @@ def synthesize_line(job_dir: Path, line: Line, line_index: int) -> Line:
     audio_dir.mkdir(parents=True, exist_ok=True)
     raw_path = audio_dir / f"{line.id}.raw.mp3"
     final_path = audio_dir / f"{line.id}.mp3"
+    trimmed_path = audio_dir / f"{line.id}.trimmed.mp3"
     synthesize_text(line.text, raw_path, line_index)
-    trim_silence(raw_path, final_path)
+    trim_silence(raw_path, trimmed_path)
+    trimmed_path.replace(final_path)
     raw_path.unlink(missing_ok=True)
     return line.model_copy(
         update={

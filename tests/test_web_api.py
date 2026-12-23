@@ -149,6 +149,36 @@ def test_regenerate_line_tts_endpoint() -> None:
     assert (updated.lines[0].audio_duration or 0) >= 1.2
 
 
+def test_failed_tts_edit_preserves_existing_export(monkeypatch) -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "重配失败")
+    update_job_status(job_id, "RENDERED")
+    from clipforge.config import get_settings
+
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True)
+    (output_dir / "video_9x16.mp4").write_bytes(b"finished")
+
+    import clipforge.web.app as web_app
+
+    def fail_regenerate(job_id: str, line_id: str, text: str) -> None:
+        raise RuntimeError("provider rejected text")
+
+    monkeypatch.setattr(web_app, "regenerate_single_line_tts", fail_regenerate)
+    app = create_app(autostart_worker=False)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post(
+            f"/jobs/{job_id}/lines/L01/tts",
+            data={"text": "新的口播"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 500
+    assert (output_dir / "video_9x16.mp4").read_bytes() == b"finished"
+    job = get_job(job_id)
+    assert job is not None
+    assert job["status"] == "RENDERED"
+
+
 def test_oversized_upload_is_rejected_and_removed(monkeypatch) -> None:
     monkeypatch.setenv("MAX_UPLOAD_MB", "1")
     from clipforge.config import get_settings, reset_settings_cache

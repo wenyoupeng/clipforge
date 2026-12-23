@@ -232,8 +232,8 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         require_editable_job(job_id)
         if not text.strip():
             raise HTTPException(status_code=400, detail="文案不能为空")
-        invalidate_render_output(job_id)
         regenerate_single_line_tts(job_id, line_id, text.strip())
+        invalidate_render_output(job_id)
         return _redirect(f"/jobs/{job_id}")
 
     return app
