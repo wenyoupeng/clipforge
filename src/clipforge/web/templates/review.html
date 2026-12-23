@@ -65,14 +65,28 @@
         <dialog id="shots-{{ line.id }}">
           <h3>选择 {{ line.id }} 绑定镜头（1-2 个）</h3>
           <form method="post" action="/jobs/{{ job_id }}/lines/{{ line.id }}/shots">
-            {% for shot in shots %}
-              {% if not shot.is_text_card %}
-              <label style="display:block;margin:8px 0">
-                <input style="width:auto" type="checkbox" name="shot_ids" value="{{ shot.id }}" {% if shot.id in line.shot_ids %}checked{% endif %}>
-                {{ shot.id }}（{{ '%.1f'|format(shot.duration) }}s）
-              </label>
-              {% endif %}
-            {% endfor %}
+            {% set first_shot = line.shot_ids[0] if line.shot_ids|length > 0 else "" %}
+            {% set second_shot = line.shot_ids[1] if line.shot_ids|length > 1 else "" %}
+            <label style="display:block;margin:8px 0">镜头 1
+              <select name="shot_ids" required>
+                <option value="" disabled {% if not first_shot %}selected{% endif %}>请选择镜头</option>
+                {% for shot in shots %}
+                  {% if not shot.is_text_card %}
+                  <option value="{{ shot.id }}" {% if shot.id == first_shot %}selected{% endif %}>{{ shot.id }}（{{ '%.1f'|format(shot.duration) }}s）</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+            </label>
+            <label style="display:block;margin:8px 0">镜头 2（可选，可与镜头 1 相同）
+              <select name="shot_ids">
+                <option value="" {% if not second_shot %}selected{% endif %}>不使用第二镜头</option>
+                {% for shot in shots %}
+                  {% if not shot.is_text_card %}
+                  <option value="{{ shot.id }}" {% if shot.id == second_shot %}selected{% endif %}>{{ shot.id }}（{{ '%.1f'|format(shot.duration) }}s）</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+            </label>
             <button>保存镜头</button>
             <button type="button" onclick="this.closest('dialog').close()">取消</button>
           </form>

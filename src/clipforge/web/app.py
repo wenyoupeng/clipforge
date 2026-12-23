@@ -210,6 +210,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
             storyboard_path = job_dir / "storyboard.json"
             shots = load_shots(job_dir / "shots.json")
             shot_map = {shot.id: shot for shot in shots}
+            shot_ids = [shot_id for shot_id in shot_ids if shot_id]
             if not 1 <= len(shot_ids) <= 2:
                 raise HTTPException(status_code=400, detail="每行只能绑定 1-2 个镜头")
             invalid = [shot_id for shot_id in shot_ids if shot_id not in shot_map]

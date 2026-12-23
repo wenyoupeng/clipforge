@@ -56,6 +56,26 @@ def test_review_page_renders_storyboard_and_shots() -> None:
         assert "一键换镜" in response.text
         assert "单句重配" in response.text
         assert "倍速 1.0" in response.text
+        assert response.text.count('name="shot_ids"') == 2
+        assert 'type="checkbox" name="shot_ids"' not in response.text
+
+
+def test_review_page_preserves_duplicate_shot_selection() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "重复镜头审片")
+    from clipforge.config import get_settings
+    from clipforge.schemas import dump_shots, dump_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard(shot_ids=["S01", "S01"]))
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get(f"/jobs/{job_id}")
+        assert response.status_code == 200
+        assert response.text.count('value="S01" selected') == 2
 
 
 def test_update_line_shots_endpoint() -> None:
@@ -109,6 +129,35 @@ def test_unchanged_shot_selection_preserves_export() -> None:
         response = client.post(
             f"/jobs/{job_id}/lines/L01/shots",
             data={"shot_ids": ["S01"]},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+    assert (output_dir / "video_9x16.mp4").read_bytes() == b"finished"
+    job = get_job(job_id)
+    assert job is not None
+    assert job["status"] == "RENDERED"
+
+
+def test_empty_second_shot_slot_is_treated_as_unchanged() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "空第二镜头")
+    update_job_status(job_id, "RENDERED")
+    from clipforge.config import get_settings
+    from clipforge.schemas import dump_shots, dump_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard(shot_ids=["S01"]))
+    output_dir = job_dir / "output"
+    output_dir.mkdir()
+    (output_dir / "video_9x16.mp4").write_bytes(b"finished")
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/jobs/{job_id}/lines/L01/shots",
+            data={"shot_ids": ["S01", ""]},
             follow_redirects=False,
         )
         assert response.status_code == 303
