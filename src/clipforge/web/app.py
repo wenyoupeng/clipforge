@@ -213,12 +213,15 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         if text_cards:
             raise HTTPException(status_code=400, detail="字卡镜头不能绑定点读口播")
         storyboard = load_storyboard(storyboard_path)
+        existing_line = next((line for line in storyboard.lines if line.id == line_id), None)
+        if existing_line is None:
+            raise HTTPException(status_code=404, detail="口播句不存在")
+        if existing_line.shot_ids == shot_ids:
+            return _redirect(f"/jobs/{job_id}")
         lines = [
             line.model_copy(update={"shot_ids": shot_ids}) if line.id == line_id else line
             for line in storyboard.lines
         ]
-        if all(line.id != line_id for line in lines):
-            raise HTTPException(status_code=404, detail="口播句不存在")
         invalidate_render_output(job_id)
         dump_storyboard(storyboard_path, storyboard.model_copy(update={"lines": lines}))
         return _redirect(f"/jobs/{job_id}")
