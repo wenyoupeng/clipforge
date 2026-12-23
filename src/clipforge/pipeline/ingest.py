@@ -1,0 +1,126 @@
+import json
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+from clipforge.config import Settings, get_settings
+from clipforge.pipeline.common import run_command, video_info
+
+YTDLP_FORMAT_SELECTOR = "/".join(
+    [
+        "bestvideo*[height<=1080]+bestaudio",
+        "best[height<=1080]",
+        "bestvideo*+bestaudio",
+        "best",
+    ]
+)
+
+
+def validate_video_file(path: Path, settings: Settings) -> dict[str, Any]:
+    duration, width, height, has_audio = video_info(path)
+    if duration <= 0:
+        raise ValueError("视频时长无效")
+    if not settings.min_video_seconds <= duration <= settings.max_video_seconds:
+        raise ValueError(
+            f"视频时长 {duration:.2f}s 不在合法范围 "
+            f"{settings.min_video_seconds:.0f}-{settings.max_video_seconds:.0f}s"
+        )
+    return {
+        "duration": duration,
+        "width": width,
+        "height": height,
+        "has_audio": has_audio,
+    }
+
+
+def write_meta(job_dir: Path, meta: dict[str, Any]) -> None:
+    (job_dir / "meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def ingest_upload(source_path: Path, job_dir: Path, title: str) -> dict[str, Any]:
+    if not source_path.exists():
+        raise FileNotFoundError(f"上传文件不存在: {source_path}")
+    target = job_dir / "raw.mp4"
+    if source_path.resolve() != target.resolve():
+        shutil.copyfile(source_path, target)
+    settings = get_settings()
+    meta = validate_video_file(target, settings)
+    meta.update({"source_type": "upload", "title": title})
+    write_meta(job_dir, meta)
+    return meta
+
+
+def ingest_url(url: str, job_dir: Path, title: str) -> dict[str, Any]:
+    settings = get_settings()
+    output_template = str(job_dir / "raw.%(ext)s")
+    command = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--no-playlist",
+        "--write-info-json",
+        "--write-subs",
+        "--write-auto-subs",
+        "--sub-langs",
+        "en.*",
+        "--convert-subs",
+        "srt",
+        "-f",
+        YTDLP_FORMAT_SELECTOR,
+        "--merge-output-format",
+        "mp4",
+        "-o",
+        output_template,
+    ]
+    if settings.ingest_proxy:
+        command.extend(["--proxy", settings.ingest_proxy])
+    if settings.ytdlp_cookies_path:
+        command.extend(["--cookies", settings.ytdlp_cookies_path])
+    command.append(url)
+    run_command(command, timeout=1800)
+
+    raw = job_dir / "raw.mp4"
+    if not raw.exists():
+        candidates = sorted(
+            path
+            for path in job_dir.glob("raw.*")
+            if path.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}
+        )
+        if not candidates:
+            raise FileNotFoundError("yt-dlp 未产出视频文件")
+        candidates[0].rename(raw)
+
+    meta = validate_video_file(raw, settings)
+    info_files = sorted(job_dir.glob("raw*.info.json"))
+    if info_files:
+        try:
+            info = json.loads(info_files[0].read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            info = {}
+    else:
+        info = {}
+    meta.update(
+        {
+            "source_type": "url",
+            "source_url": url,
+            "title": title or str(info.get("title") or "未命名视频"),
+            "uploader": info.get("uploader"),
+            "webpage_url": info.get("webpage_url", url),
+        }
+    )
+    write_meta(job_dir, meta)
+    return meta
+
+
+def ingest_job(job: dict[str, Any]) -> dict[str, Any]:
+    job_dir = get_settings().jobs_dir / str(job["id"])
+    job_dir.mkdir(parents=True, exist_ok=True)
+    source_type = str(job["source_type"])
+    source_value = str(job["source_value"])
+    title = str(job.get("title") or "")
+    if source_type == "url":
+        return ingest_url(source_value, job_dir, title)
+    return ingest_upload(Path(source_value), job_dir, title)
