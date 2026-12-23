@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from clipforge.db import create_job, update_job_status
+from clipforge.db import create_job, get_job, update_job_status
 from clipforge.web.app import create_app
 
 
@@ -58,7 +58,7 @@ def test_review_page_renders_storyboard_and_shots() -> None:
 
 def test_update_line_shots_endpoint() -> None:
     job_id = create_job("upload", "/tmp/a.mp4", "换镜测试")
-    update_job_status(job_id, "WAIT_REVIEW")
+    update_job_status(job_id, "RENDERED")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard, load_storyboard
     from tests.conftest import make_shots, make_storyboard
@@ -67,6 +67,9 @@ def test_update_line_shots_endpoint() -> None:
     job_dir.mkdir(parents=True, exist_ok=True)
     dump_shots(job_dir / "shots.json", make_shots())
     dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+    output_dir = job_dir / "output"
+    output_dir.mkdir()
+    (output_dir / "video_9x16.mp4").write_bytes(b"stale")
 
     app = create_app(autostart_worker=False)
     with TestClient(app) as client:
@@ -78,6 +81,10 @@ def test_update_line_shots_endpoint() -> None:
         assert response.status_code == 303
     updated = load_storyboard(job_dir / "storyboard.json")
     assert updated.lines[0].shot_ids == ["S01", "S02"]
+    assert not output_dir.exists()
+    job = get_job(job_id)
+    assert job is not None
+    assert job["status"] == "WAIT_REVIEW"
 
 
 def test_review_edit_rejected_before_wait_review() -> None:

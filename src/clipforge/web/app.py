@@ -1,5 +1,6 @@
 import base64
 import secrets
+import shutil
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -184,6 +185,14 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         if str(job["status"]) not in {"WAIT_REVIEW", "RENDERED"}:
             raise HTTPException(status_code=409, detail="请等待任务进入人工审片阶段")
 
+    def invalidate_render_output(job_id: str) -> None:
+        output_dir = settings.jobs_dir / job_id / "output"
+        if output_dir.exists():
+            shutil.rmtree(output_dir)
+        job = require_job(job_id)
+        if str(job["status"]) == "RENDERED":
+            update_job_status(job_id, "WAIT_REVIEW")
+
     @app.post("/jobs/{job_id}/lines/{line_id}/shots")
     async def update_line_shots(
         job_id: str,
@@ -207,6 +216,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         ]
         if all(line.id != line_id for line in lines):
             raise HTTPException(status_code=404, detail="口播句不存在")
+        invalidate_render_output(job_id)
         dump_storyboard(storyboard_path, storyboard.model_copy(update={"lines": lines}))
         return _redirect(f"/jobs/{job_id}")
 
@@ -219,6 +229,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         require_editable_job(job_id)
         if not text.strip():
             raise HTTPException(status_code=400, detail="文案不能为空")
+        invalidate_render_output(job_id)
         regenerate_single_line_tts(job_id, line_id, text.strip())
         return _redirect(f"/jobs/{job_id}")
 
