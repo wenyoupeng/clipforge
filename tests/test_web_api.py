@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from clipforge.db import create_job
+from clipforge.db import create_job, update_job_status
 from clipforge.web.app import create_app
 
 
@@ -58,6 +58,7 @@ def test_review_page_renders_storyboard_and_shots() -> None:
 
 def test_update_line_shots_endpoint() -> None:
     job_id = create_job("upload", "/tmp/a.mp4", "换镜测试")
+    update_job_status(job_id, "WAIT_REVIEW")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard, load_storyboard
     from tests.conftest import make_shots, make_storyboard
@@ -79,8 +80,21 @@ def test_update_line_shots_endpoint() -> None:
     assert updated.lines[0].shot_ids == ["S01", "S02"]
 
 
+def test_review_edit_rejected_before_wait_review() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "提前编辑")
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/jobs/{job_id}/lines/L01/shots",
+            data={"shot_ids": ["S01"]},
+            follow_redirects=False,
+        )
+        assert response.status_code == 409
+
+
 def test_regenerate_line_tts_endpoint() -> None:
     job_id = create_job("upload", "/tmp/a.mp4", "重配测试")
+    update_job_status(job_id, "WAIT_REVIEW")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard, load_storyboard
     from tests.conftest import make_shots, make_storyboard

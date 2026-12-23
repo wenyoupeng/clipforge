@@ -179,12 +179,18 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         worker(request).submit(job_id)
         return _redirect(f"/jobs/{job_id}")
 
+    def require_editable_job(job_id: str) -> None:
+        job = require_job(job_id)
+        if str(job["status"]) not in {"WAIT_REVIEW", "RENDERED"}:
+            raise HTTPException(status_code=409, detail="请等待任务进入人工审片阶段")
+
     @app.post("/jobs/{job_id}/lines/{line_id}/shots")
     async def update_line_shots(
         job_id: str,
         line_id: str,
         shot_ids: Annotated[list[str], Form(...)],
     ) -> RedirectResponse:
+        require_editable_job(job_id)
         job_dir = settings.jobs_dir / job_id
         storyboard_path = job_dir / "storyboard.json"
         shots = load_shots(job_dir / "shots.json")
@@ -210,6 +216,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         line_id: str,
         text: Annotated[str, Form(...)],
     ) -> RedirectResponse:
+        require_editable_job(job_id)
         if not text.strip():
             raise HTTPException(status_code=400, detail="文案不能为空")
         regenerate_single_line_tts(job_id, line_id, text.strip())
