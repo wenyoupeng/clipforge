@@ -166,10 +166,17 @@ def test_oversized_upload_is_rejected_and_removed(monkeypatch) -> None:
     assert not list((get_settings().data_dir / "uploads").glob("*.mp4"))
 
 
-def test_files_route_does_not_expose_database() -> None:
+def test_files_route_serves_job_media_without_exposing_database() -> None:
+    job_id = create_job("upload", "/tmp/a.mp4", "媒体文件")
+    from clipforge.config import get_settings
+
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "thumb.jpg").write_bytes(b"jpg")
     app = create_app(autostart_worker=False)
     with TestClient(app) as client:
         assert client.get("/files/clipforge.db").status_code == 404
+        assert client.get(f"/files/jobs/{job_id}/thumb.jpg").status_code == 200
 
 
 def test_basic_auth_when_configured(monkeypatch, tmp_path) -> None:
