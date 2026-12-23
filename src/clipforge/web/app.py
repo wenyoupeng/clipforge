@@ -1,6 +1,5 @@
 import base64
 import secrets
-import shutil
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -107,8 +106,26 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         upload_dir = settings.data_dir / "uploads"
         upload_dir.mkdir(parents=True, exist_ok=True)
         upload_path = upload_dir / f"{uuid.uuid4().hex}.mp4"
-        with upload_path.open("wb") as output:
-            shutil.copyfileobj(file.file, output)
+        max_bytes = settings.max_upload_mb * 1024 * 1024
+        total_bytes = 0
+        try:
+            with upload_path.open("wb") as output:
+                while chunk := await file.read(1024 * 1024):
+                    total_bytes += len(chunk)
+                    if total_bytes > max_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"文件超过 {settings.max_upload_mb}MB 上传上限",
+                        )
+                    output.write(chunk)
+        except Exception:
+            upload_path.unlink(missing_ok=True)
+            raise
+        finally:
+            await file.close()
+        if total_bytes == 0:
+            upload_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="上传文件为空")
         from clipforge.db import create_job
 
         job_id = create_job("upload", str(upload_path), title.strip() or filename)

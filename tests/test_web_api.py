@@ -104,6 +104,23 @@ def test_regenerate_line_tts_endpoint() -> None:
     assert (updated.lines[0].audio_duration or 0) >= 1.2
 
 
+def test_oversized_upload_is_rejected_and_removed(monkeypatch) -> None:
+    monkeypatch.setenv("MAX_UPLOAD_MB", "1")
+    from clipforge.config import get_settings, reset_settings_cache
+
+    reset_settings_cache()
+    app = create_app(autostart_worker=False)
+    payload = b"0" * (1024 * 1024 + 1)
+    with TestClient(app) as client:
+        response = client.post(
+            "/jobs/upload",
+            files={"file": ("large.mp4", payload, "video/mp4")},
+            follow_redirects=False,
+        )
+        assert response.status_code == 413
+    assert not list((get_settings().data_dir / "uploads").glob("*.mp4"))
+
+
 def test_files_route_does_not_expose_database() -> None:
     app = create_app(autostart_worker=False)
     with TestClient(app) as client:

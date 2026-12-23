@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
     max_video_seconds: float = 900.0
+    max_upload_mb: int = 1024
 
     web_auth_user: str = ""
     web_auth_pass: str = ""
