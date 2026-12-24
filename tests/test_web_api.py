@@ -57,6 +57,18 @@ def test_cross_site_write_requests_are_rejected() -> None:
         )
         assert same_origin.status_code == 303
 
+        rewritten_host = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "反代同源"},
+            headers={
+                "host": "127.0.0.1:18081",
+                "origin": "http://testserver",
+                "sec-fetch-site": "same-origin",
+            },
+            follow_redirects=False,
+        )
+        assert rewritten_host.status_code == 303
+
 
 def test_review_page_handles_incomplete_job() -> None:
     create_job("url", "https://example.com/a", "未完成")

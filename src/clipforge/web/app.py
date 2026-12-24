@@ -67,11 +67,16 @@ def is_cross_site_write(request: Request) -> bool:
         return False
     host = request.headers.get("host", "").lower()
     origin = request.headers.get("origin", "")
+    fetch_site = request.headers.get("sec-fetch-site", "").lower()
+    if fetch_site == "same-origin":
+        return False
+    if fetch_site in {"cross-site", "same-site"}:
+        return True
     if origin:
         origin_host = urlsplit(origin).netloc.lower()
         if host and origin_host and origin_host != host:
             return True
-    return request.headers.get("sec-fetch-site", "").lower() in {"cross-site", "same-site"}
+    return False
 
 
 def _redirect(path: str) -> RedirectResponse:
