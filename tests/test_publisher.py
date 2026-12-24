@@ -1,0 +1,642 @@
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from clipforge.config import get_settings
+from clipforge.db import (
+    create_job,
+    ensure_publish_records,
+    get_job,
+    get_publish_record_for_platform,
+    list_agent_logs,
+    list_publish_records,
+    mark_publish_record_manual,
+    update_job_status,
+)
+from clipforge.publish.adb_publisher import ADBPlatformPublisher, PublishCoordinator
+from clipforge.publish.base import PublishPayload
+from clipforge.publish.device import ADBDevice, ElementNotFoundError
+from clipforge.publish.mock import MockPublisher
+from clipforge.publish.platforms.common import PopupRiskAbort
+from clipforge.publish.platforms.douyin import publish_douyin
+from clipforge.publish.platforms.kuaishou import publish_kuaishou
+from clipforge.publish.platforms.xiaohongshu import publish_xiaohongshu
+from clipforge.publish.popup_agent import PopupRescueAgent
+from clipforge.schemas import PopupAction, PublishResult, dump_storyboard, load_storyboard
+from tests.conftest import make_storyboard
+
+
+def make_rendered_job() -> str:
+    job_id = create_job("upload", "dummy.mp4", "发布测试")
+    update_job_status(job_id, "RENDERED")
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "video_9x16.mp4").write_bytes(b"video")
+    (output_dir / "cover_3x4.jpg").write_bytes(b"cover")
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+    return job_id
+
+
+def payload_for(job_id: str, mode: str = "draft") -> PublishPayload:
+    job_dir = get_settings().jobs_dir / job_id
+    return PublishPayload(
+        job_id=job_id,
+        video_path=job_dir / "output" / "video_9x16.mp4",
+        cover_path=job_dir / "output" / "cover_3x4.jpg",
+        storyboard=load_storyboard(job_dir / "storyboard.json"),
+        mode=mode,
+    )
+
+
+class FakeDevice:
+    serial = "fake-serial"
+
+    def __init__(self, fail_click_texts: set[str] | None = None) -> None:
+        self.fail_click_texts = fail_click_texts or set()
+        self.failed_once: set[str] = set()
+        self.clicks: list[dict[str, Any]] = []
+        self.inputs: list[tuple[dict[str, Any], str]] = []
+        self.packages: list[str] = []
+        self.taps: list[tuple[float, float]] = []
+        self.screenshots: list[Path] = []
+        self.pushed: list[tuple[Path, str]] = []
+        self.cleanups: list[int] = []
+
+    def ensure_ready(self) -> int:
+        return 80
+
+    def push_media(self, local_path: Path, remote_name: str) -> str:
+        self.pushed.append((local_path, remote_name))
+        return f"/sdcard/DCIM/Camera/{remote_name}"
+
+    def refresh_media(self, remote_path: str) -> None:
+        return None
+
+    def cleanup_old_files(self, days: int = 3) -> None:
+        self.cleanups.append(days)
+
+    def launch_app(self, package: str) -> None:
+        self.packages.append(package)
+
+    def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
+        text = str(selector.get("text") or selector.get("resourceId") or selector)
+        if text in self.fail_click_texts and text not in self.failed_once:
+            self.failed_once.add(text)
+            raise ElementNotFoundError(f"missing {text}")
+        self.clicks.append(selector)
+
+    def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
+        self.inputs.append((selector, text))
+
+    def tap_normalized(self, x: float, y: float) -> None:
+        self.taps.append((x, y))
+
+    def screenshot(self, target: Path) -> Path:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"png")
+        self.screenshots.append(target)
+        return target
+
+
+def test_mock_publisher_writes_platform_evidence() -> None:
+    job_id = make_rendered_job()
+    result = MockPublisher().publish(payload_for(job_id), "douyin")
+    assert result.status == "DRAFT_SAVED"
+    evidence_path = get_settings().jobs_dir / job_id / "output" / "publish_mock" / "douyin.json"
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    assert evidence["platform"] == "douyin"
+    assert evidence["douyin_caption"] == "测试文案"
+    assert evidence["kuaishou_caption"] == "快手测试文案"
+    assert len(evidence["hashtags"]) == 3
+
+
+def test_publish_coordinator_completes_three_independent_platforms() -> None:
+    job_id = make_rendered_job()
+    final = PublishCoordinator().publish_job(job_id)
+    assert final == "COMPLETED"
+    job = get_job(job_id)
+    assert job is not None
+    assert job["status"] == "COMPLETED"
+    records = list_publish_records(job_id)
+    assert {record["platform"] for record in records} == {"douyin", "kuaishou", "xiaohongshu"}
+    assert all(record["status"] == "DRAFT_SAVED" for record in records)
+    assert all(record["attempts"] == 1 for record in records)
+    evidence_dir = get_settings().jobs_dir / job_id / "output" / "publish_mock"
+    assert {path.stem for path in evidence_dir.glob("*.json")} == {
+        "douyin",
+        "kuaishou",
+        "xiaohongshu",
+    }
+
+
+def test_failed_platform_can_be_retried_independently() -> None:
+    class FailDouyinPublisher(MockPublisher):
+        failed = False
+
+        def publish(self, payload: PublishPayload, platform: str):
+            if platform == "douyin" and not self.failed:
+                self.failed = True
+                raise RuntimeError("抖音界面失联")
+            return super().publish(payload, platform)
+
+    job_id = make_rendered_job()
+    publisher = FailDouyinPublisher()
+    coordinator = PublishCoordinator(publisher=publisher)
+    assert coordinator.publish_job(job_id) == "PARTIAL_PUBLISHED"
+    douyin = get_publish_record_for_platform(job_id, "douyin")
+    assert douyin is not None
+    assert douyin["status"] == "FAILED"
+    assert "抖音界面失联" in str(douyin["error_message"])
+
+    assert coordinator.publish_job(job_id, only_platform="douyin") == "COMPLETED"
+    douyin = get_publish_record_for_platform(job_id, "douyin")
+    assert douyin is not None
+    assert douyin["status"] == "DRAFT_SAVED"
+    assert douyin["attempts"] == 2
+    others = [record for record in list_publish_records(job_id) if record["platform"] != "douyin"]
+    assert all(record["attempts"] == 1 for record in others)
+
+
+def test_publish_window_quota_and_cooldown(isolated_settings) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_window_start = "09:00"
+    isolated_settings.publish_window_end = "22:30"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 5
+    isolated_settings.publish_cooldown_max_sec = 5
+    now = datetime(2025, 1, 1, 23, 0, tzinfo=UTC)
+    job_id = make_rendered_job()
+    coordinator = PublishCoordinator(now_func=lambda: now, sleep_func=lambda _seconds: None)
+    assert coordinator.publish_job(job_id) == "PUBLISHING"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["status"] == "PENDING"
+    assert record["scheduled_after"]
+
+    in_window = datetime(2025, 1, 2, 9, 0, tzinfo=UTC)
+    isolated_settings.daily_publish_limit_per_platform = 1
+    first_success = make_rendered_job()
+    assert (
+        PublishCoordinator(
+            now_func=lambda: in_window, sleep_func=lambda _seconds: None
+        ).publish_job(first_success)
+        == "COMPLETED"
+    )
+    sleeps: list[float] = []
+    limited = PublishCoordinator(now_func=lambda: in_window, sleep_func=sleeps.append)
+    assert limited.publish_job(job_id) == "PUBLISHING"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["status"] == "PENDING"
+    assert "发布上限" in str(record["error_message"])
+    assert sleeps == []
+
+
+def test_adb_device_shell_sequences_cover_media_refresh_and_cleanup(monkeypatch) -> None:
+    device = ADBDevice("serial-1")
+    calls: list[list[str]] = []
+
+    def fake_adb(args: list[str], timeout: int = 30) -> str:
+        calls.append(args)
+        if args[:2] == ["shell", "dumpsys"]:
+            return "level: 88"
+        if args[0] == "get-state":
+            return "device"
+        return "ok"
+
+    monkeypatch.setattr(device, "adb", fake_adb)
+    device.refresh_media("/sdcard/DCIM/Camera/clipforge_x.mp4")
+    device.cleanup_old_files(days=3)
+
+    refresh_commands = [
+        args for args in calls if "scan_file" in args or "MEDIA_SCANNER_SCAN_FILE" in args
+    ]
+    assert len(refresh_commands) == 2
+    find_call = next(args for args in calls if args[:2] == ["shell", "find"])
+    assert "clipforge_*" in find_call
+    assert "+3" in find_call
+
+
+def test_platform_flows_use_uiautomator_text_entry() -> None:
+    job_id = make_rendered_job()
+    payload = payload_for(job_id)
+    douyin_device = FakeDevice()
+    publish_douyin(payload, douyin_device)
+    assert douyin_device.packages == ["com.ss.android.ugc.aweme"]
+    assert douyin_device.inputs
+    assert "测试文案" in douyin_device.inputs[0][1]
+    assert "#测试" in douyin_device.inputs[0][1]
+    assert douyin_device.clicks[-1].get("text") == "存草稿"
+
+    direct_payload = payload_for(job_id, mode="direct")
+    kuaishou_device = FakeDevice()
+    publish_kuaishou(direct_payload, kuaishou_device)
+    assert kuaishou_device.packages == ["com.smile.gifmaker"]
+    assert "快手测试文案" in kuaishou_device.inputs[0][1]
+    assert kuaishou_device.clicks[-1].get("text") == "发布"
+
+    xhs_device = FakeDevice()
+    publish_xiaohongshu(payload, xhs_device)
+    input_texts = [text for _selector, text in xhs_device.inputs]
+    assert "测试封面标题" in input_texts
+    assert any("测试正文" in text and "#测试" in text for text in input_texts)
+    assert xhs_device.clicks[-1].get("text") == "存草稿"
+
+
+def test_xiaohongshu_cover_fallback_keeps_first_frame() -> None:
+    job_id = make_rendered_job()
+    device = FakeDevice(fail_click_texts={"编辑封面"})
+    publish_xiaohongshu(payload_for(job_id), device)
+    logs = list_agent_logs(job_id)
+    assert any(log["tool_name"] == "xiaohongshu_cover_fallback" for log in logs)
+    assert device.clicks[-1].get("text") == "存草稿"
+
+
+class ScriptedPopup(PopupRescueAgent):
+    def __init__(self, actions: list[PopupAction], *args: Any) -> None:
+        super().__init__(*args)
+        self.actions = actions
+        self.calls = 0
+
+    def decide(self, screenshot: Path) -> PopupAction:
+        action = self.actions[min(self.calls, len(self.actions) - 1)]
+        self.calls += 1
+        return action
+
+
+def test_popup_rescue_closes_popup_within_two_rounds_and_retries() -> None:
+    job_id = make_rendered_job()
+    device = FakeDevice(fail_click_texts={"com.ss.android.ugc.aweme:id/plus"})
+    actions = [
+        PopupAction(action="UNKNOWN", reason="未识别"),
+        PopupAction(action="CLOSE_POPUP", tap_x=0.92, tap_y=0.08, reason="关闭弹窗"),
+    ]
+
+    def factory(job_id: str, platform: str, ui_device: FakeDevice) -> ScriptedPopup:
+        return ScriptedPopup(actions, job_id, platform, ui_device)
+
+    publish_douyin(payload_for(job_id), device, popup_factory=factory)
+    assert device.taps == [(0.92, 0.08)]
+    assert len(device.screenshots) == 2
+    assert device.clicks[0].get("description") == "底部加号"
+    logs = list_agent_logs(job_id)
+    popup_logs = [log for log in logs if log["agent_type"] == "popup"]
+    assert len(popup_logs) == 2
+    assert all(log["screenshot_path"] for log in popup_logs)
+
+
+def test_popup_abort_risk_marks_publish_record_and_stops(monkeypatch) -> None:
+    job_id = make_rendered_job()
+    get_settings().publish_platforms = "douyin"
+    device = FakeDevice(fail_click_texts={"com.ss.android.ugc.aweme:id/plus"})
+
+    monkeypatch.setattr(
+        "clipforge.publish.popup_agent.PopupRescueAgent.decide",
+        lambda self, screenshot: PopupAction(action="ABORT_RISK", reason="检测到账号封禁风险"),
+    )
+    risk_calls: list[tuple[str, str, str, str | None]] = []
+
+    def fake_notify(
+        job_id: str, platform: str, reason: str, screenshot_path: str | None = None
+    ) -> bool:
+        risk_calls.append((job_id, platform, reason, screenshot_path))
+        return True
+
+    monkeypatch.setattr("clipforge.publish.adb_publisher.notify_risk", fake_notify)
+    publisher = ADBPlatformPublisher(device_factory=lambda: device)
+    final = PublishCoordinator(publisher=publisher, sleep_func=lambda _seconds: None).publish_job(
+        job_id
+    )
+    assert final == "FAILED"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["status"] == "ABORTED_RISK"
+    assert record["screenshot_path"]
+    assert risk_calls and risk_calls[0][0] == job_id
+
+    with pytest.raises(PopupRiskAbort):
+        raise PopupRiskAbort(PopupAction(action="ABORT_RISK", reason="risk"))
+
+
+def test_random_cooldown_defers_without_blocking_worker(isolated_settings) -> None:
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 5
+    isolated_settings.publish_cooldown_max_sec = 5
+    current = datetime.now(UTC)
+
+    def dynamic_now() -> datetime:
+        return current
+
+    first_job = make_rendered_job()
+    assert PublishCoordinator(now_func=dynamic_now).publish_job(first_job) == "COMPLETED"
+
+    second_job = make_rendered_job()
+    sleeps: list[float] = []
+    coordinator = PublishCoordinator(now_func=dynamic_now, sleep_func=sleeps.append)
+    assert coordinator.publish_job(second_job) == "PUBLISHING"
+    assert sleeps == []
+    record = get_publish_record_for_platform(second_job, "douyin")
+    assert record is not None
+    assert record["scheduled_after"] is not None
+
+    current = current + timedelta(seconds=6)
+    assert coordinator.publish_job(second_job) == "COMPLETED"
+    assert sleeps == []
+
+
+def test_adb_ready_wake_unlock_and_low_battery_notification(monkeypatch) -> None:
+    device = ADBDevice("serial-1")
+    calls: list[list[str]] = []
+
+    def fake_adb(args: list[str], timeout: int = 30) -> str:
+        calls.append(args)
+        if args[0] == "get-state":
+            return "device"
+        if args[:2] == ["shell", "dumpsys"]:
+            return "level: 15"
+        return "ok"
+
+    notices: list[tuple[str, int]] = []
+    monkeypatch.setattr(device, "adb", fake_adb)
+    monkeypatch.setattr(
+        "clipforge.publish.device.notify_low_battery",
+        lambda serial, percent: notices.append((serial, percent)) or True,
+    )
+    assert device.ensure_ready() == 15
+    assert ["shell", "input", "keyevent", "224"] in calls
+    assert ["shell", "input", "keyevent", "82"] in calls
+    assert notices == [("serial-1", 15)]
+
+
+def test_adb_ui_failure_captures_publish_screenshot() -> None:
+    class AlwaysFailDevice(FakeDevice):
+        def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
+            raise ElementNotFoundError("控件永久缺失")
+
+    job_id = make_rendered_job()
+    device = AlwaysFailDevice()
+    publisher = ADBPlatformPublisher(device_factory=lambda: device)
+    result = publisher.publish(payload_for(job_id), "douyin")
+    assert result.status == "FAILED"
+    assert result.screenshot_path == "publish_screenshots/douyin_failure.png"
+    assert (
+        get_settings().jobs_dir / job_id / "publish_screenshots" / "douyin_failure.png"
+    ).exists()
+
+
+def test_popup_rescue_budget_is_two_rounds_per_platform_publish() -> None:
+    job_id = make_rendered_job()
+    device = FakeDevice(fail_click_texts={"com.ss.android.ugc.aweme:id/plus", "相册"})
+    actions = [
+        PopupAction(action="UNKNOWN", reason="未识别"),
+        PopupAction(action="CLOSE_POPUP", tap_x=0.9, tap_y=0.1, reason="关闭"),
+    ]
+
+    def factory(job_id: str, platform: str, ui_device: FakeDevice) -> ScriptedPopup:
+        return ScriptedPopup(actions, job_id, platform, ui_device)
+
+    try:
+        publish_douyin(payload_for(job_id), device, popup_factory=factory)
+    except ElementNotFoundError:
+        pass
+    else:
+        raise AssertionError("第二个控件耗尽救火预算后应失败")
+
+    assert len(device.screenshots) == 2
+    popup_logs = [log for log in list_agent_logs(job_id) if log["agent_type"] == "popup"]
+    assert len(popup_logs) == 2
+    assert max(log["round_num"] for log in popup_logs) == 2
+
+
+def test_wireless_adb_serial_is_connected_before_state_check(monkeypatch) -> None:
+    device = ADBDevice("192.168.1.23:5555")
+    commands: list[list[str]] = []
+
+    class Result:
+        stdout = "already connected to 192.168.1.23:5555\n"
+        stderr = ""
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> Result:
+        commands.append(command)
+        return Result()
+
+    monkeypatch.setattr("clipforge.publish.device.run_command", fake_run)
+    device.connect_wireless()
+    assert commands[0][-2:] == ["connect", "192.168.1.23:5555"]
+
+
+def test_missing_output_marks_platform_record_failed_not_stuck_running(isolated_settings) -> None:
+    isolated_settings.publish_window_start = "00:00"
+    isolated_settings.publish_window_end = "23:59"
+    job_id = create_job("upload", "dummy.mp4", "缺失成片")
+    ensure_publish_records(job_id, ["douyin"], "draft")
+
+    result = PublishCoordinator(publisher=MockPublisher()).publish_job(job_id)
+
+    assert result == "FAILED"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["status"] == "FAILED"
+    assert record["attempts"] == 1
+    assert record["error_message"]
+
+
+def test_draft_window_relaxation_is_configurable(isolated_settings) -> None:
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_mode = "draft"
+    isolated_settings.publish_window_start = "09:00"
+    isolated_settings.publish_window_end = "22:30"
+    outside = datetime(2025, 1, 1, 23, 0, tzinfo=UTC)
+
+    isolated_settings.publish_draft_ignore_window = True
+    relaxed_job = make_rendered_job()
+    assert (
+        PublishCoordinator(now_func=lambda: outside, sleep_func=lambda _s: None).publish_job(
+            relaxed_job
+        )
+        == "COMPLETED"
+    )
+
+    isolated_settings.publish_draft_ignore_window = False
+    strict_job = make_rendered_job()
+    assert (
+        PublishCoordinator(now_func=lambda: outside, sleep_func=lambda _s: None).publish_job(
+            strict_job
+        )
+        == "PUBLISHING"
+    )
+    record = get_publish_record_for_platform(strict_job, "douyin")
+    assert record is not None
+    assert record["status"] == "PENDING"
+    assert record["scheduled_after"]
+
+
+def test_cleanup_failure_after_successful_flow_does_not_duplicate_post() -> None:
+    class CleanupFailDevice(FakeDevice):
+        def cleanup_old_files(self, days: int = 3) -> None:
+            raise RuntimeError("手机存储清理超时")
+
+    job_id = make_rendered_job()
+    publisher = ADBPlatformPublisher(device_factory=lambda: CleanupFailDevice())
+
+    result = publisher.publish(payload_for(job_id), "douyin")
+
+    assert result.status == "DRAFT_SAVED"
+
+
+def test_interrupted_running_release_requires_manual_confirmation() -> None:
+    job_id = make_rendered_job()
+    get_settings().publish_platforms = "douyin"
+    ensure_publish_records(job_id, ["douyin"], "draft")
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    from clipforge.db import update_publish_record
+
+    update_publish_record(int(record["id"]), status="RUNNING", attempts=1)
+
+    final = PublishCoordinator(publisher=MockPublisher()).publish_job(job_id)
+
+    assert final == "FAILED"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["status"] == "FAILED"
+    assert record["attempts"] == 1
+    assert "人工确认" in str(record["error_message"])
+    assert not (
+        get_settings().jobs_dir / job_id / "output" / "publish_mock" / "douyin.json"
+    ).exists()
+
+
+def test_deferred_manual_platform_outside_automatic_list_resumes(isolated_settings) -> None:
+    isolated_settings.publish_platforms = "douyin"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["xiaohongshu"], "draft")
+    record = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert record is not None
+    mark_publish_record_manual(int(record["id"]))
+    from clipforge.db import update_publish_record
+
+    update_publish_record(
+        int(record["id"]), scheduled_after=datetime(2000, 1, 1, tzinfo=UTC).isoformat()
+    )
+
+    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
+        job_id
+    )
+
+    assert final == "COMPLETED"
+    record = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert record is not None
+    assert record["status"] == "DRAFT_SAVED"
+    assert record["attempts"] == 1
+
+
+def test_disabled_automatic_platform_does_not_resume_or_block_completion(isolated_settings) -> None:
+    isolated_settings.publish_platforms = "xiaohongshu"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["xiaohongshu"], "draft")
+
+    isolated_settings.publish_platforms = "douyin"
+    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
+        job_id
+    )
+
+    assert final == "COMPLETED"
+    xhs = get_publish_record_for_platform(job_id, "xiaohongshu")
+    douyin = get_publish_record_for_platform(job_id, "douyin")
+    assert xhs is not None and douyin is not None
+    assert xhs["status"] == "PENDING"
+    assert xhs["attempts"] == 0
+    assert douyin["status"] == "DRAFT_SAVED"
+
+
+def test_window_reopening_does_not_bypass_unfinished_cooldown(
+    isolated_settings, monkeypatch
+) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_window_start = "22:00"
+    isolated_settings.publish_window_end = "21:00"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 7200
+    isolated_settings.publish_cooldown_max_sec = 7200
+    current = datetime(2025, 1, 1, 20, 30, tzinfo=UTC)
+
+    def dynamic_now() -> datetime:
+        return current
+
+    monkeypatch.setattr(
+        "clipforge.db.local_now", lambda: current.isoformat(timespec="milliseconds")
+    )
+
+    first_job = make_rendered_job()
+    assert PublishCoordinator(now_func=dynamic_now).publish_job(first_job) == "COMPLETED"
+
+    current = datetime(2025, 1, 1, 21, 30, tzinfo=UTC)
+    second_job = make_rendered_job()
+    coordinator = PublishCoordinator(now_func=dynamic_now)
+    assert coordinator.publish_job(second_job) == "PUBLISHING"
+    record = get_publish_record_for_platform(second_job, "douyin")
+    assert record is not None
+    assert str(record["scheduled_after"]).startswith("2025-01-01T22:30")
+
+    current = datetime(2025, 1, 1, 22, 0, tzinfo=UTC)
+    assert coordinator.publish_job(second_job) == "PUBLISHING"
+
+    current = datetime(2025, 1, 1, 22, 31, tzinfo=UTC)
+    assert coordinator.publish_job(second_job) == "COMPLETED"
+
+
+def test_disabled_interrupted_platform_is_recovered_without_reposting(isolated_settings) -> None:
+    isolated_settings.publish_platforms = "xiaohongshu"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["xiaohongshu"], "draft")
+    record = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert record is not None
+    from clipforge.db import update_publish_record
+
+    update_publish_record(int(record["id"]), status="RUNNING", attempts=1)
+
+    isolated_settings.publish_platforms = "douyin"
+    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
+        job_id
+    )
+
+    assert final == "COMPLETED"
+    record = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert record is not None
+    assert record["status"] == "FAILED"
+    assert record["attempts"] == 1
+    assert "人工确认" in str(record["error_message"])
+    assert not (
+        get_settings().jobs_dir / job_id / "output" / "publish_mock" / "xiaohongshu.json"
+    ).exists()
+
+
+def test_disabled_platform_success_still_counts_toward_partial_completion(
+    isolated_settings,
+) -> None:
+    class DouyinFailPublisher(MockPublisher):
+        def publish(self, payload: PublishPayload, platform: str) -> PublishResult:
+            if platform == "douyin":
+                return PublishResult(platform="douyin", status="FAILED", message="douyin failed")
+            return super().publish(payload, platform)
+
+    isolated_settings.publish_platforms = "douyin,xiaohongshu"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["douyin", "xiaohongshu"], "draft")
+    xhs = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert xhs is not None
+    from clipforge.db import update_publish_record
+
+    update_publish_record(int(xhs["id"]), status="DRAFT_SAVED", attempts=1)
+
+    isolated_settings.publish_platforms = "douyin"
+    final = PublishCoordinator(
+        publisher=DouyinFailPublisher(), sleep_func=lambda _seconds: None
+    ).publish_job(job_id)
+
+    assert final == "PARTIAL_PUBLISHED"

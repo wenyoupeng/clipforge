@@ -29,7 +29,7 @@ def build_shot_ranges(video_path: Path) -> list[tuple[float, float]]:
     if len(ranges) >= 4:
         return ranges
 
-    # 兜底均匀切片：优先 3 秒一段；素材较短时仍保证至少 4 个可用镜头。
+    # 兜底均匀切片:优先 3 秒一段;素材较短时仍保证至少 4 个可用镜头。
     step = min(3.0, max(1.0, duration / 4.0))
     fallback: list[tuple[float, float]] = []
     start = 0.0

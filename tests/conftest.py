@@ -15,6 +15,10 @@ def isolated_settings(tmp_path, monkeypatch) -> Iterator[Settings]:
     monkeypatch.setenv("TTS_PROVIDER", "mock")
     monkeypatch.setenv("MIN_VIDEO_SECONDS", "1")
     monkeypatch.setenv("MAX_VIDEO_SECONDS", "900")
+    monkeypatch.setenv("PUBLISHER_TYPE", "mock")
+    monkeypatch.setenv("PUBLISH_COOLDOWN_MIN_SEC", "0")
+    monkeypatch.setenv("PUBLISH_COOLDOWN_MAX_SEC", "0")
+    monkeypatch.setenv("AUTO_APPROVE_GREEN", "false")
     reset_settings_cache()
     from clipforge.config import get_settings
 
@@ -46,6 +50,7 @@ def make_storyboard(
         hook_title_line1="海外好物",
         hook_title_line2="一眼心动",
         douyin_caption="测试文案",
+        kuaishou_caption="快手测试文案",
         hashtags=["#测试", "#好物", "#开箱"],
         xhs_title="测试封面标题",
         xhs_body="测试正文",

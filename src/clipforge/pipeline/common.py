@@ -1,5 +1,7 @@
+import asyncio
 import json
-import subprocess
+import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -8,8 +10,63 @@ from PIL import ImageFont
 from clipforge.config import get_settings
 
 
-def run_command(command: list[str], *, timeout: int = 600) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+@dataclass(frozen=True)
+class CommandResult:
+    args: list[str]
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+async def _exec_bytes(command: list[str], timeout: int) -> tuple[int, bytes, bytes]:
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except TimeoutError as exc:
+        process.kill()
+        await process.wait()
+        raise RuntimeError(f"command timed out after {timeout}s: {command[0]}") from exc
+    return process.returncode or 0, stdout, stderr
+
+
+def _run_coro_in_thread(coro: Any) -> Any:
+    values: dict[str, Any] = {}
+
+    def runner() -> None:
+        try:
+            values["result"] = asyncio.run(coro)
+        except BaseException as exc:
+            values["error"] = exc
+
+    thread = threading.Thread(target=runner, daemon=True)
+    thread.start()
+    thread.join()
+    if "error" in values:
+        raise values["error"]
+    return values.get("result")
+
+
+def run_process_bytes(command: list[str], *, timeout: int = 600) -> tuple[int, bytes, bytes]:
+    coro = _exec_bytes(command, timeout)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    return _run_coro_in_thread(coro)
+
+
+def run_command(command: list[str], *, timeout: int = 600) -> CommandResult:
+    returncode, stdout_bytes, stderr_bytes = run_process_bytes(command, timeout=timeout)
+    result = CommandResult(
+        args=command,
+        returncode=returncode,
+        stdout=stdout_bytes.decode("utf-8", errors="replace"),
+        stderr=stderr_bytes.decode("utf-8", errors="replace"),
+    )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()[-2000:]
         raise RuntimeError(f"command failed ({result.returncode}): {command[0]}\n{detail}")

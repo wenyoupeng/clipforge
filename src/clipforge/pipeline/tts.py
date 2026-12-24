@@ -48,14 +48,20 @@ def _edge_tts(text: str, target: Path) -> None:
 
 def _openai_tts(text: str, target: Path) -> None:
     settings = get_settings()
-    if not settings.tts_api_key:
-        raise ValueError("TTS_PROVIDER=openai_tts 需要配置 TTS_API_KEY")
     base_url = settings.tts_base_url.rstrip("/")
+    api_key = settings.tts_api_key
+    if not api_key and base_url == settings.llm_base_url.rstrip("/"):
+        api_key = settings.llm_api_key
+    if not api_key:
+        raise ValueError(
+            "TTS_PROVIDER=openai_tts 需要配置 TTS_API_KEY;仅同网关时可复用 LLM_API_KEY"
+        )
     response = httpx.post(
         f"{base_url}/audio/speech",
-        headers={"Authorization": f"Bearer {settings.tts_api_key}"},
+        headers={"Authorization": f"Bearer {api_key}"},
         json={"model": "tts-1", "voice": settings.tts_voice, "input": text},
         timeout=120,
+        trust_env=False,
     )
     response.raise_for_status()
     target.write_bytes(response.content)
@@ -69,7 +75,7 @@ def _dashscope_tts(text: str, target: Path) -> None:
         import dashscope
         from dashscope.audio.tts_v2 import SpeechSynthesizer
     except ImportError as exc:
-        raise ValueError("请先安装可选依赖：pip install 'clipforge[dashscope]'") from exc
+        raise ValueError("请先安装可选依赖:pip install 'clipforge[dashscope]'") from exc
 
     dashscope.api_key = settings.dashscope_api_key
     synthesizer = SpeechSynthesizer(model="cosyvoice-v1", voice=settings.tts_voice)

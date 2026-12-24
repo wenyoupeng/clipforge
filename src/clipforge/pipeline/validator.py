@@ -80,7 +80,7 @@ def validate_line(line: Line, shots: list[Shot]) -> LineValidation:
             issues.append(
                 ValidationIssue(
                     line_id=line.id,
-                    reason=f"画面时长不足，音画倍速 {speed_ratio:.2f} 低于 {GREEN_MIN_RATIO:.2f}",
+                    reason=f"画面时长不足,音画倍速 {speed_ratio:.2f} 低于 {GREEN_MIN_RATIO:.2f}",
                     suggestion="删减字数或追加 1 个镜头",
                     speed_ratio=round(speed_ratio, 3),
                 )
@@ -89,7 +89,7 @@ def validate_line(line: Line, shots: list[Shot]) -> LineValidation:
             issues.append(
                 ValidationIssue(
                     line_id=line.id,
-                    reason=f"画面时长过长，音画倍速 {speed_ratio:.2f} 高于 {GREEN_MAX_RATIO:.2f}",
+                    reason=f"画面时长过长,音画倍速 {speed_ratio:.2f} 高于 {GREEN_MAX_RATIO:.2f}",
                     suggestion="减少 1 个镜头或适当增加口播字数",
                     speed_ratio=round(speed_ratio, 3),
                 )

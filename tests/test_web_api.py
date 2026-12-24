@@ -1,5 +1,6 @@
 import threading
 
+import pytest
 from fastapi.testclient import TestClient
 
 from clipforge.db import create_job, get_job, update_job_status
@@ -39,7 +40,7 @@ def test_review_page_handles_incomplete_job() -> None:
 
 
 def test_review_page_renders_storyboard_and_shots() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "完整审片")
+    job_id = create_job("upload", "dummy.mp4", "完整审片")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard
     from tests.conftest import make_shots, make_storyboard
@@ -61,7 +62,7 @@ def test_review_page_renders_storyboard_and_shots() -> None:
 
 
 def test_review_page_preserves_duplicate_shot_selection() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "重复镜头审片")
+    job_id = create_job("upload", "dummy.mp4", "重复镜头审片")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard
     from tests.conftest import make_shots, make_storyboard
@@ -79,7 +80,7 @@ def test_review_page_preserves_duplicate_shot_selection() -> None:
 
 
 def test_update_line_shots_endpoint() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "换镜测试")
+    job_id = create_job("upload", "dummy.mp4", "换镜测试")
     update_job_status(job_id, "RENDERED")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard, load_storyboard
@@ -110,7 +111,7 @@ def test_update_line_shots_endpoint() -> None:
 
 
 def test_unchanged_shot_selection_preserves_export() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "未改镜头")
+    job_id = create_job("upload", "dummy.mp4", "未改镜头")
     update_job_status(job_id, "RENDERED")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard
@@ -139,7 +140,7 @@ def test_unchanged_shot_selection_preserves_export() -> None:
 
 
 def test_empty_second_shot_slot_is_treated_as_unchanged() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "空第二镜头")
+    job_id = create_job("upload", "dummy.mp4", "空第二镜头")
     update_job_status(job_id, "RENDERED")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard
@@ -168,7 +169,7 @@ def test_empty_second_shot_slot_is_treated_as_unchanged() -> None:
 
 
 def test_update_line_shots_rejects_text_card() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "字卡换镜")
+    job_id = create_job("upload", "dummy.mp4", "字卡换镜")
     update_job_status(job_id, "WAIT_REVIEW")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard
@@ -192,7 +193,7 @@ def test_update_line_shots_rejects_text_card() -> None:
 
 
 def test_render_rejected_for_non_render_failure() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "提前渲染")
+    job_id = create_job("upload", "dummy.mp4", "提前渲染")
     update_job_status(job_id, "FAILED", failed_step="INGESTED", error_message="bad input")
     app = create_app(autostart_worker=False)
     with TestClient(app) as client:
@@ -201,7 +202,7 @@ def test_render_rejected_for_non_render_failure() -> None:
 
 
 def test_review_edit_rejected_before_wait_review() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "提前编辑")
+    job_id = create_job("upload", "dummy.mp4", "提前编辑")
     app = create_app(autostart_worker=False)
     with TestClient(app) as client:
         response = client.post(
@@ -213,7 +214,7 @@ def test_review_edit_rejected_before_wait_review() -> None:
 
 
 def test_regenerate_line_tts_endpoint() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "重配测试")
+    job_id = create_job("upload", "dummy.mp4", "重配测试")
     update_job_status(job_id, "WAIT_REVIEW")
     from clipforge.config import get_settings
     from clipforge.schemas import dump_shots, dump_storyboard, load_storyboard
@@ -239,7 +240,7 @@ def test_regenerate_line_tts_endpoint() -> None:
 
 
 def test_failed_tts_edit_preserves_existing_export(monkeypatch) -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "重配失败")
+    job_id = create_job("upload", "dummy.mp4", "重配失败")
     update_job_status(job_id, "RENDERED")
     from clipforge.config import get_settings
 
@@ -269,7 +270,7 @@ def test_failed_tts_edit_preserves_existing_export(monkeypatch) -> None:
 
 
 def test_overlapping_narration_edits_are_serialized(monkeypatch) -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "并发重配")
+    job_id = create_job("upload", "dummy.mp4", "并发重配")
     update_job_status(job_id, "RENDERED")
 
     import clipforge.web.app as web_app
@@ -331,7 +332,7 @@ def test_oversized_upload_is_rejected_and_removed(monkeypatch) -> None:
 
 
 def test_files_route_serves_job_media_without_exposing_database() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "媒体文件")
+    job_id = create_job("upload", "dummy.mp4", "媒体文件")
     from clipforge.config import get_settings
 
     job_dir = get_settings().jobs_dir / job_id
@@ -356,3 +357,186 @@ def test_basic_auth_when_configured(monkeypatch, tmp_path) -> None:
         assert client.get("/").status_code == 401
         assert client.get("/", auth=("u", "p")).status_code == 200
     reset_settings_cache()
+
+
+def test_discover_page_crud_and_manual_candidate_actions(monkeypatch) -> None:
+    from clipforge.schemas import DiscoveredItem
+
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.fetch_source_items",
+        lambda _source: [
+            DiscoveredItem(
+                source_url="https://example.com/found",
+                title="候选商品视频",
+                duration_sec=90,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.score_candidates",
+        lambda items: [(8, "功能直观") for _item in items],
+    )
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        created = client.post(
+            "/discover/sources",
+            data={
+                "name": "海外频道",
+                "source_type": "youtube_rss",
+                "url": "https://example.com/feed",
+                "category_tag": "家居",
+            },
+            follow_redirects=False,
+        )
+        assert created.status_code == 303
+        page = client.get("/discover")
+        assert page.status_code == 200
+        assert "海外频道" in page.text
+
+        assert client.post("/discover/run", follow_redirects=False).status_code == 303
+        page = client.get("/discover")
+        assert "候选商品视频" in page.text
+        assert "功能直观" in page.text
+
+        from clipforge.db import list_candidates, list_watch_sources
+
+        source_id = int(list_watch_sources()[0]["id"])
+        candidate_id = int(list_candidates()[0]["id"])
+        toggled = client.post(f"/discover/sources/{source_id}/toggle", follow_redirects=False)
+        assert toggled.status_code == 303
+        assert list_watch_sources()[0]["enabled"] == 0
+        enqueued = client.post(f"/candidates/{candidate_id}/enqueue", follow_redirects=False)
+        assert enqueued.status_code == 303
+        assert list_candidates()[0]["status"] == "QUEUED"
+
+        edited = client.post(
+            f"/discover/sources/{source_id}/edit",
+            data={
+                "name": "海外频道改",
+                "source_type": "rss",
+                "url": "https://example.com/rss.xml",
+                "category_tag": "数码",
+            },
+            follow_redirects=False,
+        )
+        assert edited.status_code == 303
+        source = list_watch_sources()[0]
+        assert source["name"] == "海外频道改"
+        assert source["source_type"] == "rss"
+        assert source["url"] == "https://example.com/rss.xml"
+
+        from clipforge.db import create_watch_source
+
+        removable_id = create_watch_source("待删除", "rss", "https://example.com/delete", "")
+        deleted = client.post(f"/discover/sources/{removable_id}/delete", follow_redirects=False)
+        assert deleted.status_code == 303
+        assert all(int(item["id"]) != removable_id for item in list_watch_sources())
+
+
+def test_index_health_strip_and_review_publish_trigger() -> None:
+    job_id = create_job("upload", "dummy.mp4", "发布触发")
+    update_job_status(job_id, "RENDERED")
+    from clipforge.config import get_settings
+    from clipforge.schemas import dump_shots, dump_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "video_9x16.mp4").write_bytes(b"video")
+    (output_dir / "cover_3x4.jpg").write_bytes(b"cover")
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        index = client.get("/")
+        assert index.status_code == 200
+        assert "LLM 网关" in index.text
+        assert "ADB" in index.text
+        assert "磁盘" in index.text
+
+        review = client.get(f"/jobs/{job_id}")
+        assert review.status_code == 200
+        assert "推送到抖音" in review.text
+        assert "推送到快手" in review.text
+        assert "推送到小红书" in review.text
+        response = client.post(f"/jobs/{job_id}/publish/douyin", follow_redirects=False)
+        assert response.status_code == 303
+
+    job = get_job(job_id)
+    assert job is not None
+    assert job["status"] == "PUBLISHING"
+    from clipforge.db import get_publish_record_for_platform
+
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["status"] == "PENDING"
+
+
+def test_successful_platform_cannot_be_published_twice() -> None:
+    job_id = create_job("upload", "dummy.mp4", "防重复发布")
+    update_job_status(job_id, "COMPLETED")
+    from clipforge.config import get_settings
+    from clipforge.db import (
+        ensure_publish_records,
+        get_publish_record_for_platform,
+        update_publish_record,
+    )
+
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "video_9x16.mp4").write_bytes(b"video")
+    ensure_publish_records(job_id, ["douyin"], "draft")
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    update_publish_record(int(record["id"]), status="DRAFT_SAVED", attempts=1)
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(f"/jobs/{job_id}/publish/douyin", follow_redirects=False)
+        assert response.status_code == 409
+
+
+def test_openai_tts_does_not_fallback_llm_key_across_different_hosts(
+    monkeypatch, isolated_settings, tmp_path
+) -> None:
+    isolated_settings.tts_provider = "openai_tts"
+    isolated_settings.tts_api_key = ""
+    isolated_settings.llm_api_key = "llm-secret"
+    isolated_settings.llm_base_url = "http://new-api:3000/v1"
+    isolated_settings.tts_base_url = "https://api.aipilot.wiki/v1"
+    from clipforge.pipeline.tts import synthesize_text
+
+    with pytest.raises(ValueError, match="仅同网关"):
+        synthesize_text("测试", tmp_path / "voice.mp3")
+
+
+def test_openai_tts_fallback_llm_key_only_for_same_gateway(
+    monkeypatch, isolated_settings, tmp_path
+) -> None:
+    isolated_settings.tts_provider = "openai_tts"
+    isolated_settings.tts_api_key = ""
+    isolated_settings.llm_api_key = "llm-secret"
+    isolated_settings.llm_base_url = "https://api.aipilot.wiki/v1"
+    isolated_settings.tts_base_url = "https://api.aipilot.wiki/v1"
+    calls: list[dict[str, object]] = []
+
+    class Response:
+        content = b"audio"
+
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_post(url: str, **kwargs: object) -> Response:
+        calls.append({"url": url, **kwargs})
+        return Response()
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    from clipforge.pipeline.tts import synthesize_text
+
+    target = tmp_path / "voice.mp3"
+    synthesize_text("测试", target)
+    assert target.read_bytes() == b"audio"
+    assert calls[0]["headers"] == {"Authorization": "Bearer llm-secret"}

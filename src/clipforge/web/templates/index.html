@@ -7,21 +7,50 @@
   <style>
     :root { color-scheme: dark; font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif; }
     body { margin: 0; background: #111318; color: #f4f5f7; }
-    main { max-width: 1180px; margin: 0 auto; padding: 28px; }
+    main { max-width: 1240px; margin: 0 auto; padding: 28px; }
     .card { background: #1b1e26; border: 1px solid #303643; border-radius: 14px; padding: 20px; margin-bottom: 20px; }
-    input { background: #111318; color: #fff; border: 1px solid #404755; border-radius: 8px; padding: 10px; min-width: 280px; }
+    input, select { background: #111318; color: #fff; border: 1px solid #404755; border-radius: 8px; padding: 10px; min-width: 220px; }
     button, .button { background: #ffd23f; border: 0; color: #171717; border-radius: 8px; padding: 10px 16px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; }
     table { width: 100%; border-collapse: collapse; }
     th, td { padding: 12px; border-bottom: 1px solid #303643; text-align: left; vertical-align: top; }
-    .badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #343a46; font-size: 12px; }
-    .WAIT_REVIEW { background: #275d38; } .FAILED { background: #7e2d35; } .RENDERED { background: #245c86; }
+    .badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #343a46; font-size: 12px; margin: 2px; }
+    .WAIT_REVIEW { background: #275d38; } .FAILED, .ABORTED_RISK { background: #7e2d35; }
+    .RENDERED, .PUBLISHED, .DRAFT_SAVED, .COMPLETED { background: #245c86; }
+    .PUBLISHING, .RUNNING, .PARTIAL_PUBLISHED { background: #795b22; }
+    .ok { color: #70dc91; } .bad { color: #ff91a0; } .muted { color: #9aa3b2; }
     .error { color: #ff9aa4; white-space: pre-wrap; max-width: 360px; }
     form.inline { display: inline; }
+    .health { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .health-item { background: #12141a; padding: 12px; border-radius: 10px; }
   </style>
 </head>
 <body>
 <main>
   <h1>ClipForge 任务台</h1>
+
+  <section class="card">
+    <h2>系统状态</h2>
+    <div class="health">
+      <div class="health-item"><strong>LLM 网关</strong><br>
+        {% if health.gateway.online is not none %}<span class="{{ 'ok' if health.gateway.online else 'bad' }}">{{ '连通' if health.gateway.online else '离线' }}</span>{% else %}<span class="{{ 'ok' if health.gateway.configured else 'bad' }}">{{ '已配置' if health.gateway.configured else '未配置' }}</span>{% endif %}<br>
+        <small>{{ health.gateway.provider }} · {{ health.gateway.base_url }}</small>
+      </div>
+      <div class="health-item"><strong>ADB 真机</strong><br>
+        {% if health.adb.type == 'mock' %}<span class="muted">Mock 模式</span>
+        {% else %}<span class="{{ 'ok' if health.adb.online else 'bad' }}">{{ '在线' if health.adb.online else '离线' }}</span>{% if health.adb.battery is not none %} · 电量 {{ health.adb.battery }}%{% endif %}{% endif %}
+      </div>
+      <div class="health-item"><strong>今日配额</strong><br>
+        自动制作 {{ health.quota.auto_jobs }}/{{ health.quota.auto_job_limit }}<br>
+        {% for platform, count in health.quota.publish_by_platform.items() %}{{ platform_names.get(platform, platform) }} {{ count }}/{{ health.quota.publish_limit_per_platform }} {% endfor %}<br>
+        <small class="muted">合计已发布/草稿 {{ health.quota.published }} 条</small>
+      </div>
+      <div class="health-item"><strong>磁盘</strong><br>
+        已用 {{ health.disk.used_gb }}GB / {{ health.disk.total_gb }}GB<br>
+        剩余 {{ health.disk.free_gb }}GB
+      </div>
+    </div>
+    <p><a class="button" href="/discover">自动抓候选池</a></p>
+  </section>
 
   <section class="card">
     <h2>新建任务</h2>
@@ -41,12 +70,17 @@
   <section class="card">
     <h2>任务列表</h2>
     <table>
-      <thead><tr><th>任务</th><th>状态</th><th>更新时间</th><th>报错</th><th>操作</th></tr></thead>
+      <thead><tr><th>任务</th><th>状态</th><th>三平台发布</th><th>更新时间</th><th>报错</th><th>操作</th></tr></thead>
       <tbody>
       {% for job in jobs %}
         <tr>
           <td><strong>{{ job.title }}</strong><br><small>{{ job.id }}</small></td>
           <td><span class="badge {{ job.status }}">{{ job.status }}</span></td>
+          <td>
+            {% for record in publish_by_job.get(job.id, []) %}
+              <span class="badge {{ record.status }}">{{ platform_names[record.platform] }} {{ record.status }}</span>
+            {% else %}<span class="muted">未创建</span>{% endfor %}
+          </td>
           <td>{{ job.updated_at }}</td>
           <td>
             {% if job.error_message %}
@@ -54,8 +88,8 @@
             {% endif %}
           </td>
           <td>
-            <a class="button" href="/jobs/{{ job.id }}">审片</a>
-            {% if job.status == 'FAILED' %}
+            <a class="button" href="/jobs/{{ job.id }}">审片/发布</a>
+            {% if job.status == 'FAILED' and job.failed_step != 'PUBLISHING' %}
             <form class="inline" method="post" action="/jobs/{{ job.id }}/retry"><button>从失败步重试</button></form>
             {% endif %}
           </td>

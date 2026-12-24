@@ -108,7 +108,7 @@ def test_repeated_shot_is_rendered_for_each_binding(tmp_path) -> None:
 def test_subtitle_chunks_preserve_highlight_keywords() -> None:
     from clipforge.pipeline.render import _chunks
 
-    text = "前面的铺垫很长，关键时刻真的能省事不少。"
+    text = "前面的铺垫很长,关键时刻真的能省事不少。"
     chunks = _chunks(text, protected=["关键", "省事"])
     assert all(len(chunk) <= 12 for chunk in chunks)
     assert any("关键" in chunk for chunk in chunks)
@@ -157,7 +157,7 @@ def test_full_mock_pipeline_with_real_ffmpeg_render(tmp_path) -> None:
     assert process_job(job_id) is True
     job = get_job(job_id)
     assert job is not None
-    assert job["status"] == "RENDERED", job.get("error_message")
+    assert job["status"] == "COMPLETED", job.get("error_message")
 
     video_path = job_dir / "output" / "video_9x16.mp4"
     cover_path = job_dir / "output" / "cover_3x4.jpg"
@@ -173,6 +173,7 @@ def test_full_mock_pipeline_with_real_ffmpeg_render(tmp_path) -> None:
     probe = ffprobe_json(video_path)
     video_stream = next(stream for stream in probe["streams"] if stream["codec_type"] == "video")
     audio_stream = next(stream for stream in probe["streams"] if stream["codec_type"] == "audio")
+    assert video_stream["codec_name"] == "h264"
     assert video_stream["width"] == 1080
     assert video_stream["height"] == 1920
     assert audio_stream["sample_rate"] == "44100"
@@ -181,3 +182,10 @@ def test_full_mock_pipeline_with_real_ffmpeg_render(tmp_path) -> None:
 
     with Image.open(cover_path) as cover:
         assert cover.size == (1080, 1440)
+
+    from clipforge.db import list_publish_records
+
+    publish_records = list_publish_records(job_id)
+    assert len(publish_records) == 3
+    assert all(record["status"] == "DRAFT_SAVED" for record in publish_records)
+    assert len(list((job_dir / "output" / "publish_mock").glob("*.json"))) == 3

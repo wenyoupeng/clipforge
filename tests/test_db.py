@@ -37,7 +37,7 @@ def test_job_state_machine_and_wal() -> None:
 
 
 def test_agent_logs_are_persisted() -> None:
-    job_id = create_job("upload", "/tmp/a.mp4", "日志任务")
+    job_id = create_job("upload", "dummy.mp4", "日志任务")
     append_agent_log(job_id, 1, "list_available_shots", "{}", "S01,S02")
     append_agent_log(job_id, 1, "update_line_shots", '{"line_id":"L01"}', "ok")
     logs = list_agent_logs(job_id)
@@ -54,9 +54,187 @@ def test_worker_requeues_unfinished_jobs() -> None:
     worker = JobWorker()
 
     assert worker.requeue_unfinished_jobs() == 1
-    assert worker._queue.get_nowait() == queued_id
+    assert worker._queue.get_nowait() == (queued_id, None)
 
 
 def test_invalid_source_type_rejected() -> None:
     with pytest.raises(ValueError, match="source_type"):
         create_job("bad", "x")
+
+
+def test_v2_tables_and_publish_record_uniqueness() -> None:
+    job_id = create_job("upload", "dummy.mp4", "发布记录")
+    with connect() as conn:
+        tables = {
+            str(row["name"])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert {
+        "watch_sources",
+        "candidates",
+        "jobs",
+        "publish_records",
+        "agent_logs",
+        "llm_usage",
+    }.issubset(tables)
+
+    from clipforge.db import (
+        count_publish_success_today,
+        ensure_publish_records,
+        get_publish_record_for_platform,
+        list_publish_records,
+        reset_publish_record,
+        update_publish_record,
+    )
+
+    ensure_publish_records(job_id, ["douyin", "douyin", "kuaishou"], "draft")
+    ensure_publish_records(job_id, ["douyin"], "draft")
+    records = list_publish_records(job_id)
+    assert len(records) == 2
+    assert {record["platform"] for record in records} == {"douyin", "kuaishou"}
+    douyin = get_publish_record_for_platform(job_id, "douyin")
+    assert douyin is not None
+    update_publish_record(int(douyin["id"]), status="DRAFT_SAVED", attempts=1)
+    assert count_publish_success_today("douyin") == 1
+    reset_publish_record(int(douyin["id"]))
+    douyin = get_publish_record_for_platform(job_id, "douyin")
+    assert douyin is not None
+    assert douyin["status"] == "PENDING"
+    assert douyin["attempts"] == 1
+    assert douyin["error_message"] is None
+
+
+def test_watch_source_and_candidate_crud() -> None:
+    from clipforge.db import (
+        create_watch_source,
+        list_candidates,
+        list_watch_sources,
+        set_watch_source_enabled,
+        update_candidate,
+        upsert_candidate,
+    )
+
+    source_id = create_watch_source("频道", "youtube_rss", "https://example.com/feed", "收纳")
+    sources = list_watch_sources()
+    assert len(sources) == 1
+    assert sources[0]["enabled"] == 1
+    set_watch_source_enabled(source_id, False)
+    assert list_watch_sources()[0]["enabled"] == 0
+
+    candidate_id = upsert_candidate(
+        source_id=source_id,
+        source_url="https://example.com/a",
+        title="候选",
+        description="desc",
+        thumbnail_url="",
+        duration_sec=60,
+        published_at=None,
+    )
+    assert candidate_id is not None
+    assert (
+        upsert_candidate(
+            source_id=source_id,
+            source_url="https://example.com/a",
+            title="重复",
+            description="desc",
+            thumbnail_url="",
+            duration_sec=60,
+            published_at=None,
+        )
+        is None
+    )
+    update_candidate(candidate_id, ai_score=8, ai_reason="适合种草", status="NEW")
+    candidates = list_candidates(status="NEW")
+    assert len(candidates) == 1
+    assert candidates[0]["ai_score"] == 8
+
+
+def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from clipforge.config import get_settings
+    from clipforge.scheduler import cleanup_old_job_files
+
+    job_id = create_job("upload", "dummy.mp4", "清理测试")
+    update_job_status(job_id, "COMPLETED")
+    old_time = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    with connect() as conn:
+        conn.execute("UPDATE jobs SET updated_at = ? WHERE id = ?", (old_time, job_id))
+    job_dir = get_settings().jobs_dir / job_id
+    (job_dir / "previews").mkdir(parents=True)
+    (job_dir / "audio").mkdir()
+    (job_dir / "output").mkdir()
+    (job_dir / "raw.mp4").write_bytes(b"raw")
+    (job_dir / "previews" / "S01.mp4").write_bytes(b"preview")
+    (job_dir / "audio" / "L01.mp3").write_bytes(b"audio")
+    (job_dir / "output" / "video_9x16.mp4").write_bytes(b"output")
+    (job_dir / "storyboard.json").write_text("{}", encoding="utf-8")
+
+    assert cleanup_old_job_files(retention_days=7) == 1
+    assert not (job_dir / "raw.mp4").exists()
+    assert not (job_dir / "previews").exists()
+    assert not (job_dir / "audio").exists()
+    assert (job_dir / "output" / "video_9x16.mp4").exists()
+    assert (job_dir / "storyboard.json").exists()
+
+
+def test_pending_publish_mode_follows_current_env_switch() -> None:
+    from clipforge.db import ensure_publish_records, get_publish_record_for_platform
+
+    job_id = create_job("upload", "dummy.mp4", "模式切换")
+    ensure_publish_records(job_id, ["douyin"], "draft")
+    ensure_publish_records(job_id, ["douyin"], "direct")
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["mode"] == "direct"
+
+
+def test_mvp_storyboard_without_kuaishou_caption_remains_loadable(tmp_path) -> None:
+    from clipforge.schemas import load_storyboard
+    from tests.conftest import make_storyboard
+
+    payload = make_storyboard().model_dump()
+    payload.pop("kuaishou_caption")
+    path = tmp_path / "storyboard.json"
+    import json
+
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    loaded = load_storyboard(path)
+    assert loaded.kuaishou_caption == loaded.douyin_caption
+
+
+def test_cleanup_preserves_failed_job_files_for_breakpoint_retry(tmp_path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from clipforge.config import get_settings
+    from clipforge.scheduler import cleanup_old_job_files
+
+    job_id = create_job("upload", "dummy.mp4", "失败重试保留")
+    update_job_status(job_id, "FAILED", failed_step="RENDERING", error_message="render failed")
+    old_time = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    with connect() as conn:
+        conn.execute("UPDATE jobs SET updated_at = ? WHERE id = ?", (old_time, job_id))
+    job_dir = get_settings().jobs_dir / job_id
+    (job_dir / "audio").mkdir(parents=True)
+    (job_dir / "raw.mp4").write_bytes(b"raw")
+    (job_dir / "audio" / "L01.mp3").write_bytes(b"audio")
+
+    assert cleanup_old_job_files(retention_days=7) == 0
+    assert (job_dir / "raw.mp4").exists()
+    assert (job_dir / "audio" / "L01.mp3").exists()
+
+
+def test_list_jobs_by_status_is_not_capped_by_recent_jobs() -> None:
+    from clipforge.db import list_jobs_by_status
+
+    publishing_id = create_job("upload", "dummy.mp4", "旧发布任务")
+    update_job_status(publishing_id, "PUBLISHING")
+    with connect() as conn:
+        conn.execute(
+            "UPDATE jobs SET created_at = ? WHERE id = ?", ("2020-01-01T00:00:00", publishing_id)
+        )
+    for index in range(105):
+        newer_id = create_job("upload", "dummy.mp4", f"新任务{index}")
+        update_job_status(newer_id, "COMPLETED")
+
+    assert [job["id"] for job in list_jobs_by_status("PUBLISHING")] == [publishing_id]

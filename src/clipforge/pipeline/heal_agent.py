@@ -4,11 +4,11 @@ from collections.abc import Callable, Iterator
 from heapq import nsmallest
 from pathlib import Path
 
-from openai import OpenAI
 from openai.types.chat import ChatCompletionSystemMessageParam, ChatCompletionUserMessageParam
 
 from clipforge.config import get_settings
 from clipforge.db import append_agent_log
+from clipforge.llm_client import LLMBudgetExceeded, LLMClient
 from clipforge.pipeline.tts import synthesize_line
 from clipforge.pipeline.validator import (
     GREEN_MAX_RATIO,
@@ -57,6 +57,11 @@ class HealingAgent:
             result,
         )
 
+    def _persist(self) -> None:
+        path = get_settings().jobs_dir / self.job_id / "storyboard.json"
+        if path.exists():
+            dump_storyboard(path, self.storyboard)
+
     def list_available_shots(self, round_num: int = 0) -> list[str]:
         available = [shot.id for shot in self.shots if not shot.is_text_card]
         self._log(round_num, "list_available_shots", {}, ",".join(available))
@@ -70,7 +75,8 @@ class HealingAgent:
             self.storyboard.lines[index], new_text.strip(), index + 1
         )
         self.storyboard.lines[index] = updated
-        result = f"{line_id} 已重写并重新配音，音频 {updated.audio_duration or 0:.2f}s"
+        self._persist()
+        result = f"{line_id} 已重写并重新配音,音频 {updated.audio_duration or 0:.2f}s"
         self._log(round_num, "rewrite_line", {"line_id": line_id, "new_text": new_text}, result)
         return result
 
@@ -87,6 +93,7 @@ class HealingAgent:
         index = self._line_index(line_id)
         line = self.storyboard.lines[index]
         self.storyboard.lines[index] = line.model_copy(update={"shot_ids": shot_ids})
+        self._persist()
         result = f"{line_id} 绑定镜头更新为 {','.join(shot_ids)}"
         self._log(
             round_num,
@@ -114,11 +121,11 @@ class HealingAgent:
         system_message: ChatCompletionSystemMessageParam = {
             "role": "system",
             "content": (
-                "你是短视频节奏修复 Agent。只允许输出 JSON，格式为 "
+                "你是短视频节奏修复 Agent。只允许输出 JSON,格式为 "
                 '{"tool_calls":[{"tool":"rewrite_line","line_id":"L01","new_text":"..."}]}'
                 "可用工具只有 rewrite_line(line_id,new_text)、"
                 "update_line_shots(line_id,shot_ids)、list_available_shots()。"
-                "目标是把每行 speed_ratio 调整到 0.85-1.25，最多修改 3 行。"
+                "目标是把每行 speed_ratio 调整到 0.85-1.25,最多修改 3 行。"
             ),
         }
         user_message: ChatCompletionUserMessageParam = {
@@ -133,14 +140,15 @@ class HealingAgent:
             ),
         }
         try:
-            client = OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
-            response = client.chat.completions.create(
-                model=settings.llm_model,
-                messages=[system_message, user_message],
-                response_format={"type": "json_object"},
-                temperature=0.1,
+            client = LLMClient(self.job_id)
+            text = client.chat_text(
+                [dict(system_message), dict(user_message)],
+                stage="heal",
+                json_response=True,
             )
-            payload = json.loads(response.choices[0].message.content or "{}")
+            payload = json.loads(text)
+        except LLMBudgetExceeded:
+            raise
         except Exception:
             return False
 
@@ -357,27 +365,27 @@ class HealingAgent:
 
     @staticmethod
     def _extended_text(line: Line, visual_duration: float) -> str:
-        plain = line.text.rstrip("。！？")
+        plain = line.text.rstrip("。\uff01\uff1f!?")
         audio_duration = max(float(line.audio_duration or 0), 0.1)
         chars_per_second = max(1.0, len(plain) / audio_duration)
         target_audio = max(MIN_AUDIO_SECONDS, visual_duration / 1.05)
         target_chars = max(len(plain) + 2, round(target_audio * chars_per_second))
         extension_len = target_chars - len(plain) - 1
-        filler = "用起来也更安心，关键时候真的能省不少事"
+        filler = "用起来也更安心\uff0c关键时候真的能省不少事"
         repeated = (filler * (extension_len // len(filler) + 1))[:extension_len]
-        extension = ("，" + repeated)[:extension_len]
+        extension = ("\uff0c" + repeated)[:extension_len]
         return plain + extension + "。"
 
     @staticmethod
     def _shortened_text_for_ratio(line: Line, visual_duration: float) -> str:
-        plain = line.text.rstrip("。！？")
+        plain = line.text.rstrip("。\uff01\uff1f!?")
         audio_duration = max(float(line.audio_duration or 0), 0.1)
         chars_per_second = max(1.0, len(plain) / audio_duration)
         target_audio = max(MIN_AUDIO_SECONDS, visual_duration / 1.05)
         target = max(8, round(target_audio * chars_per_second))
         if target >= len(plain):
             return line.text
-        body = plain[: max(1, target - 1)].rstrip("，、；：")
+        body = plain[: max(1, target - 1)].rstrip(",、\uff0c;\uff1b:\uff1a")
         return body + "。"
 
 
