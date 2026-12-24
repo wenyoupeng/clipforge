@@ -472,3 +472,16 @@ def test_draft_window_relaxation_is_configurable(isolated_settings) -> None:
     assert record is not None
     assert record["status"] == "PENDING"
     assert record["scheduled_after"]
+
+
+def test_cleanup_failure_after_successful_flow_does_not_duplicate_post() -> None:
+    class CleanupFailDevice(FakeDevice):
+        def cleanup_old_files(self, days: int = 3) -> None:
+            raise RuntimeError("手机存储清理超时")
+
+    job_id = make_rendered_job()
+    publisher = ADBPlatformPublisher(device_factory=lambda: CleanupFailDevice())
+
+    result = publisher.publish(payload_for(job_id), "douyin")
+
+    assert result.status == "DRAFT_SAVED"

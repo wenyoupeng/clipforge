@@ -1,3 +1,4 @@
+import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,8 @@ from clipforge.publish.platforms.douyin import publish_douyin
 from clipforge.publish.platforms.kuaishou import publish_kuaishou
 from clipforge.publish.platforms.xiaohongshu import publish_xiaohongshu
 from clipforge.schemas import PublishResult, as_platform, load_storyboard
+
+logger = logging.getLogger(__name__)
 
 PLATFORM_NAMES = {
     "douyin": "抖音",
@@ -81,14 +84,7 @@ class ADBPlatformPublisher(BasePublisher):
         try:
             device.cleanup_old_files(days=3)
         except Exception as exc:
-            if risk_result is None and failure_result is None:
-                screenshot_path = self._capture_failure_screenshot(device, payload.job_id, platform)
-                failure_result = PublishResult(
-                    platform=platform_name,
-                    status="FAILED",
-                    message=f"手机旧文件清理失败: {exc}",
-                    screenshot_path=screenshot_path,
-                )
+            logger.warning("phone cleanup failed for %s/%s: %s", payload.job_id, platform, exc)
 
         if risk_result is not None:
             return risk_result
