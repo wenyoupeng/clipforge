@@ -485,3 +485,26 @@ def test_cleanup_failure_after_successful_flow_does_not_duplicate_post() -> None
     result = publisher.publish(payload_for(job_id), "douyin")
 
     assert result.status == "DRAFT_SAVED"
+
+
+def test_interrupted_running_release_requires_manual_confirmation() -> None:
+    job_id = make_rendered_job()
+    get_settings().publish_platforms = "douyin"
+    ensure_publish_records(job_id, ["douyin"], "draft")
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    from clipforge.db import update_publish_record
+
+    update_publish_record(int(record["id"]), status="RUNNING", attempts=1)
+
+    final = PublishCoordinator(publisher=MockPublisher()).publish_job(job_id)
+
+    assert final == "FAILED"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["status"] == "FAILED"
+    assert record["attempts"] == 1
+    assert "人工确认" in str(record["error_message"])
+    assert not (
+        get_settings().jobs_dir / job_id / "output" / "publish_mock" / "douyin.json"
+    ).exists()

@@ -192,7 +192,13 @@ class PublishCoordinator:
 
     def _process_record(self, job_id: str, record: dict[str, Any]) -> None:
         platform = str(record["platform"])
-        if str(record["status"]) not in {"PENDING", "RUNNING"}:
+        status = str(record["status"])
+        if status == "RUNNING":
+            message = "发布进程中断,需人工确认手机状态后重试"
+            update_publish_record(int(record["id"]), status="FAILED", error_message=message)
+            notify_failure(job_id, f"publish_{platform}", message)
+            return
+        if status != "PENDING":
             return
         now = self.now_func()
         scheduled_after = record.get("scheduled_after")
