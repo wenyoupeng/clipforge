@@ -29,6 +29,35 @@ def test_index_and_job_submission_api() -> None:
         assert payload[0]["status"] == "QUEUED"
 
 
+def test_cross_site_write_requests_are_rejected() -> None:
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        foreign_origin = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "跨站"},
+            headers={"origin": "https://evil.example"},
+            follow_redirects=False,
+        )
+        assert foreign_origin.status_code == 403
+
+        cross_site_fetch = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "跨站"},
+            headers={"sec-fetch-site": "cross-site"},
+            follow_redirects=False,
+        )
+        assert cross_site_fetch.status_code == 403
+        assert client.get("/api/jobs").json() == []
+
+        same_origin = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "同源"},
+            headers={"origin": "http://testserver", "sec-fetch-site": "same-origin"},
+            follow_redirects=False,
+        )
+        assert same_origin.status_code == 303
+
+
 def test_review_page_handles_incomplete_job() -> None:
     create_job("url", "https://example.com/a", "未完成")
     app = create_app(autostart_worker=False)
@@ -579,6 +608,30 @@ def test_device_status_wake_api_and_phone_screen_page(monkeypatch, isolated_sett
         assert "https://phone.example.com" in phone.text
         assert "一键亮屏唤醒" in phone.text
         assert "<iframe" in phone.text
+
+
+def test_risk_notification_prefers_phone_screen_url(monkeypatch, isolated_settings) -> None:
+    isolated_settings.ws_scrcpy_url = "https://legacy-phone.example.com"
+    isolated_settings.phone_screen_url = "https://phone.example.com"
+    payloads: list[dict[str, object]] = []
+
+    class Response:
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_post(_url: str, **kwargs: object) -> Response:
+        payloads.append(kwargs)
+        return Response()
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    isolated_settings.feishu_webhook_url = "https://feishu.example.com/webhook"
+
+    from clipforge.notify import notify_risk
+
+    assert notify_risk("job-1", "douyin", "验证码") is True
+    card_text = str(payloads[0]["json"])
+    assert "https://phone.example.com" in card_text
+    assert "https://legacy-phone.example.com" not in card_text
 
 
 def test_discover_presets_test_single_source_and_dashboard_status(monkeypatch) -> None:

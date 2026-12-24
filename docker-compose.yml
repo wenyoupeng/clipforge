@@ -8,6 +8,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./assets:/app/assets
+      - ${ADB_KEYS_DIR:-./data/adb-keys}:/root/.android
     # USB 真机可按宿主机情况取消注释;无线 ADB(ADB_SERIAL=IP:5555)无需挂载
     # devices:
     #   - /dev/bus/usb:/dev/bus/usb
@@ -20,9 +21,11 @@ services:
       - "127.0.0.1:8001:8000"
     environment:
       ADB_SERIAL: ${ADB_SERIAL:-}
-    # 无线 ADB 模式:容器启动时先连接 ADB_SERIAL,不挂载 /dev/bus/usb,避免与主容器抢 USB
-    command: >
-      sh -c 'if [ -n "$$ADB_SERIAL" ]; then adb connect "$$ADB_SERIAL" || true; fi; exec node dist/index.js'
+    volumes:
+      - ./scripts/ws_scrcpy_start.mjs:/opt/clipforge/ws_scrcpy_start.mjs:ro
+      - ${ADB_KEYS_DIR:-./data/adb-keys}:/root/.android
+    # 无线 ADB 模式:启动器用 execFile 风格连接并周期重连 ADB_SERIAL,不使用 shell,也不挂载 /dev/bus/usb
+    command: ["node", "/opt/clipforge/ws_scrcpy_start.mjs"]
     restart: unless-stopped
 
 networks:

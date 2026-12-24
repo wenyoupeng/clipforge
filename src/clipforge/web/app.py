@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
@@ -58,6 +59,19 @@ from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_stor
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 REVIEW_EDIT_LOCK = threading.Lock()
 PLATFORM_NAMES = {"douyin": "抖音", "kuaishou": "快手", "xiaohongshu": "小红书"}
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def is_cross_site_write(request: Request) -> bool:
+    if request.method.upper() not in WRITE_METHODS:
+        return False
+    host = request.headers.get("host", "").lower()
+    origin = request.headers.get("origin", "")
+    if origin:
+        origin_host = urlsplit(origin).netloc.lower()
+        if host and origin_host and origin_host != host:
+            return True
+    return request.headers.get("sec-fetch-site", "").lower() == "cross-site"
 
 
 def _redirect(path: str) -> RedirectResponse:
@@ -623,6 +637,8 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
                     status_code=401,
                     headers={"WWW-Authenticate": "Basic"},
                 )
+        if is_cross_site_write(request):
+            return PlainTextResponse("Cross-site write rejected", status_code=403)
         return await call_next(request)
 
     app.add_api_route("/", index_page, methods=["GET"], response_class=HTMLResponse)

@@ -33,14 +33,16 @@ phone_ip="$(
   adb -s "${serial}" shell ip -f inet addr show wlan0 2>/dev/null \
     | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' \
     | head -n1 \
-    | tr -d '\r'
+    | tr -d '\r' \
+    || true
 )"
 if [ -z "${phone_ip}" ]; then
   phone_ip="$(
     adb -s "${serial}" shell ip route 2>/dev/null \
       | sed -n 's/.*src \([0-9.]*\).*/\1/p' \
       | head -n1 \
-      | tr -d '\r'
+      | tr -d '\r' \
+      || true
   )"
 fi
 
@@ -63,6 +65,7 @@ cat <<EOF
 
 PUBLISHER_TYPE=adb
 ADB_SERIAL=${wireless_serial}
+ADB_KEYS_DIR=${HOME}/.android
 PHONE_SCREEN_URL=http://127.0.0.1:8001
 
 然后重启服务:

@@ -30,13 +30,13 @@ docker compose up --build -d
 docker compose --profile phone up -d ws-scrcpy
 ```
 
-compose 启动时会自动执行 `adb connect "$ADB_SERIAL"`；如果手机重连过网络，可在管理台点「重连 ADB」或手工执行 `docker compose exec ws-scrcpy adb connect <手机IP>:5555`。`.env` 中配置：
+compose 启动器会用无 shell 的参数调用自动执行 `adb connect "$ADB_SERIAL"`，并每 15 秒自动补连；主容器与 ws-scrcpy 共享 `ADB_KEYS_DIR` 中的 ADB 授权密钥，重建容器后不需要重新授权手机。`.env` 中配置：
 
 ```env
 PHONE_SCREEN_URL=http://127.0.0.1:8001
 ```
 
-如需公网接管，使用服务器既有 `home-site`/`frpc` 把 8001 暴露为独立 HTTPS 子域后，将该地址填入 `PHONE_SCREEN_URL`。
+ws-scrcpy 本身没有认证；默认只绑定 `127.0.0.1:8001`，不要把未加独立认证的 8001 直接公开。若确需公网接管，必须放在 Cloudflare Access/SSO 或反向代理 Basic Auth 等独立认证之后，再将该 HTTPS 地址填入 `PHONE_SCREEN_URL`。
 
 ## 关键配置
 
@@ -84,6 +84,7 @@ INGEST_PROXY=http://squid:3128
 ```env
 PUBLISHER_TYPE=adb
 ADB_SERIAL=192.168.1.23:5555
+ADB_KEYS_DIR=/home/ops/.android
 PUBLISH_MODE=draft
 PHONE_SCREEN_URL=http://127.0.0.1:8001
 ```
@@ -132,9 +133,9 @@ curl -I https://clip.aipilot.wiki/
 ```bash
 cd /opt/apps/clipforge
 ./scripts/setup_wireless_adb.sh
-# 把脚本输出的 PUBLISHER_TYPE/ADB_SERIAL/PHONE_SCREEN_URL 写入 .env
+# 把脚本输出的 PUBLISHER_TYPE/ADB_SERIAL/ADB_KEYS_DIR/PHONE_SCREEN_URL 写入 .env
 sudo docker compose --profile phone up -d
-# 如需公网接管手机,再用 home-site/frpc 单独映射 8001,并把公网地址写回 PHONE_SCREEN_URL
+# 8001 默认仅本机;如需公网接管,必须先加 Cloudflare Access/SSO/反代 Basic Auth,再把认证后的 HTTPS 地址写回 PHONE_SCREEN_URL
 ```
 
 容器不设置全局代理，仍然通过 Docker 外部网络直连 `http://new-api:3000/v1`；只有抓源/下载使用 `INGEST_PROXY=http://squid:3128`。
