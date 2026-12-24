@@ -21,7 +21,7 @@ from clipforge.notify import notify_failure, notify_publish_completed, notify_ri
 from clipforge.publish.base import BasePublisher, PublishPayload, UiDevice
 from clipforge.publish.device import ADBDevice
 from clipforge.publish.mock import MockPublisher
-from clipforge.publish.platforms.common import PopupRiskAbort
+from clipforge.publish.platforms.common import PopupRiskAbort, ProgressCallback
 from clipforge.publish.platforms.douyin import publish_douyin
 from clipforge.publish.platforms.kuaishou import publish_kuaishou
 from clipforge.publish.platforms.xiaohongshu import publish_xiaohongshu
@@ -39,6 +39,14 @@ PLATFORM_NAMES = {
 class ADBPlatformPublisher(BasePublisher):
     def __init__(self, device_factory: Callable[[], UiDevice] | None = None) -> None:
         self.device_factory = device_factory or ADBDevice
+        self.progress_callback: ProgressCallback = None
+
+    def set_progress_callback(self, callback: ProgressCallback) -> None:
+        self.progress_callback = callback
+
+    def _progress(self, label: str) -> None:
+        if self.progress_callback is not None:
+            self.progress_callback(label)
 
     @staticmethod
     def _capture_failure_screenshot(device: UiDevice, job_id: str, platform: str) -> str | None:
@@ -56,14 +64,17 @@ class ADBPlatformPublisher(BasePublisher):
         risk_result: PublishResult | None = None
         failure_result: PublishResult | None = None
         try:
+            self._progress("唤醒并体检设备")
             device.ensure_ready()
+            self._progress("推片中")
             device.push_media(payload.video_path, f"clipforge_{payload.job_id}.mp4")
+            self._progress("刷新相册")
             if platform == "douyin":
-                publish_douyin(payload, device)
+                publish_douyin(payload, device, progress_callback=self.progress_callback)
             elif platform == "kuaishou":
-                publish_kuaishou(payload, device)
+                publish_kuaishou(payload, device, progress_callback=self.progress_callback)
             elif platform == "xiaohongshu":
-                publish_xiaohongshu(payload, device)
+                publish_xiaohongshu(payload, device, progress_callback=self.progress_callback)
             else:
                 raise ValueError(f"未知发布平台: {platform}")
         except PopupRiskAbort as exc:
@@ -243,10 +254,22 @@ class PublishCoordinator:
             scheduled_iso = self._window_or_cooldown_iso(now)
             update_publish_record(int(record["id"]), scheduled_after=scheduled_iso)
             return
+        self._execute_record(job_id, record, platform)
+
+    def _execute_record(self, job_id: str, record: dict[str, Any], platform: str) -> None:
         attempts = int(record["attempts"]) + 1
-        update_publish_record(int(record["id"]), status="RUNNING", attempts=attempts)
+        update_publish_record(
+            int(record["id"]), status="RUNNING", attempts=attempts, progress_step="准备发布"
+        )
+
+        def update_progress(label: str) -> None:
+            update_publish_record(int(record["id"]), progress_step=label)
+
         try:
             payload = self._payload(job_id, str(record["mode"]))
+            setter = getattr(self.publisher, "set_progress_callback", None)
+            if callable(setter):
+                setter(update_progress)
             result = self.publisher.publish(payload, platform)
         except Exception as exc:
             result = PublishResult(
@@ -259,6 +282,11 @@ class PublishCoordinator:
             screenshot_path=result.screenshot_path,
             error_message=(result.message if result.status in {"FAILED", "ABORTED_RISK"} else None),
             scheduled_after=None,
+            progress_step=(
+                "异常中止"
+                if result.status in {"FAILED", "ABORTED_RISK"}
+                else ("已存草稿" if result.status == "DRAFT_SAVED" else "已发布")
+            ),
         )
         if result.status == "ABORTED_RISK":
             notify_risk(job_id, platform, result.message, result.screenshot_path)

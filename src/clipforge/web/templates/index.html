@@ -21,7 +21,9 @@
     .error { color: #ff9aa4; white-space: pre-wrap; max-width: 360px; }
     form.inline { display: inline; }
     .health { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-    .health-item { background: #12141a; padding: 12px; border-radius: 10px; }
+    .health-item { background: #12141a; padding: 12px; border-radius: 10px; min-height: 92px; }
+    .thumb { width: 88px; border-radius: 8px; background: #000; display: block; margin-bottom: 6px; }
+    .nav { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
   </style>
 </head>
 <body>
@@ -36,20 +38,31 @@
         <small>{{ health.gateway.provider }} · {{ health.gateway.base_url }}</small>
       </div>
       <div class="health-item"><strong>ADB 真机</strong><br>
+        <span id="adb-summary">
         {% if health.adb.type == 'mock' %}<span class="muted">Mock 模式</span>
-        {% else %}<span class="{{ 'ok' if health.adb.online else 'bad' }}">{{ '在线' if health.adb.online else '离线' }}</span>{% if health.adb.battery is not none %} · 电量 {{ health.adb.battery }}%{% endif %}{% endif %}
+        {% else %}<span class="{{ 'ok' if health.adb.online else 'bad' }}">{{ '在线' if health.adb.online else '离线' }}</span>{% if health.adb.model %} · {{ health.adb.model }}{% endif %}{% if health.adb.battery is not none %} · 电量 {{ health.adb.battery }}%{% endif %}{% if health.adb.screen_on is not none %} · {{ '屏幕亮' if health.adb.screen_on else '屏幕灭' }}{% endif %}{% endif %}
+        </span><br>
+        {% if health.adb.type == 'adb' %}
+        <button type="button" onclick="deviceAction('wake')">一键亮屏唤醒</button>
+        <button type="button" onclick="deviceAction('reconnect')">重连 ADB</button>
+        {% endif %}
       </div>
-      <div class="health-item"><strong>今日配额</strong><br>
+      <div class="health-item"><strong>自动化策略</strong><br>
+        自动抓源入队：<span class="{{ 'ok' if health.policy.discover_auto_enqueue else 'muted' }}">{{ '开' if health.policy.discover_auto_enqueue else '关' }}</span><br>
+        全绿灯自动渲染：<span class="{{ 'ok' if health.policy.auto_approve_green else 'muted' }}">{{ '开' if health.policy.auto_approve_green else '关' }}</span><br>
+        发布模式：{{ '直接发布' if health.policy.publish_mode == 'direct' else '存草稿' }} · {{ health.policy.publisher_type }}
+      </div>
+      <div class="health-item"><strong>今日配额 / 磁盘</strong><br>
         自动制作 {{ health.quota.auto_jobs }}/{{ health.quota.auto_job_limit }}<br>
         {% for platform, count in health.quota.publish_by_platform.items() %}{{ platform_names.get(platform, platform) }} {{ count }}/{{ health.quota.publish_limit_per_platform }} {% endfor %}<br>
-        <small class="muted">合计已发布/草稿 {{ health.quota.published }} 条</small>
-      </div>
-      <div class="health-item"><strong>磁盘</strong><br>
-        已用 {{ health.disk.used_gb }}GB / {{ health.disk.total_gb }}GB<br>
-        剩余 {{ health.disk.free_gb }}GB
+        <small class="muted">磁盘剩余 {{ health.disk.free_gb }}GB</small>
       </div>
     </div>
-    <p><a class="button" href="/discover">自动抓候选池</a></p>
+    <div class="nav">
+      <a class="button" href="/discover">自动抓候选池</a>
+      <a class="button" href="/phone">手机实时屏幕</a>
+      {% if health.phone_screen_url %}<a class="button" href="{{ health.phone_screen_url }}" target="_blank" rel="noopener">投屏新窗口</a>{% endif %}
+    </div>
   </section>
 
   <section class="card">
@@ -70,15 +83,19 @@
   <section class="card">
     <h2>任务列表</h2>
     <table>
-      <thead><tr><th>任务</th><th>状态</th><th>三平台发布</th><th>更新时间</th><th>报错</th><th>操作</th></tr></thead>
+      <thead><tr><th>任务 / 成品</th><th>状态</th><th>三平台发布</th><th>更新时间</th><th>报错</th><th>操作</th></tr></thead>
       <tbody>
       {% for job in jobs %}
+        {% set media = media_by_job.get(job.id, {}) %}
         <tr>
-          <td><strong>{{ job.title }}</strong><br><small>{{ job.id }}</small></td>
+          <td>
+            {% if media.has_cover %}<img class="thumb" src="/files/jobs/{{ job.id }}/output/cover_3x4.jpg" alt="封面">{% elif media.has_video %}<video class="thumb" preload="none" src="/files/jobs/{{ job.id }}/output/video_9x16.mp4"></video>{% endif %}
+            <strong>{{ job.title }}</strong><br><small>{{ job.id }}</small>
+          </td>
           <td><span class="badge {{ job.status }}">{{ job.status }}</span></td>
           <td>
             {% for record in publish_by_job.get(job.id, []) %}
-              <span class="badge {{ record.status }}">{{ platform_names[record.platform] }} {{ record.status }}</span>
+              <span class="badge {{ record.status }}" title="{{ record.progress_step }}">{{ platform_names[record.platform] }} {{ record.progress_step or record.status }}</span>
             {% else %}<span class="muted">未创建</span>{% endfor %}
           </td>
           <td>{{ job.updated_at }}</td>
@@ -88,7 +105,7 @@
             {% endif %}
           </td>
           <td>
-            <a class="button" href="/jobs/{{ job.id }}">审片/发布</a>
+            <a class="button" href="/jobs/{{ job.id }}">{{ '看成品/发布' if media.has_video else '审片/发布' }}</a>
             {% if job.status == 'FAILED' and job.failed_step != 'PUBLISHING' %}
             <form class="inline" method="post" action="/jobs/{{ job.id }}/retry"><button>从失败步重试</button></form>
             {% endif %}
@@ -99,5 +116,13 @@
     </table>
   </section>
 </main>
+<script>
+async function deviceAction(action) {
+  const target = document.getElementById('adb-summary');
+  if (target) target.textContent = action === 'wake' ? '正在唤醒…' : '正在重连…';
+  await fetch(`/api/device/${action}`, {method: 'POST'});
+  setTimeout(() => window.location.reload(), 900);
+}
+</script>
 </body>
 </html>

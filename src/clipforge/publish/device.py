@@ -24,6 +24,10 @@ class ADBDevice:
         if not self.serial:
             raise ValueError("PUBLISHER_TYPE=adb 需要配置 ADB_SERIAL")
 
+    def adb_raw(self, args: list[str], timeout: int = 30) -> str:
+        result = run_command([_adb_binary(), *args], timeout=timeout)
+        return result.stdout
+
     def adb(self, args: list[str], timeout: int = 30) -> str:
         result = run_command([_adb_binary(), "-s", self.serial, *args], timeout=timeout)
         return result.stdout
@@ -38,6 +42,64 @@ class ADBDevice:
 
     def state(self) -> str:
         return self.adb(["get-state"], timeout=10).strip()
+
+    def device_model(self) -> str:
+        output = self.adb(["shell", "getprop", "ro.product.model"], timeout=10).strip()
+        return output or "未知型号"
+
+    def screen_on(self) -> bool | None:
+        try:
+            output = self.adb(["shell", "dumpsys", "power"], timeout=10)
+        except RuntimeError:
+            return None
+        wakefulness = re.search(r"mWakefulness=([A-Za-z]+)", output)
+        if wakefulness:
+            return wakefulness.group(1).lower() in {"awake", "awake_or_dreaming"}
+        display_state = re.search(r"Display Power: state=([A-Z]+)", output)
+        if display_state:
+            return display_state.group(1).upper() == "ON"
+        screen_on = re.search(r"mScreenOn=(true|false)", output)
+        if screen_on:
+            return screen_on.group(1) == "true"
+        return None
+
+    def status_snapshot(self) -> dict[str, Any]:
+        snapshot: dict[str, Any] = {
+            "serial": self.serial,
+            "online": False,
+            "state": "unknown",
+            "model": "",
+            "battery": None,
+            "screen_on": None,
+        }
+        try:
+            self.connect_wireless()
+            state = self.state()
+            snapshot["state"] = state
+            snapshot["online"] = state == "device"
+            if state == "device":
+                snapshot["model"] = self.device_model()
+                snapshot["battery"] = self.battery_percent()
+                snapshot["screen_on"] = self.screen_on()
+        except Exception as exc:
+            snapshot["error"] = str(exc)[:180]
+        return snapshot
+
+    def wake(self) -> dict[str, Any]:
+        self.connect_wireless()
+        self.adb(["shell", "input", "keyevent", "KEYCODE_WAKEUP"], timeout=10)
+        try:
+            self.adb(["shell", "wm", "dismiss-keyguard"], timeout=10)
+        except RuntimeError:
+            self.adb(["shell", "input", "keyevent", "KEYCODE_MENU"], timeout=10)
+        return self.status_snapshot()
+
+    def reconnect(self) -> dict[str, Any]:
+        if ":" in self.serial:
+            with suppress(RuntimeError):
+                self.adb_raw(["disconnect", self.serial], timeout=10)
+            self.connect_wireless()
+        return self.status_snapshot()
 
     def ensure_ready(self) -> int:
         self.connect_wireless()

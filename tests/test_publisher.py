@@ -640,3 +640,54 @@ def test_disabled_platform_success_still_counts_toward_partial_completion(
     ).publish_job(job_id)
 
     assert final == "PARTIAL_PUBLISHED"
+
+
+def test_device_status_snapshot_and_black_screen_wake(monkeypatch) -> None:
+    device = ADBDevice("serial-1")
+    calls: list[list[str]] = []
+
+    def fake_adb(args: list[str], timeout: int = 30) -> str:
+        calls.append(args)
+        if args[0] == "get-state":
+            return "device\n"
+        if args == ["shell", "getprop", "ro.product.model"]:
+            return "Xiaomi 14\n"
+        if args == ["shell", "dumpsys", "battery"]:
+            return "level: 67\n"
+        if args == ["shell", "dumpsys", "power"]:
+            return "mWakefulness=Asleep\nDisplay Power: state=OFF\n"
+        return "ok\n"
+
+    monkeypatch.setattr(device, "adb", fake_adb)
+    snapshot = device.status_snapshot()
+
+    assert snapshot["online"] is True
+    assert snapshot["model"] == "Xiaomi 14"
+    assert snapshot["battery"] == 67
+    assert snapshot["screen_on"] is False
+
+    device.wake()
+    assert ["shell", "input", "keyevent", "KEYCODE_WAKEUP"] in calls
+    assert ["shell", "wm", "dismiss-keyguard"] in calls
+
+
+def test_platform_flow_reports_realtime_progress_steps() -> None:
+    job_id = make_rendered_job()
+    progress: list[str] = []
+
+    publish_douyin(payload_for(job_id), FakeDevice(), progress_callback=progress.append)
+
+    assert "打开 App" in progress
+    assert "刷新相册" in progress
+    assert "填写文案" in progress
+    assert "保存草稿" in progress
+
+
+def test_mock_publish_records_include_final_progress_step() -> None:
+    job_id = make_rendered_job()
+    final = PublishCoordinator(publisher=MockPublisher()).publish_job(job_id)
+
+    assert final == "COMPLETED"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["progress_step"] == "已存草稿"

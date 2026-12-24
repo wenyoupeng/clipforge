@@ -16,13 +16,36 @@
     .badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #343a46; font-size: 12px; }
     .NEW { background: #275d38; } .FILTERED, .IGNORED { background: #4b3038; } .QUEUED { background: #245c86; }
     .muted { color: #9aa3b2; } .score { font-size: 20px; color: #ffd23f; font-weight: 800; }
+    .ok { color: #70dc91; } .bad { color: #ff91a0; }
     form.inline { display: inline; }
+    .status-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .status-item { background: #12141a; padding: 12px; border-radius: 10px; }
+    .preset { border: 1px solid #343b48; border-radius: 10px; padding: 10px; margin: 8px 0; }
   </style>
 </head>
 <body>
 <main>
-  <p><a class="button" href="/">← 任务台</a></p>
+  <p><a class="button" href="/">← 任务台</a> <a class="button" href="/phone">手机实时屏幕</a></p>
   <h1>自动抓候选池</h1>
+
+  <section class="card">
+    <h2>自动抓源运行状态</h2>
+    <div class="status-grid">
+      <div class="status-item"><strong>后台调度</strong><br><span class="{{ 'ok' if discovery_status.running else 'bad' }}">{{ '运行中' if discovery_status.running else '未运行' }}</span></div>
+      <div class="status-item"><strong>上次后台抓取</strong><br>{{ discovery_status.last_run_at or '尚未运行' }}</div>
+      <div class="status-item"><strong>下次抓取</strong><br>{% if discovery_status.countdown_seconds is not none %}约 {{ (discovery_status.countdown_seconds / 60)|round(1) }} 分钟后{% else %}等待调度{% endif %}<br><small class="muted">{{ discovery_status.next_run_at or '' }}</small></div>
+      <div class="status-item"><strong>今日自动入队</strong><br>{{ health.quota.auto_jobs }}/{{ health.quota.auto_job_limit }}<br><small class="muted">自动入队 {{ '开' if health.policy.discover_auto_enqueue else '关' }} · 全绿自动渲染 {{ '开' if health.policy.auto_approve_green else '关' }}</small></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>推荐源一键导入</h2>
+    <p class="muted">内置海外科技新品/黑科技频道 RSS。标准 YouTube 频道 RSS 模板：<code>https://www.youtube.com/feeds/videos.xml?channel_id=频道ID</code>；播放列表也可用 yt-dlp 播放列表类型。</p>
+    {% for preset in recommended_sources %}
+    <div class="preset"><strong>{{ preset.name }}</strong> <span class="badge">{{ preset.category_tag }}</span><br><small class="muted">{{ preset.url }}</small></div>
+    {% endfor %}
+    <form method="post" action="/discover/presets/import"><button>一键导入推荐源</button></form>
+  </section>
 
   <section class="card">
     <h2>监控源</h2>
@@ -37,7 +60,7 @@
       <input name="category_tag" placeholder="分类标签">
       <button>添加监控源</button>
     </form>
-    <form method="post" action="/discover/run" style="margin-top:12px"><button>立即抓取</button></form>
+    <form method="post" action="/discover/run" style="margin-top:12px"><button>抓取全部启用源</button></form>
     <table>
       <thead><tr><th>名称</th><th>类型</th><th>地址</th><th>状态</th><th>最近抓取</th><th>操作</th></tr></thead>
       <tbody>
@@ -46,9 +69,11 @@
           <td>{{ source.name }}<br><small>{{ source.category_tag }}</small></td>
           <td>{{ source.source_type }}</td>
           <td style="max-width:360px;word-break:break-all">{{ source.url }}</td>
-          <td>{{ '启用' if source.enabled else '停用' }}{% if source.last_error %}<br><small class="muted">{{ source.last_error }}</small>{% endif %}</td>
+          <td>{{ '启用' if source.enabled else '停用' }}{% if source.last_error %}<br><small class="bad">{{ source.last_error }}</small>{% endif %}</td>
           <td>{{ source.last_fetched_at or '从未' }}</td>
           <td>
+            <form class="inline" method="post" action="/discover/sources/{{ source.id }}/test"><button>测试连通性</button></form>
+            <form class="inline" method="post" action="/discover/sources/{{ source.id }}/run"><button>立即抓取</button></form>
             <form class="inline" method="post" action="/discover/sources/{{ source.id }}/toggle"><button>{{ '停用' if source.enabled else '启用' }}</button></form>
             <form class="inline" method="post" action="/discover/sources/{{ source.id }}/delete" onsubmit="return confirm('删除监控源会同时删除其候选记录,确定继续?')"><button>删除</button></form>
             <details style="margin-top:8px">

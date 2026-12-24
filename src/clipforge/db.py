@@ -139,6 +139,7 @@ def init_db() -> None:
                 error_message TEXT,
                 scheduled_after TEXT,
                 request_source TEXT NOT NULL DEFAULT 'auto',
+                progress_step TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 UNIQUE(job_id, platform)
@@ -176,6 +177,7 @@ def init_db() -> None:
             """
         )
         _ensure_column(conn, "publish_records", "request_source", "TEXT NOT NULL DEFAULT 'auto'")
+        _ensure_column(conn, "publish_records", "progress_step", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "agent_logs", "screenshot_path", "TEXT")
         _ensure_column(conn, "agent_logs", "agent_type", "TEXT NOT NULL DEFAULT 'heal'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
@@ -589,6 +591,7 @@ def update_publish_record(
     screenshot_path: Any = _UNSET,
     error_message: Any = _UNSET,
     scheduled_after: Any = _UNSET,
+    progress_step: Any = _UNSET,
 ) -> None:
     if status is not None and status not in PUBLISH_STATUSES:
         raise ValueError(f"invalid publish status: {status}")
@@ -600,7 +603,7 @@ def update_publish_record(
             """
             UPDATE publish_records
             SET status = ?, attempts = ?, screenshot_path = ?, error_message = ?,
-                scheduled_after = ?, updated_at = ?
+                scheduled_after = ?, progress_step = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -609,6 +612,7 @@ def update_publish_record(
                 row["screenshot_path"] if screenshot_path is _UNSET else screenshot_path,
                 row["error_message"] if error_message is _UNSET else error_message,
                 row["scheduled_after"] if scheduled_after is _UNSET else scheduled_after,
+                row["progress_step"] if progress_step is _UNSET else progress_step,
                 local_now(),
                 record_id,
             ),
@@ -621,7 +625,7 @@ def reset_publish_record(record_id: int) -> None:
             """
             UPDATE publish_records
             SET status = 'PENDING', error_message = NULL, screenshot_path = NULL,
-                scheduled_after = NULL, updated_at = ?
+                scheduled_after = NULL, progress_step = '等待调度', updated_at = ?
             WHERE id = ?
             """,
             (local_now(), record_id),

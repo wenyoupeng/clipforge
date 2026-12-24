@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClipForge 手机实时屏幕</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif; }
+    body { margin: 0; background: #101216; color: #f4f5f7; }
+    header { display: flex; gap: 14px; align-items: center; padding: 14px 20px; background: #1b1e26; }
+    main { padding: 16px 20px; }
+    .button, button { background: #ffd23f; border: 0; color: #171717; border-radius: 8px; padding: 9px 14px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; }
+    .panel { background: #1b1e26; border: 1px solid #303643; border-radius: 14px; padding: 16px; }
+    iframe { width: 100%; height: calc(100vh - 145px); min-height: 560px; border: 0; border-radius: 12px; background: #000; }
+    .muted { color: #9aa3b2; }
+    #device-status { font-size: 14px; }
+  </style>
+</head>
+<body>
+<header>
+  <a class="button" href="/">← 任务台</a>
+  <h1>手机实时屏幕</h1>
+  <span id="device-status" class="muted">读取设备状态中…</span>
+  <button onclick="deviceAction('wake')">一键亮屏唤醒</button>
+  <button onclick="deviceAction('reconnect')">重连 ADB</button>
+  {% if phone_screen_url %}<a class="button" href="{{ phone_screen_url }}" target="_blank" rel="noopener">新窗口打开</a>{% endif %}
+</header>
+<main>
+{% if phone_screen_url %}
+  <iframe src="{{ phone_screen_url }}" allow="autoplay; clipboard-read; clipboard-write"></iframe>
+{% else %}
+  <section class="panel">
+    <h2>尚未配置投屏地址</h2>
+    <p class="muted">请在 `.env` 中配置 `PHONE_SCREEN_URL`，例如本地 `http://127.0.0.1:8001` 或经 frpc/home-site 暴露的 HTTPS 地址。</p>
+  </section>
+{% endif %}
+</main>
+<script>
+async function refreshDeviceStatus() {
+  try {
+    const response = await fetch('/api/device/status');
+    const data = await response.json();
+    const parts = [data.type === 'adb' ? (data.online ? 'ADB 在线' : 'ADB 离线') : 'Mock 模式'];
+    if (data.model) parts.push(data.model);
+    if (data.battery !== null && data.battery !== undefined) parts.push(`电量 ${data.battery}%`);
+    if (data.screen_on !== null && data.screen_on !== undefined) parts.push(data.screen_on ? '屏幕亮' : '屏幕灭');
+    if (data.error) parts.push(data.error);
+    document.getElementById('device-status').textContent = parts.join(' · ');
+  } catch (error) {
+    document.getElementById('device-status').textContent = '设备状态读取失败';
+  }
+}
+async function deviceAction(action) {
+  document.getElementById('device-status').textContent = action === 'wake' ? '正在唤醒…' : '正在重连…';
+  await fetch(`/api/device/${action}`, {method: 'POST'});
+  setTimeout(refreshDeviceStatus, 800);
+}
+refreshDeviceStatus();
+setInterval(refreshDeviceStatus, 5000);
+</script>
+</body>
+</html>

@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     daily_publish_limit_per_platform: int = 2
     adb_serial: str = ""
     ws_scrcpy_url: str = ""
+    phone_screen_url: str = ""
 
     feishu_webhook_url: str = ""
     public_base_url: str = ""
@@ -102,6 +103,10 @@ class Settings(BaseSettings):
             if platform in {"douyin", "kuaishou", "xiaohongshu"} and platform not in platforms:
                 platforms.append(platform)
         return platforms
+
+    @property
+    def effective_phone_screen_url(self) -> str:
+        return self.phone_screen_url or self.ws_scrcpy_url
 
     def ensure_directories(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

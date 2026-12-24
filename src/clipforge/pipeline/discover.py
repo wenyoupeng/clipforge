@@ -28,6 +28,52 @@ from clipforge.schemas import DiscoveredItem
 
 logger = logging.getLogger(__name__)
 
+RECOMMENDED_SOURCES: list[dict[str, str]] = [
+    {
+        "name": "Unbox Therapy 科技开箱",
+        "source_type": "youtube_rss",
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCsTcErHg8oDvUnTzoqsYeNw",
+        "category_tag": "科技黑科技",
+    },
+    {
+        "name": "Linus Tech Tips 海外新品",
+        "source_type": "youtube_rss",
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXuqSBlHAE6Xw-yeJA0Tunw",
+        "category_tag": "科技黑科技",
+    },
+    {
+        "name": "Marques Brownlee 产品评测",
+        "source_type": "youtube_rss",
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCBJycsmduvYEL83R_U4JriQ",
+        "category_tag": "海外新品",
+    },
+]
+
+
+def import_recommended_sources() -> int:
+    existing = {str(source["url"]) for source in list_watch_sources()}
+    imported = 0
+    for preset in RECOMMENDED_SOURCES:
+        if preset["url"] in existing:
+            continue
+        from clipforge.db import create_watch_source
+
+        create_watch_source(
+            preset["name"], preset["source_type"], preset["url"], preset["category_tag"], True
+        )
+        imported += 1
+    return imported
+
+
+def test_source_connectivity(source: dict[str, Any]) -> tuple[bool, str]:
+    try:
+        items = fetch_source_items(source)
+    except Exception as exc:
+        update_watch_source_fetch(int(source["id"]), str(exc))
+        return False, str(exc)
+    update_watch_source_fetch(int(source["id"]))
+    return True, f"连通成功,抓取到 {len(items)} 条"
+
 
 def normalize_url(url: str) -> str:
     parsed = urlsplit(url.strip())

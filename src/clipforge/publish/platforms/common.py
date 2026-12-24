@@ -14,6 +14,21 @@ class PopupRiskAbort(RuntimeError):
 
 
 PopupFactory = Callable[[str, str, UiDevice], PopupRescueAgent]
+ProgressCallback = Callable[[str], None] | None
+
+
+STEP_LABELS = {
+    "plus_tab": "打开发布入口",
+    "album": "刷新相册",
+    "latest_video": "选择刚推送的视频",
+    "next": "进入编辑页",
+    "caption_input": "填写文案",
+    "title_input": "填写标题",
+    "body_input": "填写正文",
+    "cover": "设置封面",
+    "save_draft": "保存草稿",
+    "publish": "确认发布",
+}
 
 
 def default_popup_factory(job_id: str, platform: str, device: UiDevice) -> PopupRescueAgent:
@@ -25,6 +40,7 @@ def click_with_rescue(
     selectors: dict[str, dict[str, Any]],
     key: str,
     popup_agent: PopupRescueAgent,
+    progress_callback: ProgressCallback = None,
 ) -> None:
     selector = selectors[key]
     while True:
@@ -32,6 +48,8 @@ def click_with_rescue(
             device.click(selector)
             return
         except ElementNotFoundError as exc:
+            if progress_callback is not None:
+                progress_callback("弹窗救火中")
             action = popup_agent.rescue(key, exc)
             if action.action == "ABORT_RISK":
                 raise PopupRiskAbort(action) from exc
@@ -45,6 +63,7 @@ def input_with_rescue(
     key: str,
     text: str,
     popup_agent: PopupRescueAgent,
+    progress_callback: ProgressCallback = None,
 ) -> None:
     selector = selectors[key]
     while True:
@@ -52,6 +71,8 @@ def input_with_rescue(
             device.input_text(selector, text)
             return
         except ElementNotFoundError as exc:
+            if progress_callback is not None:
+                progress_callback("弹窗救火中")
             action = popup_agent.rescue(key, exc)
             if action.action == "ABORT_RISK":
                 raise PopupRiskAbort(action) from exc
@@ -67,11 +88,16 @@ def publish_with_flow(
     steps: list[tuple[str, str | None]],
     device: UiDevice,
     popup_factory: PopupFactory = default_popup_factory,
+    progress_callback: ProgressCallback = None,
 ) -> None:
     popup_agent = popup_factory(payload.job_id, platform, device)
+    if progress_callback is not None:
+        progress_callback("打开 App")
     device.launch_app(package)
     for key, input_text in steps:
+        if progress_callback is not None:
+            progress_callback(STEP_LABELS.get(key, f"执行 {key}"))
         if input_text is None:
-            click_with_rescue(device, selectors, key, popup_agent)
+            click_with_rescue(device, selectors, key, popup_agent, progress_callback)
         else:
-            input_with_rescue(device, selectors, key, input_text, popup_agent)
+            input_with_rescue(device, selectors, key, input_text, popup_agent, progress_callback)

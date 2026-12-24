@@ -3,6 +3,7 @@ from typing import Any
 from clipforge.publish.base import PublishPayload, UiDevice, caption_with_hashtags
 from clipforge.publish.platforms.common import (
     PopupFactory,
+    ProgressCallback,
     default_popup_factory,
     publish_with_flow,
 )
@@ -23,6 +24,7 @@ def publish_douyin(
     payload: PublishPayload,
     device: UiDevice,
     popup_factory: PopupFactory = default_popup_factory,
+    progress_callback: ProgressCallback = None,
 ) -> None:
     caption = caption_with_hashtags(payload.storyboard.douyin_caption, payload.storyboard.hashtags)
     final_key = "save_draft" if payload.mode == "draft" else "publish"
@@ -41,4 +43,5 @@ def publish_douyin(
         ],
         device,
         popup_factory,
+        progress_callback,
     )
