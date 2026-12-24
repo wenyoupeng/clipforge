@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -321,30 +321,30 @@ def test_popup_abort_risk_marks_publish_record_and_stops(monkeypatch) -> None:
         raise PopupRiskAbort(PopupAction(action="ABORT_RISK", reason="risk"))
 
 
-def test_random_cooldown_is_enforced_between_publish_operations(isolated_settings) -> None:
+def test_random_cooldown_defers_without_blocking_worker(isolated_settings) -> None:
     isolated_settings.publish_platforms = "douyin"
     isolated_settings.publish_cooldown_min_sec = 5
     isolated_settings.publish_cooldown_max_sec = 5
-    first_job = make_rendered_job()
+    current = datetime.now(UTC)
 
     def dynamic_now() -> datetime:
-        return datetime.now(UTC)
+        return current
 
-    assert (
-        PublishCoordinator(now_func=dynamic_now, sleep_func=lambda _seconds: None).publish_job(
-            first_job
-        )
-        == "COMPLETED"
-    )
+    first_job = make_rendered_job()
+    assert PublishCoordinator(now_func=dynamic_now).publish_job(first_job) == "COMPLETED"
 
     second_job = make_rendered_job()
     sleeps: list[float] = []
-    final = PublishCoordinator(now_func=dynamic_now, sleep_func=sleeps.append).publish_job(
-        second_job
-    )
-    assert final == "COMPLETED"
-    assert len(sleeps) == 1
-    assert 4.0 < sleeps[0] <= 5.0
+    coordinator = PublishCoordinator(now_func=dynamic_now, sleep_func=sleeps.append)
+    assert coordinator.publish_job(second_job) == "PUBLISHING"
+    assert sleeps == []
+    record = get_publish_record_for_platform(second_job, "douyin")
+    assert record is not None
+    assert record["scheduled_after"] is not None
+
+    current = current + timedelta(seconds=6)
+    assert coordinator.publish_job(second_job) == "COMPLETED"
+    assert sleeps == []
 
 
 def test_adb_ready_wake_unlock_and_low_battery_notification(monkeypatch) -> None:

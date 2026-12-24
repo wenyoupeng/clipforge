@@ -124,9 +124,12 @@ def _next_window(now: datetime, start: str) -> datetime:
 
 def _parse_iso(value: str) -> datetime | None:
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
 
 
 class PublishCoordinator:
@@ -152,24 +155,19 @@ class PublishCoordinator:
             return True
         return _in_window(now, self.settings.publish_window_start, self.settings.publish_window_end)
 
-    def _enforce_cooldown(self, now: datetime) -> None:
+    def _cooldown_remaining(self, now: datetime) -> float:
         minimum = self.settings.publish_cooldown_min_sec
         maximum = max(minimum, self.settings.publish_cooldown_max_sec)
         if maximum <= 0:
-            return
-        target = SystemRandom().uniform(minimum, maximum)
+            return 0.0
         latest = latest_publish_activity()
         if latest is None:
-            return
+            return 0.0
         updated = _parse_iso(str(latest["updated_at"]))
         if updated is None:
-            return
-        if updated.tzinfo is None:
-            updated = updated.replace(tzinfo=UTC)
-        elapsed = (now - updated).total_seconds()
-        remaining = target - elapsed
-        if remaining > 0:
-            self.sleep_func(remaining)
+            return 0.0
+        target = SystemRandom().uniform(minimum, maximum)
+        return max(0.0, target - (now - updated).total_seconds())
 
     def _payload(self, job_id: str, mode: str) -> PublishPayload:
         job_dir = self.settings.jobs_dir / job_id
@@ -190,6 +188,19 @@ class PublishCoordinator:
             }:
                 reset_publish_record(int(existing["id"]))
 
+    def _schedule_gate(self, record: dict[str, Any], now: datetime) -> tuple[bool, bool]:
+        scheduled_after = record.get("scheduled_after")
+        if not scheduled_after:
+            return False, False
+        scheduled = _parse_iso(str(scheduled_after))
+        if scheduled is not None and scheduled > now:
+            return True, False
+        latest = latest_publish_activity()
+        latest_at = _parse_iso(str(latest["updated_at"])) if latest is not None else None
+        record_updated = _parse_iso(str(record["updated_at"]))
+        served = latest_at is None or record_updated is None or latest_at < record_updated
+        return False, served
+
     def _process_record(self, job_id: str, record: dict[str, Any]) -> None:
         platform = str(record["platform"])
         status = str(record["status"])
@@ -201,11 +212,9 @@ class PublishCoordinator:
         if status != "PENDING":
             return
         now = self.now_func()
-        scheduled_after = record.get("scheduled_after")
-        if scheduled_after:
-            scheduled = _parse_iso(str(scheduled_after))
-            if scheduled is not None and scheduled > now:
-                return
+        waiting, deferral_served = self._schedule_gate(record, now)
+        if waiting:
+            return
         if not self._window_allows(record, now):
             scheduled_iso = _next_window(now, self.settings.publish_window_start).isoformat()
             update_publish_record(int(record["id"]), scheduled_after=scheduled_iso)
@@ -217,7 +226,12 @@ class PublishCoordinator:
                 scheduled_after=_next_window(now, self.settings.publish_window_start).isoformat(),
             )
             return
-        self._enforce_cooldown(now)
+        if not deferral_served:
+            remaining = self._cooldown_remaining(now)
+            if remaining > 0:
+                scheduled_iso = (now + timedelta(seconds=remaining)).isoformat()
+                update_publish_record(int(record["id"]), scheduled_after=scheduled_iso)
+                return
         now = self.now_func()
         if not self._window_allows(record, now):
             scheduled_iso = _next_window(now, self.settings.publish_window_start).isoformat()
