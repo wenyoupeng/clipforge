@@ -201,3 +201,24 @@ def test_mvp_storyboard_without_kuaishou_caption_remains_loadable(tmp_path) -> N
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     loaded = load_storyboard(path)
     assert loaded.kuaishou_caption == loaded.douyin_caption
+
+
+def test_cleanup_preserves_failed_job_files_for_breakpoint_retry(tmp_path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from clipforge.config import get_settings
+    from clipforge.scheduler import cleanup_old_job_files
+
+    job_id = create_job("upload", "dummy.mp4", "失败重试保留")
+    update_job_status(job_id, "FAILED", failed_step="RENDERING", error_message="render failed")
+    old_time = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    with connect() as conn:
+        conn.execute("UPDATE jobs SET updated_at = ? WHERE id = ?", (old_time, job_id))
+    job_dir = get_settings().jobs_dir / job_id
+    (job_dir / "audio").mkdir(parents=True)
+    (job_dir / "raw.mp4").write_bytes(b"raw")
+    (job_dir / "audio" / "L01.mp3").write_bytes(b"audio")
+
+    assert cleanup_old_job_files(retention_days=7) == 0
+    assert (job_dir / "raw.mp4").exists()
+    assert (job_dir / "audio" / "L01.mp3").exists()
