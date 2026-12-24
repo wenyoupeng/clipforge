@@ -1,5 +1,6 @@
 import threading
 
+import pytest
 from fastapi.testclient import TestClient
 
 from clipforge.db import create_job, get_job, update_job_status
@@ -496,3 +497,46 @@ def test_successful_platform_cannot_be_published_twice() -> None:
     with TestClient(app) as client:
         response = client.post(f"/jobs/{job_id}/publish/douyin", follow_redirects=False)
         assert response.status_code == 409
+
+
+def test_openai_tts_does_not_fallback_llm_key_across_different_hosts(
+    monkeypatch, isolated_settings, tmp_path
+) -> None:
+    isolated_settings.tts_provider = "openai_tts"
+    isolated_settings.tts_api_key = ""
+    isolated_settings.llm_api_key = "llm-secret"
+    isolated_settings.llm_base_url = "http://new-api:3000/v1"
+    isolated_settings.tts_base_url = "https://api.aipilot.wiki/v1"
+    from clipforge.pipeline.tts import synthesize_text
+
+    with pytest.raises(ValueError, match="仅同网关"):
+        synthesize_text("测试", tmp_path / "voice.mp3")
+
+
+def test_openai_tts_fallback_llm_key_only_for_same_gateway(
+    monkeypatch, isolated_settings, tmp_path
+) -> None:
+    isolated_settings.tts_provider = "openai_tts"
+    isolated_settings.tts_api_key = ""
+    isolated_settings.llm_api_key = "llm-secret"
+    isolated_settings.llm_base_url = "https://api.aipilot.wiki/v1"
+    isolated_settings.tts_base_url = "https://api.aipilot.wiki/v1"
+    calls: list[dict[str, object]] = []
+
+    class Response:
+        content = b"audio"
+
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_post(url: str, **kwargs: object) -> Response:
+        calls.append({"url": url, **kwargs})
+        return Response()
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    from clipforge.pipeline.tts import synthesize_text
+
+    target = tmp_path / "voice.mp3"
+    synthesize_text("测试", target)
+    assert target.read_bytes() == b"audio"
+    assert calls[0]["headers"] == {"Authorization": "Bearer llm-secret"}

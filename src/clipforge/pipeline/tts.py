@@ -48,10 +48,14 @@ def _edge_tts(text: str, target: Path) -> None:
 
 def _openai_tts(text: str, target: Path) -> None:
     settings = get_settings()
-    api_key = settings.tts_api_key or settings.llm_api_key
-    if not api_key:
-        raise ValueError("TTS_PROVIDER=openai_tts 需要配置 TTS_API_KEY 或 LLM_API_KEY")
     base_url = settings.tts_base_url.rstrip("/")
+    api_key = settings.tts_api_key
+    if not api_key and base_url == settings.llm_base_url.rstrip("/"):
+        api_key = settings.llm_api_key
+    if not api_key:
+        raise ValueError(
+            "TTS_PROVIDER=openai_tts 需要配置 TTS_API_KEY;仅同网关时可复用 LLM_API_KEY"
+        )
     response = httpx.post(
         f"{base_url}/audio/speech",
         headers={"Authorization": f"Bearer {api_key}"},
