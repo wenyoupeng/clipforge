@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from clipforge.config import get_settings
 from clipforge.db import (
+    SUCCESSFUL_PUBLISH_STATUSES,
     count_publish_success_today,
     ensure_publish_records,
     latest_publish_activity,
@@ -280,7 +281,7 @@ class PublishCoordinator:
         else:
             self._reset_failed_platform(job_id, only_platform)
         for record in list_publish_records(job_id):
-            if str(record["platform"]) in platforms:
+            if str(record["platform"]) in platforms or str(record["status"]) == "RUNNING":
                 self._process_record(job_id, record)
         return self._finalize_if_complete(job_id)
 
@@ -291,6 +292,7 @@ class PublishCoordinator:
             for record in list_publish_records(job_id)
             if str(record["platform"]) in automatic
             or str(record.get("request_source", "auto")) == "manual"
+            or str(record["status"]) in SUCCESSFUL_PUBLISH_STATUSES
         ]
 
     def _finalize_if_complete(self, job_id: str) -> str:

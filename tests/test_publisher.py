@@ -25,7 +25,7 @@ from clipforge.publish.platforms.douyin import publish_douyin
 from clipforge.publish.platforms.kuaishou import publish_kuaishou
 from clipforge.publish.platforms.xiaohongshu import publish_xiaohongshu
 from clipforge.publish.popup_agent import PopupRescueAgent
-from clipforge.schemas import PopupAction, dump_storyboard, load_storyboard
+from clipforge.schemas import PopupAction, PublishResult, dump_storyboard, load_storyboard
 from tests.conftest import make_storyboard
 
 
@@ -588,3 +588,55 @@ def test_window_reopening_does_not_bypass_unfinished_cooldown(
 
     current = datetime(2025, 1, 1, 22, 31, tzinfo=UTC)
     assert coordinator.publish_job(second_job) == "COMPLETED"
+
+
+def test_disabled_interrupted_platform_is_recovered_without_reposting(isolated_settings) -> None:
+    isolated_settings.publish_platforms = "xiaohongshu"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["xiaohongshu"], "draft")
+    record = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert record is not None
+    from clipforge.db import update_publish_record
+
+    update_publish_record(int(record["id"]), status="RUNNING", attempts=1)
+
+    isolated_settings.publish_platforms = "douyin"
+    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
+        job_id
+    )
+
+    assert final == "COMPLETED"
+    record = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert record is not None
+    assert record["status"] == "FAILED"
+    assert record["attempts"] == 1
+    assert "人工确认" in str(record["error_message"])
+    assert not (
+        get_settings().jobs_dir / job_id / "output" / "publish_mock" / "xiaohongshu.json"
+    ).exists()
+
+
+def test_disabled_platform_success_still_counts_toward_partial_completion(
+    isolated_settings,
+) -> None:
+    class DouyinFailPublisher(MockPublisher):
+        def publish(self, payload: PublishPayload, platform: str) -> PublishResult:
+            if platform == "douyin":
+                return PublishResult(platform="douyin", status="FAILED", message="douyin failed")
+            return super().publish(payload, platform)
+
+    isolated_settings.publish_platforms = "douyin,xiaohongshu"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["douyin", "xiaohongshu"], "draft")
+    xhs = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert xhs is not None
+    from clipforge.db import update_publish_record
+
+    update_publish_record(int(xhs["id"]), status="DRAFT_SAVED", attempts=1)
+
+    isolated_settings.publish_platforms = "douyin"
+    final = PublishCoordinator(
+        publisher=DouyinFailPublisher(), sleep_func=lambda _seconds: None
+    ).publish_job(job_id)
+
+    assert final == "PARTIAL_PUBLISHED"
