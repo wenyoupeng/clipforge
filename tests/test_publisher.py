@@ -508,3 +508,26 @@ def test_interrupted_running_release_requires_manual_confirmation() -> None:
     assert not (
         get_settings().jobs_dir / job_id / "output" / "publish_mock" / "douyin.json"
     ).exists()
+
+
+def test_deferred_manual_platform_outside_automatic_list_resumes(isolated_settings) -> None:
+    isolated_settings.publish_platforms = "douyin"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["xiaohongshu"], "draft")
+    record = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert record is not None
+    from clipforge.db import update_publish_record
+
+    update_publish_record(
+        int(record["id"]), scheduled_after=datetime(2000, 1, 1, tzinfo=UTC).isoformat()
+    )
+
+    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
+        job_id
+    )
+
+    assert final == "COMPLETED"
+    record = get_publish_record_for_platform(job_id, "xiaohongshu")
+    assert record is not None
+    assert record["status"] == "DRAFT_SAVED"
+    assert record["attempts"] == 1

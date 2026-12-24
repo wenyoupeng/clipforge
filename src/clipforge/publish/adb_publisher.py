@@ -250,7 +250,12 @@ class PublishCoordinator:
         if only_platform is not None:
             platforms = [only_platform]
         ensure_publish_records(job_id, platforms, self.settings.publish_mode)
-        if only_platform is not None:
+        if only_platform is None:
+            for record in list_publish_records(job_id):
+                platform = str(record["platform"])
+                if platform not in platforms:
+                    platforms.append(platform)
+        else:
             self._reset_failed_platform(job_id, only_platform)
         for record in list_publish_records(job_id):
             if str(record["platform"]) in platforms:
