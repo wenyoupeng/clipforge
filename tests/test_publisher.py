@@ -552,3 +552,39 @@ def test_disabled_automatic_platform_does_not_resume_or_block_completion(isolate
     assert xhs["status"] == "PENDING"
     assert xhs["attempts"] == 0
     assert douyin["status"] == "DRAFT_SAVED"
+
+
+def test_window_reopening_does_not_bypass_unfinished_cooldown(
+    isolated_settings, monkeypatch
+) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_window_start = "22:00"
+    isolated_settings.publish_window_end = "21:00"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 7200
+    isolated_settings.publish_cooldown_max_sec = 7200
+    current = datetime(2025, 1, 1, 20, 30, tzinfo=UTC)
+
+    def dynamic_now() -> datetime:
+        return current
+
+    monkeypatch.setattr(
+        "clipforge.db.local_now", lambda: current.isoformat(timespec="milliseconds")
+    )
+
+    first_job = make_rendered_job()
+    assert PublishCoordinator(now_func=dynamic_now).publish_job(first_job) == "COMPLETED"
+
+    current = datetime(2025, 1, 1, 21, 30, tzinfo=UTC)
+    second_job = make_rendered_job()
+    coordinator = PublishCoordinator(now_func=dynamic_now)
+    assert coordinator.publish_job(second_job) == "PUBLISHING"
+    record = get_publish_record_for_platform(second_job, "douyin")
+    assert record is not None
+    assert str(record["scheduled_after"]).startswith("2025-01-01T22:30")
+
+    current = datetime(2025, 1, 1, 22, 0, tzinfo=UTC)
+    assert coordinator.publish_job(second_job) == "PUBLISHING"
+
+    current = datetime(2025, 1, 1, 22, 31, tzinfo=UTC)
+    assert coordinator.publish_job(second_job) == "COMPLETED"

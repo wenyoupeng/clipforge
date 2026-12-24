@@ -169,6 +169,11 @@ class PublishCoordinator:
         target = SystemRandom().uniform(minimum, maximum)
         return max(0.0, target - (now - updated).total_seconds())
 
+    def _window_or_cooldown_iso(self, now: datetime) -> str:
+        window_start = _next_window(now, self.settings.publish_window_start)
+        cooldown_due = now + timedelta(seconds=self._cooldown_remaining(now))
+        return max(window_start, cooldown_due).isoformat()
+
     def _payload(self, job_id: str, mode: str) -> PublishPayload:
         job_dir = self.settings.jobs_dir / job_id
         return PublishPayload(
@@ -216,14 +221,14 @@ class PublishCoordinator:
         if waiting:
             return
         if not self._window_allows(record, now):
-            scheduled_iso = _next_window(now, self.settings.publish_window_start).isoformat()
+            scheduled_iso = self._window_or_cooldown_iso(now)
             update_publish_record(int(record["id"]), scheduled_after=scheduled_iso)
             return
         if count_publish_success_today(platform) >= self.settings.daily_publish_limit_per_platform:
             update_publish_record(
                 int(record["id"]),
                 error_message="已达到今日平台发布上限",
-                scheduled_after=_next_window(now, self.settings.publish_window_start).isoformat(),
+                scheduled_after=self._window_or_cooldown_iso(now),
             )
             return
         if not deferral_served:
@@ -234,7 +239,7 @@ class PublishCoordinator:
                 return
         now = self.now_func()
         if not self._window_allows(record, now):
-            scheduled_iso = _next_window(now, self.settings.publish_window_start).isoformat()
+            scheduled_iso = self._window_or_cooldown_iso(now)
             update_publish_record(int(record["id"]), scheduled_after=scheduled_iso)
             return
         attempts = int(record["attempts"]) + 1
