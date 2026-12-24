@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -152,10 +154,24 @@ def load_shots(path: Path) -> list[Shot]:
     return [Shot.model_validate(item) for item in json.loads(path.read_text(encoding="utf-8"))]
 
 
+def atomic_write_text(path: Path, content: str) -> None:
+    temp_name = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as temp_file:
+            temp_name = temp_file.name
+            temp_file.write(content)
+        os.replace(temp_name, path)
+    finally:
+        if temp_name and os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
 def dump_shots(path: Path, shots: list[Shot]) -> None:
-    path.write_text(
+    atomic_write_text(
+        path,
         json.dumps([shot.model_dump() for shot in shots], ensure_ascii=False, indent=2),
-        encoding="utf-8",
     )
 
 
@@ -171,6 +187,4 @@ def load_storyboard(path: Path) -> Storyboard:
 
 
 def dump_storyboard(path: Path, storyboard: Storyboard) -> None:
-    path.write_text(
-        json.dumps(storyboard.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    atomic_write_text(path, json.dumps(storyboard.model_dump(), ensure_ascii=False, indent=2))
