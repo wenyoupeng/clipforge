@@ -1,12 +1,21 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 const serial = (process.env.ADB_SERIAL || "").trim();
+let connecting = false;
 
 function connectWirelessAdb() {
-  if (!serial) {
+  if (!serial || connecting) {
     return;
   }
-  spawnSync("adb", ["connect", serial], { stdio: "ignore" });
+  connecting = true;
+  const adb = spawn("adb", ["connect", serial], { stdio: "ignore" });
+  const timeout = setTimeout(() => adb.kill("SIGKILL"), 10000);
+  const finish = () => {
+    clearTimeout(timeout);
+    connecting = false;
+  };
+  adb.on("close", finish);
+  adb.on("error", finish);
 }
 
 connectWirelessAdb();
@@ -15,10 +24,9 @@ if (serial) {
 }
 
 const child = spawn("node", ["dist/index.js"], { stdio: "inherit" });
-child.on("exit", (code, signal) => {
-  if (signal) {
-    process.kill(process.pid, signal);
-    return;
-  }
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => child.kill(signal));
+}
+child.on("exit", (code) => {
   process.exit(code ?? 0);
 });
