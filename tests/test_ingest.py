@@ -31,3 +31,29 @@ def test_ytdlp_selector_supports_split_audio_video_tracks() -> None:
         "video",
         "audio",
     ]
+
+
+def test_ingest_url_uses_option_separator(monkeypatch, tmp_path) -> None:
+    commands: list[list[str]] = []
+
+    class Result:
+        stdout = ""
+        stderr = ""
+        returncode = 0
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> Result:
+        commands.append(command)
+        return Result()
+
+    monkeypatch.setattr("clipforge.pipeline.ingest.run_command", fake_run)
+    monkeypatch.setattr(
+        "clipforge.pipeline.ingest.validate_video_file",
+        lambda _path, _settings: {"duration": 10, "width": 1, "height": 1, "has_audio": True},
+    )
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    (job_dir / "raw.mp4").write_bytes(b"video")
+    from clipforge.pipeline.ingest import ingest_url
+
+    ingest_url("--help", job_dir, "x")
+    assert commands[0][-2:] == ["--", "--help"]

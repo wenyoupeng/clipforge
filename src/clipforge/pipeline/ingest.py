@@ -96,7 +96,7 @@ def ingest_url(url: str, job_dir: Path, title: str) -> dict[str, Any]:
         command.extend(["--proxy", settings.ingest_proxy])
     if settings.ytdlp_cookies_path:
         command.extend(["--cookies", settings.ytdlp_cookies_path])
-    command.append(url)
+    command.extend(["--", url])
     run_command(command, timeout=1800)
 
     raw = job_dir / "raw.mp4"

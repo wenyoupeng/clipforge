@@ -137,7 +137,7 @@ def fetch_ytdlp_playlist(url: str) -> list[DiscoveredItem]:
     ]
     if settings.ingest_proxy:
         command.extend(["--proxy", settings.ingest_proxy])
-    command.append(url)
+    command.extend(["--", url])
     result = run_command(command, timeout=180)
     items: list[DiscoveredItem] = []
     for line in result.stdout.splitlines():

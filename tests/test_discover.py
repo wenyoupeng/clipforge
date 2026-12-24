@@ -247,3 +247,32 @@ def test_unscored_existing_candidate_is_scored_on_next_fetch(monkeypatch) -> Non
     candidate = list_candidates()[0]
     assert candidate["ai_score"] == 9
     assert candidate["ai_reason"] == "补评分"
+
+
+def test_ytdlp_playlist_url_is_separated_from_options(monkeypatch) -> None:
+    class Result:
+        stdout = ""
+
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.run_command", lambda *_args, **_kwargs: Result()
+    )
+    from clipforge.pipeline.discover import fetch_ytdlp_playlist
+
+    assert fetch_ytdlp_playlist("--help") == []
+
+
+def test_fetch_ytdlp_command_uses_option_separator(monkeypatch) -> None:
+    commands: list[list[str]] = []
+
+    class Result:
+        stdout = ""
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> Result:
+        commands.append(command)
+        return Result()
+
+    monkeypatch.setattr("clipforge.pipeline.discover.run_command", fake_run)
+    from clipforge.pipeline.discover import fetch_ytdlp_playlist
+
+    fetch_ytdlp_playlist("--help")
+    assert commands[0][-2:] == ["--", "--help"]
