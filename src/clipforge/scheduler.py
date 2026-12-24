@@ -148,6 +148,8 @@ class ClipForgeScheduler:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._periodic_thread: threading.Thread | None = None
+        self._last_discover_wallclock: float | None = None
+        self._next_discover_wallclock: float | None = None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -215,6 +217,10 @@ class ClipForgeScheduler:
             now = time.monotonic()
             if now - last_discover >= settings.discover_interval_minutes * 60:
                 last_discover = now
+                self._last_discover_wallclock = time.time()
+                self._next_discover_wallclock = (
+                    self._last_discover_wallclock + settings.discover_interval_minutes * 60
+                )
                 try:
                     run_discovery_once()
                     self.requeue_unfinished_jobs()
@@ -235,6 +241,26 @@ class ClipForgeScheduler:
                 self.submit(str(job["id"]))
             if self._stop_event.wait(tick_seconds):
                 break
+
+    def discovery_status(self) -> dict[str, object]:
+        now = time.time()
+        next_at = self._next_discover_wallclock
+        return {
+            "running": self._periodic_thread is not None and self._periodic_thread.is_alive(),
+            "last_run_at": (
+                datetime.fromtimestamp(self._last_discover_wallclock)
+                .astimezone()
+                .isoformat(timespec="seconds")
+                if self._last_discover_wallclock is not None
+                else None
+            ),
+            "next_run_at": (
+                datetime.fromtimestamp(next_at).astimezone().isoformat(timespec="seconds")
+                if next_at is not None
+                else None
+            ),
+            "countdown_seconds": max(0, round(next_at - now)) if next_at is not None else None,
+        }
 
     def run_maintenance_once(self) -> dict[str, object]:
         discovery = run_discovery_once()

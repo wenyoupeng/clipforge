@@ -3,6 +3,7 @@ from typing import Any
 from clipforge.publish.base import PublishPayload, UiDevice, caption_with_hashtags
 from clipforge.publish.platforms.common import (
     PopupFactory,
+    ProgressCallback,
     default_popup_factory,
     publish_with_flow,
 )
@@ -23,6 +24,7 @@ def publish_kuaishou(
     payload: PublishPayload,
     device: UiDevice,
     popup_factory: PopupFactory = default_popup_factory,
+    progress_callback: ProgressCallback = None,
 ) -> None:
     caption = caption_with_hashtags(
         payload.storyboard.kuaishou_caption, payload.storyboard.hashtags
@@ -43,4 +45,5 @@ def publish_kuaishou(
         ],
         device,
         popup_factory,
+        progress_callback,
     )

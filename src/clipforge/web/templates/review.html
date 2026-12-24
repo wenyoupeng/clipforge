@@ -26,6 +26,7 @@
 <body>
 <header>
   <a class="button" href="/">← 任务列表</a>
+  <a class="button" href="/phone">手机实时屏幕</a>
   <h1>审片 {{ job.title }}</h1>
   <span>{{ job.status }}</span>
   {% if job.status in ['WAIT_REVIEW', 'RENDERED'] %}
@@ -133,14 +134,17 @@
     {% endif %}
     {% if has_video %}
       <h3>三平台发布</h3>
+      <form method="post" action="/jobs/{{ job_id }}/publish-all"><button>一键三平台真机发布</button></form>
+      <div id="publish-live" class="muted" style="margin:6px 0">发布状态会自动刷新</div>
       {% for platform, label in [('douyin', '抖音'), ('kuaishou', '快手'), ('xiaohongshu', '小红书')] %}
         {% set record = publish_records|selectattr('platform', 'equalto', platform)|first %}
         <div class="line">
           <strong>{{ label }}</strong>
           {% if record %}
             <span class="badge">{{ record.status }}</span>
+            <strong>{{ record.progress_step or "等待调度" }}</strong>
             <p class="muted">尝试 {{ record.attempts }} 次{% if record.error_message %} · {{ record.error_message }}{% endif %}{% if record.scheduled_after %} · 延后到 {{ record.scheduled_after }}{% endif %}</p>
-            {% if record.screenshot_path %}<p><a class="button" href="/files/jobs/{{ job_id }}/{{ record.screenshot_path }}" target="_blank">查看失败现场截图</a></p>{% endif %}
+            {% if record.screenshot_path %}<p><a class="button" href="/files/jobs/{{ job_id }}/{{ record.screenshot_path }}" target="_blank">查看失败现场截图</a> {% if phone_screen_url %}<a class="button" href="{{ phone_screen_url }}" target="_blank" rel="noopener">打开手机屏幕接管</a>{% else %}<a class="button" href="/phone">打开手机屏幕接管</a>{% endif %}</p><img src="/files/jobs/{{ job_id }}/{{ record.screenshot_path }}" alt="失败现场" style="max-width:220px">{% endif %}
           {% else %}
             <p class="muted">尚未推送</p>
           {% endif %}
@@ -152,15 +156,43 @@
     {% endif %}
 
     {% if storyboard %}
-      <h3>发布文案</h3>
-      <pre>抖音：{{ storyboard.douyin_caption }}
-快手：{{ storyboard.kuaishou_caption }}
-{{ storyboard.hashtags|join(' ') }}
+      <h3>发布文案（可直接微调）</h3>
+      <form method="post" action="/jobs/{{ job_id }}/publish-copy">
+        <label>抖音文案<textarea name="douyin_caption" rows="3">{{ storyboard.douyin_caption }}</textarea></label>
+        <label>快手文案<textarea name="kuaishou_caption" rows="3">{{ storyboard.kuaishou_caption }}</textarea></label>
+        <label>小红书标题<input name="xhs_title" value="{{ storyboard.xhs_title }}"></label>
+        <label>小红书正文<textarea name="xhs_body" rows="4">{{ storyboard.xhs_body }}</textarea></label>
+        <label>标签（空格或逗号分隔，3-5 个）<input name="hashtags" value="{{ storyboard.hashtags|join(' ') }}"></label>
+        <button>保存发布文案</button>
+      </form>
+    {% endif %}
 
-小红书标题：{{ storyboard.xhs_title }}
-{{ storyboard.xhs_body }}</pre>
+    {% if phone_screen_url %}
+    <details>
+      <summary><strong>手机实时屏幕</strong></summary>
+      <p><a class="button" href="{{ phone_screen_url }}" target="_blank" rel="noopener">新窗口打开投屏</a></p>
+      <iframe src="{{ phone_screen_url }}" style="width:100%;height:520px;border:0;border-radius:10px;background:#000"></iframe>
+    </details>
     {% endif %}
   </section>
 </main>
+<script>
+async function refreshPublishStatus() {
+  try {
+    const response = await fetch(`/api/jobs/{{ job_id }}/publish-status`);
+    if (!response.ok) return;
+    const data = await response.json();
+    const active = data.records.some(record => ['PENDING', 'RUNNING'].includes(record.status));
+    const target = document.getElementById('publish-live');
+    if (target) {
+      target.textContent = data.records.map(record => `${record.platform}: ${record.progress_step || record.status}`).join(' · ') || '尚未创建发布记录';
+    }
+    if (active) setTimeout(refreshPublishStatus, 2500);
+  } catch (error) {
+    setTimeout(refreshPublishStatus, 5000);
+  }
+}
+refreshPublishStatus();
+</script>
 </body>
 </html>

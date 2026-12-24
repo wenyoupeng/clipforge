@@ -276,3 +276,31 @@ def test_fetch_ytdlp_command_uses_option_separator(monkeypatch) -> None:
 
     fetch_ytdlp_playlist("--help")
     assert commands[0][-2:] == ["--", "--help"]
+
+
+def test_recommended_sources_import_is_idempotent() -> None:
+    from clipforge.pipeline.discover import RECOMMENDED_SOURCES, import_recommended_sources
+
+    assert import_recommended_sources() == len(RECOMMENDED_SOURCES)
+    assert import_recommended_sources() == 0
+    sources = list_watch_sources()
+    assert len(sources) == len(RECOMMENDED_SOURCES)
+    assert all(source["source_type"] == "youtube_rss" for source in sources)
+
+
+def test_source_connectivity_records_success_without_enqueue(monkeypatch) -> None:
+    source_id = create_watch_source("测试源", "youtube_rss", "https://example.com/feed", "")
+    source = list_watch_sources()[0]
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.fetch_source_items",
+        lambda _source: [item("https://example.com/connectivity")],
+    )
+    from clipforge.pipeline.discover import test_source_connectivity
+
+    ok, message = test_source_connectivity(source)
+
+    assert ok is True
+    assert "1 条" in message
+    updated = next(row for row in list_watch_sources() if int(row["id"]) == source_id)
+    assert updated["last_error"] is None
+    assert list_candidates() == []

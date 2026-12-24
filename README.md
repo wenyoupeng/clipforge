@@ -14,24 +14,29 @@ v2 全链路：`discover 自动抓源 → AI 选品 → 切镜/分镜/配音 →
 
 ## 快速开始（Docker）
 
-先创建 compose 默认接入的外部网络（如果服务器已有 `devpilot` 可跳过）：
+先创建 compose 默认接入的外部网络（如果服务器已有 `devpilot_default` 可跳过）：
 
 ```bash
-docker network create devpilot
+docker network create devpilot_default
 cp .env.example .env
 docker compose up --build -d
 ```
 
 打开 <http://localhost:8000>。Compose 只绑定 `127.0.0.1:8000`；远程访问请放在 HTTPS 反向代理/frpc 之后。配置 `WEB_AUTH_USER` 与 `WEB_AUTH_PASS` 可启用 Basic Auth。
 
-如需浏览器接管手机，按需启动远控服务：
+如需浏览器实时查看/接管手机，按需启动 ws-scrcpy 远控服务。该容器只使用无线 ADB，不挂载 `/dev/bus/usb`，不会与 `clipforge` 主容器争抢 USB：
 
 ```bash
 docker compose --profile phone up -d ws-scrcpy
-docker compose exec ws-scrcpy adb connect 192.168.1.23:5555
 ```
 
-然后配置 `.env` 中的 `WS_SCRCPY_URL` 指向实际暴露的 ws-scrcpy 页面。
+compose 启动器会用无 shell 的参数调用自动执行 `adb connect "$ADB_SERIAL"`，并每 15 秒自动补连；主容器与 ws-scrcpy 共享 `ADB_KEYS_DIR` 中的 ADB 授权密钥，重建容器后不需要重新授权手机。`.env` 中配置：
+
+```env
+PHONE_SCREEN_URL=http://127.0.0.1:8001
+```
+
+ws-scrcpy 本身没有认证；默认只绑定 `127.0.0.1:8001`，不要把未加独立认证的 8001 直接公开。若确需公网接管，必须放在 Cloudflare Access/SSO 或反向代理 Basic Auth 等独立认证之后，再将该 HTTPS 地址填入 `PHONE_SCREEN_URL`。
 
 ## 关键配置
 
@@ -64,20 +69,24 @@ INGEST_PROXY=http://squid:3128
 
 仅海外发现与下载走这个代理；`new-api`、飞书和国内请求不走代理。
 
-### 无线 ADB 真机
+### 无线 ADB 真机（小米/红米示例）
 
-手机与服务器在同一家庭局域网，开启开发者模式和无线调试后：
+手机与服务器在同一家庭局域网，手机不挂代理。先用 USB 插入服务器，开启开发者模式和 USB 调试，然后在宿主机执行：
 
 ```bash
-adb connect 192.168.1.23:5555
+./scripts/setup_wireless_adb.sh
 ```
 
-`.env`：
+脚本会自动检测已授权 USB 设备、执行 `adb tcpip 5555`、读取手机 Wi-Fi IP、测试 `adb connect`，并打印可直接复制的 `.env` 配置段。手机重启后无线 ADB 可能失效，需要重新插 USB 执行一次。
+
+脚本打印的 `.env` 示例：
 
 ```env
 PUBLISHER_TYPE=adb
 ADB_SERIAL=192.168.1.23:5555
+ADB_KEYS_DIR=/home/ops/.android
 PUBLISH_MODE=draft
+PHONE_SCREEN_URL=http://127.0.0.1:8001
 ```
 
 建议冷启动先用 `draft`：自动选片、填文案/标签/封面，最后只点「存草稿」。稳定后再切换 `direct`。`direct` 受作息窗口、平台随机冷却和每平台每日上限保护。
@@ -99,6 +108,37 @@ PUBLIC_BASE_URL=https://clipforge.example.com  # 飞书卡片里的审片台链�
 ```
 
 发布记录按平台和任务独立保存；抖音成功、小红书失败时，只重试小红书，不会重复发布抖音。
+
+## 戴尔 Ubuntu 服务器部署/更新
+
+服务器新站规范要求项目位于 `/opt/apps/clipforge`，公开 HTTP 只绑定 `127.0.0.1`，并用 `home-site` 自动挂载通配 DNS 与 HTTPS。一次性部署或更新：
+
+```bash
+sudo mkdir -p /opt/apps/clipforge
+sudo chown ops:ops /opt/apps/clipforge
+cd /opt/apps/clipforge
+git pull --ff-only
+cp .env.example .env  # 首次部署才执行；已有 .env 不要覆盖密钥
+# 按服务器实际网络设置:DOCKER_EXTERNAL_NETWORK=devpilot_default 或 devpilot
+sudo docker compose up -d --build
+curl -I http://127.0.0.1:18081/
+sudo home-site add clip 18081
+curl -I https://clip.aipilot.wiki/
+```
+
+如果端口或域名已在 `home-site list` 中存在，用 `sudo home-site update clip <端口>` 切换。不要将数据库、代理或未加 Basic Auth 的管理台直接公开。
+
+真机闭环一步到位：
+
+```bash
+cd /opt/apps/clipforge
+./scripts/setup_wireless_adb.sh
+# 把脚本输出的 PUBLISHER_TYPE/ADB_SERIAL/ADB_KEYS_DIR/PHONE_SCREEN_URL 写入 .env
+sudo docker compose --profile phone up -d
+# 8001 默认仅本机;如需公网接管,必须先加 Cloudflare Access/SSO/反代 Basic Auth,再把认证后的 HTTPS 地址写回 PHONE_SCREEN_URL
+```
+
+容器不设置全局代理，仍然通过 Docker 外部网络直连 `http://new-api:3000/v1`；只有抓源/下载使用 `INGEST_PROXY=http://squid:3128`。
 
 ## 本地开发与验收
 

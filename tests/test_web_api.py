@@ -29,6 +29,47 @@ def test_index_and_job_submission_api() -> None:
         assert payload[0]["status"] == "QUEUED"
 
 
+def test_cross_site_write_requests_are_rejected() -> None:
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        foreign_origin = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "跨站"},
+            headers={"origin": "https://evil.example"},
+            follow_redirects=False,
+        )
+        assert foreign_origin.status_code == 403
+
+        cross_site_fetch = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "跨站"},
+            headers={"sec-fetch-site": "cross-site"},
+            follow_redirects=False,
+        )
+        assert cross_site_fetch.status_code == 403
+        assert client.get("/api/jobs").json() == []
+
+        same_origin = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "同源"},
+            headers={"origin": "http://testserver", "sec-fetch-site": "same-origin"},
+            follow_redirects=False,
+        )
+        assert same_origin.status_code == 303
+
+        rewritten_host = client.post(
+            "/jobs/url",
+            data={"video_url": "https://example.com/product.mp4", "title": "反代同源"},
+            headers={
+                "host": "127.0.0.1:18081",
+                "origin": "http://testserver",
+                "sec-fetch-site": "same-origin",
+            },
+            follow_redirects=False,
+        )
+        assert rewritten_host.status_code == 303
+
+
 def test_review_page_handles_incomplete_job() -> None:
     create_job("url", "https://example.com/a", "未完成")
     app = create_app(autostart_worker=False)
@@ -540,3 +581,181 @@ def test_openai_tts_fallback_llm_key_only_for_same_gateway(
     synthesize_text("测试", target)
     assert target.read_bytes() == b"audio"
     assert calls[0]["headers"] == {"Authorization": "Bearer llm-secret"}
+
+
+def test_device_status_wake_api_and_phone_screen_page(monkeypatch, isolated_settings) -> None:
+    isolated_settings.publisher_type = "adb"
+    isolated_settings.adb_serial = "192.168.1.23:5555"
+    isolated_settings.phone_screen_url = "https://phone.example.com"
+    snapshot = {
+        "serial": "192.168.1.23:5555",
+        "online": True,
+        "state": "device",
+        "model": "Xiaomi 14",
+        "battery": 67,
+        "screen_on": False,
+    }
+    from clipforge.publish.device import ADBDevice
+
+    monkeypatch.setattr(ADBDevice, "status_snapshot", lambda _self: dict(snapshot))
+    monkeypatch.setattr(ADBDevice, "wake", lambda _self: {**snapshot, "screen_on": True})
+    monkeypatch.setattr(ADBDevice, "reconnect", lambda _self: dict(snapshot))
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        status = client.get("/api/device/status")
+        assert status.status_code == 200
+        assert status.json()["model"] == "Xiaomi 14"
+        assert status.json()["battery"] == 67
+        assert status.json()["screen_on"] is False
+
+        wake = client.post("/api/device/wake")
+        assert wake.status_code == 200
+        assert wake.json()["screen_on"] is True
+        reconnect = client.post("/api/device/reconnect")
+        assert reconnect.status_code == 200
+
+        phone = client.get("/phone")
+        assert phone.status_code == 200
+        assert "https://phone.example.com" in phone.text
+        assert "一键亮屏唤醒" in phone.text
+        assert "<iframe" in phone.text
+
+
+def test_risk_notification_prefers_phone_screen_url(monkeypatch, isolated_settings) -> None:
+    isolated_settings.ws_scrcpy_url = "https://legacy-phone.example.com"
+    isolated_settings.phone_screen_url = "https://phone.example.com"
+    payloads: list[dict[str, object]] = []
+
+    class Response:
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_post(_url: str, **kwargs: object) -> Response:
+        payloads.append(kwargs)
+        return Response()
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    isolated_settings.feishu_webhook_url = "https://feishu.example.com/webhook"
+
+    from clipforge.notify import notify_risk
+
+    assert notify_risk("job-1", "douyin", "验证码") is True
+    card_text = str(payloads[0]["json"])
+    assert "https://phone.example.com" in card_text
+    assert "https://legacy-phone.example.com" not in card_text
+
+
+def test_discover_presets_test_single_source_and_dashboard_status(monkeypatch) -> None:
+    from clipforge.schemas import DiscoveredItem
+
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.fetch_source_items",
+        lambda _source: [
+            DiscoveredItem(
+                source_url="https://example.com/preset-item",
+                title="预设候选",
+                duration_sec=90,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.score_candidates",
+        lambda items: [(8, "适合演示") for _item in items],
+    )
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        imported = client.post("/discover/presets/import", follow_redirects=False)
+        assert imported.status_code == 303
+        page = client.get("/discover")
+        assert "推荐源一键导入" in page.text
+        assert "自动抓源运行状态" in page.text
+        assert "今日自动入队" in page.text
+
+        from clipforge.db import list_candidates, list_watch_sources
+
+        source_id = int(list_watch_sources()[0]["id"])
+        tested = client.post(f"/discover/sources/{source_id}/test", follow_redirects=False)
+        assert tested.status_code == 303
+        ran = client.post(f"/discover/sources/{source_id}/run", follow_redirects=False)
+        assert ran.status_code == 303
+        assert list_candidates()
+        page = client.get("/discover")
+        assert "预设候选" in page.text
+
+
+def test_rendered_publish_copy_all_platforms_status_and_screen_takeover(
+    isolated_settings,
+) -> None:
+    isolated_settings.phone_screen_url = "https://phone.example.com"
+    job_id = create_job("upload", "dummy.mp4", "发布闭环")
+    update_job_status(job_id, "RENDERED")
+    from clipforge.config import get_settings
+    from clipforge.schemas import dump_shots, dump_storyboard, load_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "video_9x16.mp4").write_bytes(b"video")
+    (output_dir / "cover_3x4.jpg").write_bytes(b"cover")
+    screenshot_dir = job_dir / "publish_screenshots"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    (screenshot_dir / "douyin_failure.png").write_bytes(b"png")
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        review = client.get(f"/jobs/{job_id}")
+        assert review.status_code == 200
+        assert "一键三平台真机发布" in review.text
+        assert "可直接微调" in review.text
+        assert "手机实时屏幕" in review.text
+        assert "https://phone.example.com" in review.text
+
+        saved = client.post(
+            f"/jobs/{job_id}/publish-copy",
+            data={
+                "douyin_caption": "新的抖音文案",
+                "kuaishou_caption": "新的快手文案",
+                "xhs_title": "新的小红书标题",
+                "xhs_body": "新的小红书正文",
+                "hashtags": "#新品 #黑科技 #开箱",
+            },
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        storyboard = load_storyboard(job_dir / "storyboard.json")
+        assert storyboard.douyin_caption == "新的抖音文案"
+        assert storyboard.xhs_title == "新的小红书标题"
+
+        publish_all = client.post(f"/jobs/{job_id}/publish-all", follow_redirects=False)
+        assert publish_all.status_code == 303
+        status = client.get(f"/api/jobs/{job_id}/publish-status")
+        assert status.status_code == 200
+        payload = status.json()
+        assert payload["job_status"] == "PUBLISHING"
+        assert payload["phone_screen_url"] == "https://phone.example.com"
+        assert {record["platform"] for record in payload["records"]} == {
+            "douyin",
+            "kuaishou",
+            "xiaohongshu",
+        }
+        assert all(record["progress_step"] == "等待调度" for record in payload["records"])
+
+        from clipforge.db import get_publish_record_for_platform, update_publish_record
+
+        record = get_publish_record_for_platform(job_id, "douyin")
+        assert record is not None
+        update_publish_record(
+            int(record["id"]),
+            status="FAILED",
+            error_message="验证码风控",
+            screenshot_path="publish_screenshots/douyin_failure.png",
+            progress_step="异常中止",
+        )
+        failed_page = client.get(f"/jobs/{job_id}")
+        assert "查看失败现场截图" in failed_page.text
+        assert "打开手机屏幕接管" in failed_page.text
+        assert "publish_screenshots/douyin_failure.png" in failed_page.text

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
@@ -41,16 +42,41 @@ from clipforge.db import (
     update_job_status,
     update_watch_source,
 )
-from clipforge.pipeline.discover import enqueue_candidate, run_discovery_once
+from clipforge.pipeline.discover import (
+    RECOMMENDED_SOURCES,
+    enqueue_candidate,
+    import_recommended_sources,
+    process_source,
+    run_discovery_once,
+    test_source_connectivity,
+)
 from clipforge.pipeline.tts import regenerate_single_line_tts
 from clipforge.pipeline.validator import validate_storyboard_timing
 from clipforge.publish.device import ADBDevice
 from clipforge.scheduler import ClipForgeScheduler
-from clipforge.schemas import dump_storyboard, load_shots, load_storyboard
+from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_storyboard
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 REVIEW_EDIT_LOCK = threading.Lock()
 PLATFORM_NAMES = {"douyin": "抖音", "kuaishou": "快手", "xiaohongshu": "小红书"}
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def is_cross_site_write(request: Request) -> bool:
+    if request.method.upper() not in WRITE_METHODS:
+        return False
+    host = request.headers.get("host", "").lower()
+    origin = request.headers.get("origin", "")
+    fetch_site = request.headers.get("sec-fetch-site", "").lower()
+    if fetch_site == "same-origin":
+        return False
+    if fetch_site in {"cross-site", "same-site"}:
+        return True
+    if origin:
+        origin_host = urlsplit(origin).netloc.lower()
+        if host and origin_host and origin_host != host:
+            return True
+    return False
 
 
 def _redirect(path: str) -> RedirectResponse:
@@ -67,16 +93,16 @@ def _worker(request: Request) -> ClipForgeScheduler:
 
 def system_health() -> dict[str, Any]:
     settings = get_settings()
-    adb: dict[str, Any] = {"type": settings.publisher_type, "online": None, "battery": None}
+    adb: dict[str, Any] = {
+        "type": settings.publisher_type,
+        "online": None,
+        "battery": None,
+        "model": "",
+        "screen_on": None,
+        "serial": settings.adb_serial,
+    }
     if settings.publisher_type == "adb" and settings.adb_serial:
-        try:
-            device = ADBDevice()
-            device.connect_wireless()
-            adb["online"] = device.state() == "device"
-            adb["battery"] = device.battery_percent()
-        except Exception as exc:
-            adb["online"] = False
-            adb["error"] = str(exc)[:120]
+        adb.update(ADBDevice().status_snapshot())
     usage = shutil.disk_usage(settings.data_dir)
     gateway_online: bool | None = None
     if settings.llm_provider == "openai_compat" and settings.llm_api_key:
@@ -108,6 +134,13 @@ def system_health() -> dict[str, Any]:
             },
             "publish_limit_per_platform": settings.daily_publish_limit_per_platform,
         },
+        "policy": {
+            "discover_auto_enqueue": settings.discover_auto_enqueue,
+            "auto_approve_green": settings.auto_approve_green,
+            "publish_mode": settings.publish_mode,
+            "publisher_type": settings.publisher_type,
+        },
+        "phone_screen_url": settings.effective_phone_screen_url,
         "disk": {
             "total_gb": round(usage.total / 1024**3, 1),
             "used_gb": round(usage.used / 1024**3, 1),
@@ -117,14 +150,26 @@ def system_health() -> dict[str, Any]:
 
 
 def index_page(request: Request) -> HTMLResponse:
+    settings = get_settings()
     publish_by_job: dict[str, list[dict[str, Any]]] = {}
     for record in list_publish_records():
         publish_by_job.setdefault(str(record["job_id"]), []).append(record)
+    jobs = list_jobs()
+    media_by_job = {
+        str(job["id"]): {
+            "has_video": (
+                settings.jobs_dir / str(job["id"]) / "output" / "video_9x16.mp4"
+            ).exists(),
+            "has_cover": (settings.jobs_dir / str(job["id"]) / "output" / "cover_3x4.jpg").exists(),
+        }
+        for job in jobs
+    }
     return _templates(request).TemplateResponse(
         request,
         "index.html",
         {
-            "jobs": list_jobs(),
+            "jobs": jobs,
+            "media_by_job": media_by_job,
             "health": system_health(),
             "publish_by_job": publish_by_job,
             "platform_names": PLATFORM_NAMES,
@@ -193,6 +238,9 @@ def discover_page(request: Request) -> HTMLResponse:
             "sources": list_watch_sources(),
             "candidates": list_candidates(),
             "health": system_health(),
+            "discovery_status": _worker(request).discovery_status(),
+            "recommended_sources": RECOMMENDED_SOURCES,
+            "publish_mode": get_settings().publish_mode,
         },
     )
 
@@ -248,6 +296,31 @@ def remove_watch_source(source_id: int) -> RedirectResponse:
     return _redirect("/discover")
 
 
+def import_recommended_sources_endpoint() -> RedirectResponse:
+    import_recommended_sources()
+    return _redirect("/discover")
+
+
+def test_watch_source_endpoint(source_id: int) -> RedirectResponse:
+    source = get_watch_source(source_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="监控源不存在")
+    test_source_connectivity(source)
+    return _redirect("/discover")
+
+
+def run_watch_source_endpoint(request: Request, source_id: int) -> RedirectResponse:
+    source = get_watch_source(source_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="监控源不存在")
+    try:
+        process_source(source)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"抓取失败: {exc}") from exc
+    _worker(request).requeue_unfinished_jobs()
+    return _redirect("/discover")
+
+
 def run_discovery_endpoint(request: Request) -> RedirectResponse:
     run_discovery_once()
     _worker(request).requeue_unfinished_jobs()
@@ -297,6 +370,7 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
             "platform_names": PLATFORM_NAMES,
             "has_video": (job_dir / "output" / "video_9x16.mp4").exists(),
             "has_cover": (job_dir / "output" / "cover_3x4.jpg").exists(),
+            "phone_screen_url": settings.effective_phone_screen_url,
         },
     )
 
@@ -344,6 +418,125 @@ def request_publish_endpoint(request: Request, job_id: str, platform: str) -> Re
     update_job_status(job_id, "PUBLISHING")
     _worker(request).submit(job_id, only_platform=platform)
     return _redirect(f"/jobs/{job_id}")
+
+
+def publish_status_api(job_id: str) -> dict[str, Any]:
+    job = require_job(job_id)
+    return {
+        "job_status": job["status"],
+        "records": list_publish_records(job_id),
+        "phone_screen_url": get_settings().effective_phone_screen_url,
+    }
+
+
+def publish_all_endpoint(request: Request, job_id: str) -> RedirectResponse:
+    settings = get_settings()
+    job = require_job(job_id)
+    allowed = {"RENDERED", "PUBLISHING", "COMPLETED", "PARTIAL_PUBLISHED", "FAILED"}
+    if str(job["status"]) not in allowed:
+        raise HTTPException(status_code=409, detail="任务尚未渲染完成")
+    if not (settings.jobs_dir / job_id / "output" / "video_9x16.mp4").exists():
+        raise HTTPException(status_code=409, detail="成片不存在")
+    platforms = settings.enabled_publish_platforms
+    if not platforms:
+        raise HTTPException(status_code=400, detail="未配置发布平台")
+    ensure_publish_records(job_id, platforms, settings.publish_mode)
+    for platform in platforms:
+        record = get_publish_record_for_platform(job_id, platform)
+        if record is None or str(record["status"]) in {"RUNNING", "DRAFT_SAVED", "PUBLISHED"}:
+            continue
+        mark_publish_record_manual(int(record["id"]))
+        reset_publish_record(int(record["id"]))
+    update_job_status(job_id, "PUBLISHING")
+    _worker(request).submit(job_id)
+    return _redirect(f"/jobs/{job_id}")
+
+
+def update_publish_copy_endpoint(
+    job_id: str,
+    douyin_caption: Annotated[str, Form(...)],
+    kuaishou_caption: Annotated[str, Form(...)],
+    xhs_title: Annotated[str, Form(...)],
+    xhs_body: Annotated[str, Form(...)],
+    hashtags: Annotated[str, Form(...)],
+) -> RedirectResponse:
+    job = require_job(job_id)
+    if str(job["status"]) not in {
+        "RENDERED",
+        "PUBLISHING",
+        "COMPLETED",
+        "PARTIAL_PUBLISHED",
+        "FAILED",
+    }:
+        raise HTTPException(status_code=409, detail="只有渲染完成后才能编辑发布文案")
+    tags = [
+        item if item.startswith("#") else f"#{item}" for item in hashtags.replace(",", " ").split()
+    ]
+    if not 3 <= len(tags) <= 5:
+        raise HTTPException(status_code=400, detail="标签需要 3-5 个,用空格或逗号分隔")
+    values = {
+        "douyin_caption": douyin_caption.strip(),
+        "kuaishou_caption": kuaishou_caption.strip(),
+        "xhs_title": xhs_title.strip(),
+        "xhs_body": xhs_body.strip(),
+        "hashtags": tags,
+    }
+    if any(not str(value).strip() for key, value in values.items() if key != "hashtags"):
+        raise HTTPException(status_code=400, detail="发布文案不能为空")
+    job_dir = get_settings().jobs_dir / job_id
+    storyboard_path = job_dir / "storyboard.json"
+    if not storyboard_path.exists():
+        raise HTTPException(status_code=404, detail="分镜文案不存在")
+    storyboard = load_storyboard(storyboard_path)
+    payload = storyboard.model_dump()
+    payload.update(values)
+    updated = Storyboard.model_validate(payload)
+    dump_storyboard(storyboard_path, updated)
+    return _redirect(f"/jobs/{job_id}")
+
+
+def phone_page(request: Request) -> HTMLResponse:
+    return _templates(request).TemplateResponse(
+        request,
+        "phone.html",
+        {"phone_screen_url": get_settings().effective_phone_screen_url},
+    )
+
+
+def device_status_api() -> dict[str, Any]:
+    settings = get_settings()
+    if settings.publisher_type != "adb":
+        return {
+            "type": settings.publisher_type,
+            "online": None,
+            "state": "mock",
+            "serial": settings.adb_serial,
+            "model": "Mock 设备",
+            "battery": None,
+            "screen_on": None,
+        }
+    if not settings.adb_serial:
+        return {
+            "type": "adb",
+            "online": False,
+            "state": "unconfigured",
+            "error": "未配置 ADB_SERIAL",
+        }
+    return {"type": "adb", **ADBDevice().status_snapshot()}
+
+
+def device_wake_api() -> dict[str, Any]:
+    settings = get_settings()
+    if settings.publisher_type != "adb" or not settings.adb_serial:
+        raise HTTPException(status_code=409, detail="当前不是真实 ADB 模式或未配置 ADB_SERIAL")
+    return ADBDevice().wake()
+
+
+def device_reconnect_api() -> dict[str, Any]:
+    settings = get_settings()
+    if settings.publisher_type != "adb" or not settings.adb_serial:
+        raise HTTPException(status_code=409, detail="当前不是真实 ADB 模式或未配置 ADB_SERIAL")
+    return ADBDevice().reconnect()
 
 
 def require_editable_job(job_id: str) -> None:
@@ -449,6 +642,8 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
                     status_code=401,
                     headers={"WWW-Authenticate": "Basic"},
                 )
+        if is_cross_site_write(request):
+            return PlainTextResponse("Cross-site write rejected", status_code=403)
         return await call_next(request)
 
     app.add_api_route("/", index_page, methods=["GET"], response_class=HTMLResponse)
@@ -461,6 +656,15 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/discover/sources/{source_id}/edit", edit_watch_source, methods=["POST"])
     app.add_api_route("/discover/sources/{source_id}/delete", remove_watch_source, methods=["POST"])
     app.add_api_route("/discover/run", run_discovery_endpoint, methods=["POST"])
+    app.add_api_route(
+        "/discover/presets/import", import_recommended_sources_endpoint, methods=["POST"]
+    )
+    app.add_api_route(
+        "/discover/sources/{source_id}/test", test_watch_source_endpoint, methods=["POST"]
+    )
+    app.add_api_route(
+        "/discover/sources/{source_id}/run", run_watch_source_endpoint, methods=["POST"]
+    )
     app.add_api_route("/candidates/{candidate_id}/enqueue", make_candidate, methods=["POST"])
     app.add_api_route("/candidates/{candidate_id}/ignore", ignore_candidate, methods=["POST"])
     app.add_api_route("/jobs/{job_id}", review_page, methods=["GET"], response_class=HTMLResponse)
@@ -469,6 +673,13 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route(
         "/jobs/{job_id}/publish/{platform}", request_publish_endpoint, methods=["POST"]
     )
+    app.add_api_route("/jobs/{job_id}/publish-all", publish_all_endpoint, methods=["POST"])
+    app.add_api_route("/jobs/{job_id}/publish-copy", update_publish_copy_endpoint, methods=["POST"])
+    app.add_api_route("/api/jobs/{job_id}/publish-status", publish_status_api, methods=["GET"])
+    app.add_api_route("/phone", phone_page, methods=["GET"], response_class=HTMLResponse)
+    app.add_api_route("/api/device/status", device_status_api, methods=["GET"])
+    app.add_api_route("/api/device/wake", device_wake_api, methods=["POST"])
+    app.add_api_route("/api/device/reconnect", device_reconnect_api, methods=["POST"])
     app.add_api_route(
         "/jobs/{job_id}/lines/{line_id}/shots", update_line_shots_endpoint, methods=["POST"]
     )

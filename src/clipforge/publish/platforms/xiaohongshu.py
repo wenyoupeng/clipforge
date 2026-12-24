@@ -6,7 +6,9 @@ from clipforge.db import append_agent_log
 from clipforge.publish.base import PublishPayload, UiDevice, caption_with_hashtags
 from clipforge.publish.device import ElementNotFoundError
 from clipforge.publish.platforms.common import (
+    STEP_LABELS,
     PopupFactory,
+    ProgressCallback,
     click_with_rescue,
     default_popup_factory,
     input_with_rescue,
@@ -32,13 +34,20 @@ def publish_xiaohongshu(
     payload: PublishPayload,
     device: UiDevice,
     popup_factory: PopupFactory = default_popup_factory,
+    progress_callback: ProgressCallback = None,
 ) -> None:
     popup_agent = popup_factory(payload.job_id, "xiaohongshu", device)
+    if progress_callback is not None:
+        progress_callback("打开 App")
     device.launch_app(PACKAGE)
     for key in ("plus_tab", "album", "latest_video", "next"):
-        click_with_rescue(device, SELECTORS, key, popup_agent)
+        if progress_callback is not None:
+            progress_callback(STEP_LABELS.get(key, f"执行 {key}"))
+        click_with_rescue(device, SELECTORS, key, popup_agent, progress_callback)
 
     try:
+        if progress_callback is not None:
+            progress_callback("设置封面")
         device.push_media(payload.cover_path, f"clipforge_{payload.job_id}_cover.jpg")
         time.sleep(0.3)
         device.click(SELECTORS["edit_cover"], timeout=3.0)
@@ -55,7 +64,20 @@ def publish_xiaohongshu(
         )
 
     body = caption_with_hashtags(payload.storyboard.xhs_body, payload.storyboard.hashtags)
-    input_with_rescue(device, SELECTORS, "title_input", payload.storyboard.xhs_title, popup_agent)
-    input_with_rescue(device, SELECTORS, "body_input", body, popup_agent)
+    if progress_callback is not None:
+        progress_callback("填写标题")
+    input_with_rescue(
+        device,
+        SELECTORS,
+        "title_input",
+        payload.storyboard.xhs_title,
+        popup_agent,
+        progress_callback,
+    )
+    if progress_callback is not None:
+        progress_callback("填写正文")
+    input_with_rescue(device, SELECTORS, "body_input", body, popup_agent, progress_callback)
     final_key = "save_draft" if payload.mode == "draft" else "publish"
-    click_with_rescue(device, SELECTORS, final_key, popup_agent)
+    if progress_callback is not None:
+        progress_callback(STEP_LABELS.get(final_key, "提交发布"))
+    click_with_rescue(device, SELECTORS, final_key, popup_agent, progress_callback)
