@@ -89,6 +89,7 @@ def _image_data_url(path: Path) -> str:
 
 
 def _prompt(error_feedback: str = "") -> str:
+    feedback_line = f"上一次错误\uff1a{error_feedback}" if error_feedback else ""
     return f"""
 你是短视频编导。请根据输入的镜头编号拼图\uff0c为海外好物视频生成中文口播分镜。
 必须只返回一个 JSON 对象,不要输出 Markdown。字段要求:
@@ -98,7 +99,7 @@ def _prompt(error_feedback: str = "") -> str:
 - lines:有序口播数组;总字数 180-250 字;口语化\uff0c不使用书面连接词;第一句是 3 秒钩子;
   每项包含 id(L01 起)、text、highlight_keywords(0-2 个)、shot_ids(1-2 个有效且非字卡镜头)
 镜头编号只能使用拼图中出现的 S01、S02 等编号。
-{f"上一次错误\uff1a{error_feedback}" if error_feedback else ""}
+{feedback_line}
 """.strip()
 
 
