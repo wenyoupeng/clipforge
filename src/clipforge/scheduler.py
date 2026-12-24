@@ -11,6 +11,7 @@ from clipforge.config import Settings, get_settings
 from clipforge.db import (
     ensure_publish_records,
     list_jobs,
+    list_jobs_by_status,
     mark_failed,
     require_job,
     update_job_status,
@@ -226,13 +227,12 @@ class ClipForgeScheduler:
                 except Exception:
                     logger.exception("scheduled cleanup failed")
             try:
-                publishing_jobs = list_jobs()
+                publishing_jobs = list_jobs_by_status("PUBLISHING")
             except Exception:
                 logger.exception("scheduled publish scan failed")
                 publishing_jobs = []
             for job in publishing_jobs:
-                if str(job["status"]) == "PUBLISHING":
-                    self.submit(str(job["id"]))
+                self.submit(str(job["id"]))
             if self._stop_event.wait(tick_seconds):
                 break
 

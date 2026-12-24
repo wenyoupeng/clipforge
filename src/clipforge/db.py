@@ -230,6 +230,14 @@ def list_jobs(limit: int = 100) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def list_jobs_by_status(status: str) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs WHERE status = ? ORDER BY created_at ASC", (status,)
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def update_job_status(
     job_id: str,
     status: str,

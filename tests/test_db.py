@@ -222,3 +222,19 @@ def test_cleanup_preserves_failed_job_files_for_breakpoint_retry(tmp_path) -> No
     assert cleanup_old_job_files(retention_days=7) == 0
     assert (job_dir / "raw.mp4").exists()
     assert (job_dir / "audio" / "L01.mp3").exists()
+
+
+def test_list_jobs_by_status_is_not_capped_by_recent_jobs() -> None:
+    from clipforge.db import list_jobs_by_status
+
+    publishing_id = create_job("upload", "dummy.mp4", "旧发布任务")
+    update_job_status(publishing_id, "PUBLISHING")
+    with connect() as conn:
+        conn.execute(
+            "UPDATE jobs SET created_at = ? WHERE id = ?", ("2020-01-01T00:00:00", publishing_id)
+        )
+    for index in range(105):
+        newer_id = create_job("upload", "dummy.mp4", f"新任务{index}")
+        update_job_status(newer_id, "COMPLETED")
+
+    assert [job["id"] for job in list_jobs_by_status("PUBLISHING")] == [publishing_id]
