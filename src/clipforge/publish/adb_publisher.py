@@ -267,7 +267,10 @@ class PublishCoordinator:
         if only_platform is None:
             for record in list_publish_records(job_id):
                 platform = str(record["platform"])
-                if platform not in platforms:
+                if (
+                    str(record.get("request_source", "auto")) == "manual"
+                    and platform not in platforms
+                ):
                     platforms.append(platform)
         else:
             self._reset_failed_platform(job_id, only_platform)
@@ -276,8 +279,17 @@ class PublishCoordinator:
                 self._process_record(job_id, record)
         return self._finalize_if_complete(job_id)
 
+    def _active_records(self, job_id: str) -> list[dict[str, Any]]:
+        automatic = set(self.settings.enabled_publish_platforms)
+        return [
+            record
+            for record in list_publish_records(job_id)
+            if str(record["platform"]) in automatic
+            or str(record.get("request_source", "auto")) == "manual"
+        ]
+
     def _finalize_if_complete(self, job_id: str) -> str:
-        records = list_publish_records(job_id)
+        records = self._active_records(job_id)
         if not records:
             return "RENDERED"
         statuses = [str(record["status"]) for record in records]

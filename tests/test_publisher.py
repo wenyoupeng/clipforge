@@ -13,6 +13,7 @@ from clipforge.db import (
     get_publish_record_for_platform,
     list_agent_logs,
     list_publish_records,
+    mark_publish_record_manual,
     update_job_status,
 )
 from clipforge.publish.adb_publisher import ADBPlatformPublisher, PublishCoordinator
@@ -516,6 +517,7 @@ def test_deferred_manual_platform_outside_automatic_list_resumes(isolated_settin
     ensure_publish_records(job_id, ["xiaohongshu"], "draft")
     record = get_publish_record_for_platform(job_id, "xiaohongshu")
     assert record is not None
+    mark_publish_record_manual(int(record["id"]))
     from clipforge.db import update_publish_record
 
     update_publish_record(
@@ -531,3 +533,22 @@ def test_deferred_manual_platform_outside_automatic_list_resumes(isolated_settin
     assert record is not None
     assert record["status"] == "DRAFT_SAVED"
     assert record["attempts"] == 1
+
+
+def test_disabled_automatic_platform_does_not_resume_or_block_completion(isolated_settings) -> None:
+    isolated_settings.publish_platforms = "xiaohongshu"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["xiaohongshu"], "draft")
+
+    isolated_settings.publish_platforms = "douyin"
+    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
+        job_id
+    )
+
+    assert final == "COMPLETED"
+    xhs = get_publish_record_for_platform(job_id, "xiaohongshu")
+    douyin = get_publish_record_for_platform(job_id, "douyin")
+    assert xhs is not None and douyin is not None
+    assert xhs["status"] == "PENDING"
+    assert xhs["attempts"] == 0
+    assert douyin["status"] == "DRAFT_SAVED"

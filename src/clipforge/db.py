@@ -138,6 +138,7 @@ def init_db() -> None:
                 screenshot_path TEXT,
                 error_message TEXT,
                 scheduled_after TEXT,
+                request_source TEXT NOT NULL DEFAULT 'auto',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 UNIQUE(job_id, platform)
@@ -174,6 +175,7 @@ def init_db() -> None:
             )
             """
         )
+        _ensure_column(conn, "publish_records", "request_source", "TEXT NOT NULL DEFAULT 'auto'")
         _ensure_column(conn, "agent_logs", "screenshot_path", "TEXT")
         _ensure_column(conn, "agent_logs", "agent_type", "TEXT NOT NULL DEFAULT 'heal'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
@@ -550,6 +552,14 @@ def get_publish_record(record_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM publish_records WHERE id = ?", (record_id,)).fetchone()
     return row_to_dict(row)
+
+
+def mark_publish_record_manual(record_id: int) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE publish_records SET request_source = 'manual', updated_at = ? WHERE id = ?",
+            (local_now(), record_id),
+        )
 
 
 def get_publish_record_for_platform(job_id: str, platform: str) -> dict[str, Any] | None:

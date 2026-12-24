@@ -31,6 +31,7 @@ from clipforge.db import (
     list_jobs,
     list_publish_records,
     list_watch_sources,
+    mark_publish_record_manual,
     prepare_retry,
     require_candidate,
     require_job,
@@ -338,6 +339,7 @@ def request_publish_endpoint(request: Request, job_id: str, platform: str) -> Re
         raise HTTPException(status_code=500, detail="发布记录创建失败")
     if str(record["status"]) in {"RUNNING", "DRAFT_SAVED", "PUBLISHED"}:
         raise HTTPException(status_code=409, detail="该平台已在执行或已成功,不能重复推送")
+    mark_publish_record_manual(int(record["id"]))
     reset_publish_record(int(record["id"]))
     update_job_status(job_id, "PUBLISHING")
     _worker(request).submit(job_id, only_platform=platform)
