@@ -31,7 +31,7 @@
   {% if job.status in ['WAIT_REVIEW', 'RENDERED'] %}
   <form method="post" action="/jobs/{{ job_id }}/render"><button>确认并渲染</button></form>
   {% endif %}
-  {% if job.status == 'FAILED' %}
+  {% if job.status == 'FAILED' and job.failed_step != 'PUBLISHING' %}
   <form method="post" action="/jobs/{{ job_id }}/retry"><button>从失败步重试</button></form>
   {% endif %}
 </header>
@@ -114,11 +114,12 @@
     <h2>Agent 日志与成片</h2>
     {% if agent_logs %}
       {% for log in agent_logs %}
-      <pre>第 {{ log.round_num }} 轮 · {{ log.tool_name }}
+      <pre>[{{ log.agent_type }}] 第 {{ log.round_num }} 轮 · {{ log.tool_name }}
 {{ log.args_json }}
 {{ log.result_summary }}</pre>
+      {% if log.screenshot_path %}<p><a class="button" href="/files/jobs/{{ job_id }}/{{ log.screenshot_path }}" target="_blank">查看失败现场截图</a></p>{% endif %}
       {% endfor %}
-    {% else %}<p class="muted">暂无自愈日志。</p>{% endif %}
+    {% else %}<p class="muted">暂无 Agent 日志。</p>{% endif %}
 
     {% if has_video %}
       <h3>9:16 成片</h3>
@@ -130,12 +131,33 @@
       <img src="/files/jobs/{{ job_id }}/output/cover_3x4.jpg" alt="封面">
       <p><a class="button" href="/files/jobs/{{ job_id }}/output/cover_3x4.jpg" download>下载封面</a></p>
     {% endif %}
+    {% if has_video %}
+      <h3>三平台发布</h3>
+      {% for platform, label in [('douyin', '抖音'), ('kuaishou', '快手'), ('xiaohongshu', '小红书')] %}
+        {% set record = publish_records|selectattr('platform', 'equalto', platform)|first %}
+        <div class="line">
+          <strong>{{ label }}</strong>
+          {% if record %}
+            <span class="badge">{{ record.status }}</span>
+            <p class="muted">尝试 {{ record.attempts }} 次{% if record.error_message %} · {{ record.error_message }}{% endif %}{% if record.scheduled_after %} · 延后到 {{ record.scheduled_after }}{% endif %}</p>
+            {% if record.screenshot_path %}<p><a class="button" href="/files/jobs/{{ job_id }}/{{ record.screenshot_path }}" target="_blank">查看失败现场截图</a></p>{% endif %}
+          {% else %}
+            <p class="muted">尚未推送</p>
+          {% endif %}
+          {% if not record or record.status not in ['RUNNING', 'DRAFT_SAVED', 'PUBLISHED'] %}
+          <form method="post" action="/jobs/{{ job_id }}/publish/{{ platform }}"><button>{{ '重试推送' if record and record.status in ['FAILED', 'ABORTED_RISK'] else '推送到' ~ label }}</button></form>
+          {% endif %}
+        </div>
+      {% endfor %}
+    {% endif %}
+
     {% if storyboard %}
       <h3>发布文案</h3>
-      <pre>{{ storyboard.douyin_caption }}
+      <pre>抖音：{{ storyboard.douyin_caption }}
+快手：{{ storyboard.kuaishou_caption }}
 {{ storyboard.hashtags|join(' ') }}
 
-{{ storyboard.xhs_title }}
+小红书标题：{{ storyboard.xhs_title }}
 {{ storyboard.xhs_body }}</pre>
     {% endif %}
   </section>

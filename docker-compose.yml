@@ -8,4 +8,19 @@ services:
     volumes:
       - ./data:/app/data
       - ./assets:/app/assets
+    # USB 真机可按宿主机情况取消注释;无线 ADB(ADB_SERIAL=IP:5555)无需挂载
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
     restart: unless-stopped
+
+  ws-scrcpy:
+    image: scavin/ws-scrcpy:latest
+    profiles: ["phone"]
+    ports:
+      - "127.0.0.1:8001:8000"
+    restart: unless-stopped
+
+networks:
+  default:
+    external: true
+    name: ${DOCKER_EXTERNAL_NETWORK:-devpilot}

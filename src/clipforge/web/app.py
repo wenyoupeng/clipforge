@@ -3,37 +3,411 @@ import secrets
 import shutil
 import threading
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
+import httpx
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from clipforge.config import get_settings
 from clipforge.db import (
+    count_auto_enqueued_today,
+    count_publish_today,
+    create_job,
+    create_watch_source,
+    delete_watch_source,
+    ensure_publish_records,
+    get_publish_record_for_platform,
+    get_watch_source,
     init_db,
     list_agent_logs,
+    list_candidates,
     list_jobs,
+    list_publish_records,
+    list_watch_sources,
     prepare_retry,
+    require_candidate,
     require_job,
+    reset_publish_record,
+    set_watch_source_enabled,
+    update_candidate,
     update_job_status,
+    update_watch_source,
 )
+from clipforge.pipeline.discover import enqueue_candidate, run_discovery_once
 from clipforge.pipeline.tts import regenerate_single_line_tts
 from clipforge.pipeline.validator import validate_storyboard_timing
+from clipforge.publish.device import ADBDevice
+from clipforge.scheduler import ClipForgeScheduler
 from clipforge.schemas import dump_storyboard, load_shots, load_storyboard
-from clipforge.worker import JobWorker
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 REVIEW_EDIT_LOCK = threading.Lock()
+PLATFORM_NAMES = {"douyin": "抖音", "kuaishou": "快手", "xiaohongshu": "小红书"}
 
 
 def _redirect(path: str) -> RedirectResponse:
     return RedirectResponse(path, status_code=303)
+
+
+def _templates(request: Request) -> Jinja2Templates:
+    return request.app.state.templates
+
+
+def _worker(request: Request) -> ClipForgeScheduler:
+    return request.app.state.worker
+
+
+def system_health() -> dict[str, Any]:
+    settings = get_settings()
+    adb: dict[str, Any] = {"type": settings.publisher_type, "online": None, "battery": None}
+    if settings.publisher_type == "adb" and settings.adb_serial:
+        try:
+            device = ADBDevice()
+            device.connect_wireless()
+            adb["online"] = device.state() == "device"
+            adb["battery"] = device.battery_percent()
+        except Exception as exc:
+            adb["online"] = False
+            adb["error"] = str(exc)[:120]
+    usage = shutil.disk_usage(settings.data_dir)
+    gateway_online: bool | None = None
+    if settings.llm_provider == "openai_compat" and settings.llm_api_key:
+        try:
+            response = httpx.get(
+                f"{settings.llm_base_url.rstrip('/')}/models",
+                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+                timeout=2,
+                trust_env=False,
+            )
+            gateway_online = response.status_code < 400
+        except httpx.HTTPError:
+            gateway_online = False
+    return {
+        "gateway": {
+            "provider": settings.llm_provider,
+            "configured": settings.llm_provider == "mock" or bool(settings.llm_api_key),
+            "online": gateway_online,
+            "base_url": settings.llm_base_url,
+        },
+        "adb": adb,
+        "quota": {
+            "auto_jobs": count_auto_enqueued_today(),
+            "auto_job_limit": settings.daily_auto_job_limit,
+            "published": count_publish_today(),
+            "publish_by_platform": {
+                platform: count_publish_today(platform)
+                for platform in settings.enabled_publish_platforms
+            },
+            "publish_limit_per_platform": settings.daily_publish_limit_per_platform,
+        },
+        "disk": {
+            "total_gb": round(usage.total / 1024**3, 1),
+            "used_gb": round(usage.used / 1024**3, 1),
+            "free_gb": round(usage.free / 1024**3, 1),
+        },
+    }
+
+
+def index_page(request: Request) -> HTMLResponse:
+    publish_by_job: dict[str, list[dict[str, Any]]] = {}
+    for record in list_publish_records():
+        publish_by_job.setdefault(str(record["job_id"]), []).append(record)
+    return _templates(request).TemplateResponse(
+        request,
+        "index.html",
+        {
+            "jobs": list_jobs(),
+            "health": system_health(),
+            "publish_by_job": publish_by_job,
+            "platform_names": PLATFORM_NAMES,
+        },
+    )
+
+
+def submit_url(
+    request: Request,
+    video_url: Annotated[str, Form(...)],
+    title: Annotated[str, Form()] = "",
+) -> RedirectResponse:
+    if not video_url.strip().startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="请输入有效视频链接")
+    job_id = create_job("url", video_url.strip(), title.strip())
+    _worker(request).submit(job_id)
+    return _redirect("/")
+
+
+async def submit_upload(
+    request: Request,
+    file: Annotated[UploadFile, File(...)],
+    title: Annotated[str, Form()] = "",
+) -> RedirectResponse:
+    settings = get_settings()
+    filename = file.filename or "upload.mp4"
+    if not filename.lower().endswith(".mp4"):
+        raise HTTPException(status_code=400, detail="只支持 MP4 文件")
+    upload_dir = settings.data_dir / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    upload_path = upload_dir / f"{uuid.uuid4().hex}.mp4"
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    total_bytes = 0
+    try:
+        with upload_path.open("wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"文件超过 {settings.max_upload_mb}MB 上传上限",
+                    )
+                output.write(chunk)
+    except Exception:
+        upload_path.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+    if total_bytes == 0:
+        upload_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    job_id = create_job("upload", str(upload_path), title.strip() or filename)
+    _worker(request).submit(job_id)
+    return _redirect("/")
+
+
+def api_jobs() -> list[dict[str, Any]]:
+    return list_jobs()
+
+
+def discover_page(request: Request) -> HTMLResponse:
+    return _templates(request).TemplateResponse(
+        request,
+        "discover.html",
+        {
+            "sources": list_watch_sources(),
+            "candidates": list_candidates(),
+            "health": system_health(),
+        },
+    )
+
+
+def add_watch_source(
+    name: Annotated[str, Form(...)],
+    source_type: Annotated[str, Form(...)],
+    url: Annotated[str, Form(...)],
+    category_tag: Annotated[str, Form()] = "",
+) -> RedirectResponse:
+    try:
+        create_watch_source(name.strip(), source_type, url.strip(), category_tag.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _redirect("/discover")
+
+
+def toggle_watch_source(source_id: int) -> RedirectResponse:
+    source = get_watch_source(source_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="监控源不存在")
+    set_watch_source_enabled(source_id, not bool(source["enabled"]))
+    return _redirect("/discover")
+
+
+def edit_watch_source(
+    source_id: int,
+    name: Annotated[str, Form(...)],
+    source_type: Annotated[str, Form(...)],
+    url: Annotated[str, Form(...)],
+    category_tag: Annotated[str, Form()] = "",
+) -> RedirectResponse:
+    try:
+        update_watch_source(
+            source_id,
+            name=name.strip(),
+            source_type=source_type,
+            url=url.strip(),
+            category_tag=category_tag.strip(),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="监控源不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _redirect("/discover")
+
+
+def remove_watch_source(source_id: int) -> RedirectResponse:
+    try:
+        delete_watch_source(source_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="监控源不存在") from exc
+    return _redirect("/discover")
+
+
+def run_discovery_endpoint(request: Request) -> RedirectResponse:
+    run_discovery_once()
+    _worker(request).requeue_unfinished_jobs()
+    return _redirect("/discover")
+
+
+def make_candidate(request: Request, candidate_id: int) -> RedirectResponse:
+    require_candidate(candidate_id)
+    try:
+        job_id = enqueue_candidate(candidate_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _worker(request).submit(job_id)
+    return _redirect("/discover")
+
+
+def ignore_candidate(candidate_id: int) -> RedirectResponse:
+    require_candidate(candidate_id)
+    update_candidate(candidate_id, status="IGNORED")
+    return _redirect("/discover")
+
+
+def review_page(request: Request, job_id: str) -> HTMLResponse:
+    settings = get_settings()
+    job = require_job(job_id)
+    job_dir = settings.jobs_dir / job_id
+    shots = load_shots(job_dir / "shots.json") if (job_dir / "shots.json").exists() else []
+    storyboard = (
+        load_storyboard(job_dir / "storyboard.json")
+        if (job_dir / "storyboard.json").exists()
+        else None
+    )
+    validation = None
+    if shots and storyboard is not None:
+        validation = validate_storyboard_timing(storyboard, shots)
+    return _templates(request).TemplateResponse(
+        request,
+        "review.html",
+        {
+            "job": job,
+            "job_id": job_id,
+            "shots": shots,
+            "storyboard": storyboard,
+            "validation": validation,
+            "agent_logs": list_agent_logs(job_id),
+            "publish_records": list_publish_records(job_id),
+            "platform_names": PLATFORM_NAMES,
+            "has_video": (job_dir / "output" / "video_9x16.mp4").exists(),
+            "has_cover": (job_dir / "output" / "cover_3x4.jpg").exists(),
+        },
+    )
+
+
+def retry_job_endpoint(request: Request, job_id: str) -> RedirectResponse:
+    job = require_job(job_id)
+    if job.get("failed_step") == "PUBLISHING":
+        raise HTTPException(status_code=409, detail="发布失败请使用单平台重试按钮")
+    prepare_retry(job_id)
+    _worker(request).submit(job_id)
+    return _redirect(f"/jobs/{job_id}")
+
+
+def request_render_endpoint(request: Request, job_id: str) -> RedirectResponse:
+    with REVIEW_EDIT_LOCK:
+        job = require_job(job_id)
+        status = str(job["status"])
+        can_retry_render = status == "FAILED" and job.get("failed_step") == "RENDERING"
+        if status not in {"WAIT_REVIEW", "RENDERED"} and not can_retry_render:
+            raise HTTPException(status_code=409, detail="任务尚未进入人工审片阶段")
+        update_job_status(job_id, "RENDERING")
+        _worker(request).submit(job_id)
+        return _redirect(f"/jobs/{job_id}")
+
+
+def request_publish_endpoint(request: Request, job_id: str, platform: str) -> RedirectResponse:
+    settings = get_settings()
+    if platform not in PLATFORM_NAMES:
+        raise HTTPException(status_code=404, detail="未知平台")
+    job = require_job(job_id)
+    allowed = {"RENDERED", "PUBLISHING", "COMPLETED", "PARTIAL_PUBLISHED", "FAILED"}
+    if str(job["status"]) not in allowed:
+        raise HTTPException(status_code=409, detail="任务尚未渲染完成")
+    job_dir = settings.jobs_dir / job_id
+    if not (job_dir / "output" / "video_9x16.mp4").exists():
+        raise HTTPException(status_code=409, detail="成片不存在")
+    ensure_publish_records(job_id, [platform], settings.publish_mode)
+    record = get_publish_record_for_platform(job_id, platform)
+    if record is None:
+        raise HTTPException(status_code=500, detail="发布记录创建失败")
+    if str(record["status"]) in {"RUNNING", "DRAFT_SAVED", "PUBLISHED"}:
+        raise HTTPException(status_code=409, detail="该平台已在执行或已成功,不能重复推送")
+    reset_publish_record(int(record["id"]))
+    update_job_status(job_id, "PUBLISHING")
+    _worker(request).submit(job_id, only_platform=platform)
+    return _redirect(f"/jobs/{job_id}")
+
+
+def require_editable_job(job_id: str) -> None:
+    job = require_job(job_id)
+    if str(job["status"]) not in {"WAIT_REVIEW", "RENDERED"}:
+        raise HTTPException(status_code=409, detail="请等待任务进入人工审片阶段")
+
+
+def invalidate_render_output(job_id: str) -> None:
+    settings = get_settings()
+    output_dir = settings.jobs_dir / job_id / "output"
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    job = require_job(job_id)
+    if str(job["status"]) == "RENDERED":
+        update_job_status(job_id, "WAIT_REVIEW")
+
+
+def update_line_shots_endpoint(
+    job_id: str,
+    line_id: str,
+    shot_ids: Annotated[list[str], Form(...)],
+) -> RedirectResponse:
+    settings = get_settings()
+    with REVIEW_EDIT_LOCK:
+        require_editable_job(job_id)
+        job_dir = settings.jobs_dir / job_id
+        storyboard_path = job_dir / "storyboard.json"
+        shots = load_shots(job_dir / "shots.json")
+        shot_map = {shot.id: shot for shot in shots}
+        shot_ids = [shot_id for shot_id in shot_ids if shot_id]
+        if not 1 <= len(shot_ids) <= 2:
+            raise HTTPException(status_code=400, detail="每行只能绑定 1-2 个镜头")
+        invalid = [shot_id for shot_id in shot_ids if shot_id not in shot_map]
+        if invalid:
+            raise HTTPException(status_code=400, detail=f"无效镜头: {','.join(invalid)}")
+        text_cards = [shot_id for shot_id in shot_ids if shot_map[shot_id].is_text_card]
+        if text_cards:
+            raise HTTPException(status_code=400, detail="字卡镜头不能绑定点读口播")
+        storyboard = load_storyboard(storyboard_path)
+        existing_line = next((line for line in storyboard.lines if line.id == line_id), None)
+        if existing_line is None:
+            raise HTTPException(status_code=404, detail="口播句不存在")
+        if existing_line.shot_ids == shot_ids:
+            return _redirect(f"/jobs/{job_id}")
+        lines = [
+            line.model_copy(update={"shot_ids": shot_ids}) if line.id == line_id else line
+            for line in storyboard.lines
+        ]
+        invalidate_render_output(job_id)
+        dump_storyboard(storyboard_path, storyboard.model_copy(update={"lines": lines}))
+        return _redirect(f"/jobs/{job_id}")
+
+
+def regenerate_line_tts_endpoint(
+    job_id: str,
+    line_id: str,
+    text: Annotated[str, Form(...)],
+) -> RedirectResponse:
+    with REVIEW_EDIT_LOCK:
+        require_editable_job(job_id)
+        if not text.strip():
+            raise HTTPException(status_code=400, detail="文案不能为空")
+        regenerate_single_line_tts(job_id, line_id, text.strip())
+        invalidate_render_output(job_id)
+        return _redirect(f"/jobs/{job_id}")
 
 
 def create_app(*, autostart_worker: bool = True) -> FastAPI:
@@ -42,7 +416,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         init_db()
-        worker = JobWorker()
+        worker = ClipForgeScheduler()
         app.state.worker = worker
         if autostart_worker:
             worker.start()
@@ -50,12 +424,15 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         worker.stop()
 
     app = FastAPI(title="ClipForge", lifespan=lifespan)
-    templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+    app.state.templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
     settings.ensure_directories()
     app.mount("/files/jobs", StaticFiles(directory=settings.jobs_dir), name="files")
 
     @app.middleware("http")
-    async def basic_auth(request: Request, call_next: Any) -> Any:
+    async def basic_auth(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
         if settings.web_auth_user and settings.web_auth_pass:
             expected = (
                 "Basic "
@@ -72,183 +449,32 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
                 )
         return await call_next(request)
 
-    def worker(request: Request) -> JobWorker:
-        return request.app.state.worker
-
-    @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(
-            request,
-            "index.html",
-            {"jobs": list_jobs()},
-        )
-
-    @app.post("/jobs/url")
-    async def submit_url(
-        request: Request,
-        video_url: Annotated[str, Form(...)],
-        title: Annotated[str, Form()] = "",
-    ) -> RedirectResponse:
-        if not video_url.strip().startswith(("http://", "https://")):
-            raise HTTPException(status_code=400, detail="请输入有效视频链接")
-        from clipforge.db import create_job
-
-        job_id = create_job("url", video_url.strip(), title.strip())
-        worker(request).submit(job_id)
-        return _redirect("/")
-
-    @app.post("/jobs/upload")
-    async def submit_upload(
-        request: Request,
-        file: Annotated[UploadFile, File(...)],
-        title: Annotated[str, Form()] = "",
-    ) -> RedirectResponse:
-        filename = file.filename or "upload.mp4"
-        if not filename.lower().endswith(".mp4"):
-            raise HTTPException(status_code=400, detail="只支持 MP4 文件")
-        upload_dir = settings.data_dir / "uploads"
-        upload_dir.mkdir(parents=True, exist_ok=True)
-        upload_path = upload_dir / f"{uuid.uuid4().hex}.mp4"
-        max_bytes = settings.max_upload_mb * 1024 * 1024
-        total_bytes = 0
-        try:
-            with upload_path.open("wb") as output:
-                while chunk := await file.read(1024 * 1024):
-                    total_bytes += len(chunk)
-                    if total_bytes > max_bytes:
-                        raise HTTPException(
-                            status_code=413,
-                            detail=f"文件超过 {settings.max_upload_mb}MB 上传上限",
-                        )
-                    output.write(chunk)
-        except Exception:
-            upload_path.unlink(missing_ok=True)
-            raise
-        finally:
-            await file.close()
-        if total_bytes == 0:
-            upload_path.unlink(missing_ok=True)
-            raise HTTPException(status_code=400, detail="上传文件为空")
-        from clipforge.db import create_job
-
-        job_id = create_job("upload", str(upload_path), title.strip() or filename)
-        worker(request).submit(job_id)
-        return _redirect("/")
-
-    @app.get("/api/jobs")
-    async def api_jobs() -> list[dict[str, Any]]:
-        return list_jobs()
-
-    @app.get("/jobs/{job_id}", response_class=HTMLResponse)
-    async def review(request: Request, job_id: str) -> HTMLResponse:
-        job = require_job(job_id)
-        job_dir = settings.jobs_dir / job_id
-        shots = load_shots(job_dir / "shots.json") if (job_dir / "shots.json").exists() else []
-        storyboard = (
-            load_storyboard(job_dir / "storyboard.json")
-            if (job_dir / "storyboard.json").exists()
-            else None
-        )
-        validation = None
-        if shots and storyboard is not None:
-            validation = validate_storyboard_timing(storyboard, shots)
-        return templates.TemplateResponse(
-            request,
-            "review.html",
-            {
-                "job": job,
-                "job_id": job_id,
-                "shots": shots,
-                "storyboard": storyboard,
-                "validation": validation,
-                "agent_logs": list_agent_logs(job_id),
-                "has_video": (job_dir / "output" / "video_9x16.mp4").exists(),
-                "has_cover": (job_dir / "output" / "cover_3x4.jpg").exists(),
-            },
-        )
-
-    @app.post("/jobs/{job_id}/retry")
-    async def retry_job(request: Request, job_id: str) -> RedirectResponse:
-        prepare_retry(job_id)
-        worker(request).submit(job_id)
-        return _redirect(f"/jobs/{job_id}")
-
-    @app.post("/jobs/{job_id}/render")
-    def request_render(request: Request, job_id: str) -> RedirectResponse:
-        with REVIEW_EDIT_LOCK:
-            job = require_job(job_id)
-            status = str(job["status"])
-            can_retry_render = status == "FAILED" and job.get("failed_step") == "RENDERING"
-            if status not in {"WAIT_REVIEW", "RENDERED"} and not can_retry_render:
-                raise HTTPException(status_code=409, detail="任务尚未进入人工审片阶段")
-            update_job_status(job_id, "RENDERING")
-            worker(request).submit(job_id)
-            return _redirect(f"/jobs/{job_id}")
-
-    def require_editable_job(job_id: str) -> None:
-        job = require_job(job_id)
-        if str(job["status"]) not in {"WAIT_REVIEW", "RENDERED"}:
-            raise HTTPException(status_code=409, detail="请等待任务进入人工审片阶段")
-
-    def invalidate_render_output(job_id: str) -> None:
-        output_dir = settings.jobs_dir / job_id / "output"
-        if output_dir.exists():
-            shutil.rmtree(output_dir)
-        job = require_job(job_id)
-        if str(job["status"]) == "RENDERED":
-            update_job_status(job_id, "WAIT_REVIEW")
-
-    @app.post("/jobs/{job_id}/lines/{line_id}/shots")
-    def update_line_shots(
-        job_id: str,
-        line_id: str,
-        shot_ids: Annotated[list[str], Form(...)],
-    ) -> RedirectResponse:
-        with REVIEW_EDIT_LOCK:
-            require_editable_job(job_id)
-            job_dir = settings.jobs_dir / job_id
-            storyboard_path = job_dir / "storyboard.json"
-            shots = load_shots(job_dir / "shots.json")
-            shot_map = {shot.id: shot for shot in shots}
-            shot_ids = [shot_id for shot_id in shot_ids if shot_id]
-            if not 1 <= len(shot_ids) <= 2:
-                raise HTTPException(status_code=400, detail="每行只能绑定 1-2 个镜头")
-            invalid = [shot_id for shot_id in shot_ids if shot_id not in shot_map]
-            if invalid:
-                raise HTTPException(status_code=400, detail=f"无效镜头: {','.join(invalid)}")
-            text_cards = [shot_id for shot_id in shot_ids if shot_map[shot_id].is_text_card]
-            if text_cards:
-                raise HTTPException(status_code=400, detail="字卡镜头不能绑定点读口播")
-            storyboard = load_storyboard(storyboard_path)
-            existing_line = next((line for line in storyboard.lines if line.id == line_id), None)
-            if existing_line is None:
-                raise HTTPException(status_code=404, detail="口播句不存在")
-            if existing_line.shot_ids == shot_ids:
-                return _redirect(f"/jobs/{job_id}")
-            lines = [
-                line.model_copy(update={"shot_ids": shot_ids}) if line.id == line_id else line
-                for line in storyboard.lines
-            ]
-            invalidate_render_output(job_id)
-            dump_storyboard(storyboard_path, storyboard.model_copy(update={"lines": lines}))
-            return _redirect(f"/jobs/{job_id}")
-
-    @app.post("/jobs/{job_id}/lines/{line_id}/tts")
-    def regenerate_line_tts(
-        job_id: str,
-        line_id: str,
-        text: Annotated[str, Form(...)],
-    ) -> RedirectResponse:
-        with REVIEW_EDIT_LOCK:
-            require_editable_job(job_id)
-            if not text.strip():
-                raise HTTPException(status_code=400, detail="文案不能为空")
-            regenerate_single_line_tts(job_id, line_id, text.strip())
-            invalidate_render_output(job_id)
-            return _redirect(f"/jobs/{job_id}")
-
+    app.add_api_route("/", index_page, methods=["GET"], response_class=HTMLResponse)
+    app.add_api_route("/jobs/url", submit_url, methods=["POST"])
+    app.add_api_route("/jobs/upload", submit_upload, methods=["POST"])
+    app.add_api_route("/api/jobs", api_jobs, methods=["GET"])
+    app.add_api_route("/discover", discover_page, methods=["GET"], response_class=HTMLResponse)
+    app.add_api_route("/discover/sources", add_watch_source, methods=["POST"])
+    app.add_api_route("/discover/sources/{source_id}/toggle", toggle_watch_source, methods=["POST"])
+    app.add_api_route("/discover/sources/{source_id}/edit", edit_watch_source, methods=["POST"])
+    app.add_api_route("/discover/sources/{source_id}/delete", remove_watch_source, methods=["POST"])
+    app.add_api_route("/discover/run", run_discovery_endpoint, methods=["POST"])
+    app.add_api_route("/candidates/{candidate_id}/enqueue", make_candidate, methods=["POST"])
+    app.add_api_route("/candidates/{candidate_id}/ignore", ignore_candidate, methods=["POST"])
+    app.add_api_route("/jobs/{job_id}", review_page, methods=["GET"], response_class=HTMLResponse)
+    app.add_api_route("/jobs/{job_id}/retry", retry_job_endpoint, methods=["POST"])
+    app.add_api_route("/jobs/{job_id}/render", request_render_endpoint, methods=["POST"])
+    app.add_api_route(
+        "/jobs/{job_id}/publish/{platform}", request_publish_endpoint, methods=["POST"]
+    )
+    app.add_api_route(
+        "/jobs/{job_id}/lines/{line_id}/shots", update_line_shots_endpoint, methods=["POST"]
+    )
+    app.add_api_route(
+        "/jobs/{job_id}/lines/{line_id}/tts", regenerate_line_tts_endpoint, methods=["POST"]
+    )
     return app
 
 
 def main() -> None:
-    uvicorn.run("clipforge.web.app:create_app", factory=True, host="0.0.0.0", port=8000)
+    uvicorn.run("clipforge.web.app:create_app", factory=True, host="127.0.0.1", port=8000)

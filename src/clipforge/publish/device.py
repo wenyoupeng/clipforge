@@ -1,0 +1,194 @@
+import re
+import shutil
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+
+from clipforge.config import get_settings
+from clipforge.notify import notify_low_battery
+from clipforge.pipeline.common import run_command, run_process_bytes
+
+
+class ElementNotFoundError(RuntimeError):
+    pass
+
+
+def _adb_binary() -> str:
+    return shutil.which("adb") or "/usr/bin/adb"
+
+
+class ADBDevice:
+    def __init__(self, serial: str | None = None) -> None:
+        settings = get_settings()
+        self.serial = serial or settings.adb_serial
+        if not self.serial:
+            raise ValueError("PUBLISHER_TYPE=adb 需要配置 ADB_SERIAL")
+
+    def adb(self, args: list[str], timeout: int = 30) -> str:
+        result = run_command([_adb_binary(), "-s", self.serial, *args], timeout=timeout)
+        return result.stdout
+
+    def connect_wireless(self) -> None:
+        if ":" not in self.serial:
+            return
+        result = run_command([_adb_binary(), "connect", self.serial], timeout=15)
+        output = (result.stdout + result.stderr).lower()
+        if "connected" not in output and "already connected" not in output:
+            raise RuntimeError(f"无线 ADB 连接失败: {result.stdout.strip()}")
+
+    def state(self) -> str:
+        return self.adb(["get-state"], timeout=10).strip()
+
+    def ensure_ready(self) -> int:
+        self.connect_wireless()
+        state = self.state()
+        if state != "device":
+            raise RuntimeError(f"ADB 设备未就绪: {state}")
+        self.adb(["shell", "input", "keyevent", "224"], timeout=10)
+        self.adb(["shell", "input", "keyevent", "82"], timeout=10)
+        percent = self.battery_percent()
+        if percent < 20:
+            notify_low_battery(self.serial, percent)
+        return percent
+
+    def battery_percent(self) -> int:
+        output = self.adb(["shell", "dumpsys", "battery"], timeout=10)
+        match = re.search(r"level:\s*(\d+)", output)
+        return int(match.group(1)) if match else 100
+
+    def push_media(self, local_path: Path, remote_name: str) -> str:
+        remote_path = f"/sdcard/DCIM/Camera/{remote_name}"
+        self.adb(["shell", "mkdir", "-p", "/sdcard/DCIM/Camera"], timeout=10)
+        self.adb(["push", str(local_path), remote_path], timeout=300)
+        self.refresh_media(remote_path)
+        return remote_path
+
+    def refresh_media(self, remote_path: str) -> None:
+        commands = [
+            [
+                "shell",
+                "am",
+                "broadcast",
+                "-a",
+                "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                "-d",
+                f"file://{remote_path}",
+            ],
+            [
+                "shell",
+                "content",
+                "call",
+                "--uri",
+                "content://media/none/media_scanner",
+                "--method",
+                "scan_file",
+                "--arg",
+                remote_path,
+            ],
+        ]
+        errors: list[str] = []
+        for args in commands:
+            try:
+                self.adb(args, timeout=20)
+            except RuntimeError as exc:
+                errors.append(str(exc))
+        if len(errors) == len(commands):
+            raise RuntimeError("媒体库刷新失败:" + "; ".join(errors))
+
+    def cleanup_old_files(self, days: int = 3) -> None:
+        self.adb(
+            [
+                "shell",
+                "find",
+                "/sdcard/DCIM/Camera",
+                "-name",
+                "clipforge_*",
+                "-mtime",
+                f"+{days}",
+                "-delete",
+            ],
+            timeout=60,
+        )
+        with suppress(RuntimeError):
+            self.adb(
+                [
+                    "shell",
+                    "content",
+                    "call",
+                    "--uri",
+                    "content://media/none/media_scanner",
+                    "--method",
+                    "scan_file",
+                    "--arg",
+                    "/sdcard/DCIM/Camera",
+                ],
+                timeout=20,
+            )
+
+    def launch_app(self, package: str) -> None:
+        self.adb(
+            [
+                "shell",
+                "monkey",
+                "-p",
+                package,
+                "-c",
+                "android.intent.category.LAUNCHER",
+                "1",
+            ],
+            timeout=20,
+        )
+
+    def _u2(self) -> Any:
+        try:
+            import uiautomator2
+        except ImportError as exc:
+            raise RuntimeError("ADB 发布需要安装 uiautomator2 依赖") from exc
+        return uiautomator2.connect(self.serial)
+
+    @staticmethod
+    def _selector_kwargs(selector: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in selector.items() if not key.startswith("_")}
+
+    def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
+        device = self._u2()
+        element = device(**self._selector_kwargs(selector))
+        if not element.wait(timeout=timeout):
+            raise ElementNotFoundError(f"控件不存在: {selector}")
+        element.click()
+
+    def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
+        device = self._u2()
+        element = device(**self._selector_kwargs(selector))
+        if not element.wait(timeout=timeout):
+            raise ElementNotFoundError(f"输入框不存在: {selector}")
+        element.click()
+        element.clear_text()
+        device.set_fastinput_ime(True)
+        try:
+            device.send_keys(text)
+        finally:
+            device.set_fastinput_ime(False)
+
+    def screen_size(self) -> tuple[int, int]:
+        output = self.adb(["shell", "wm", "size"], timeout=10)
+        match = re.search(r"(\d+)x(\d+)", output)
+        if match is None:
+            return (1080, 2400)
+        return int(match.group(1)), int(match.group(2))
+
+    def tap_normalized(self, x: float, y: float) -> None:
+        width, height = self.screen_size()
+        self.adb(
+            ["shell", "input", "tap", str(round(width * x)), str(round(height * y))], timeout=10
+        )
+
+    def screenshot(self, target: Path) -> Path:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        returncode, stdout, _stderr = run_process_bytes(
+            [_adb_binary(), "-s", self.serial, "exec-out", "screencap", "-p"], timeout=20
+        )
+        if returncode != 0 or not stdout:
+            raise RuntimeError("ADB 截屏失败")
+        target.write_bytes(stdout)
+        return target

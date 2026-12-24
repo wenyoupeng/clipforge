@@ -1,0 +1,249 @@
+import pytest
+
+from clipforge.db import (
+    create_job,
+    create_watch_source,
+    get_job,
+    list_candidates,
+    list_watch_sources,
+)
+from clipforge.pipeline.discover import (
+    normalize_url,
+    parse_feed,
+    passes_deterministic_filters,
+    process_source,
+)
+from clipforge.schemas import DiscoveredItem
+
+FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item><title>海外新品桌面收纳</title><link>https://example.com/a?utm_source=x</link><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>
+  <item><title>第二个产品</title><link>https://example.com/b</link><pubDate>Tue, 02 Jan 2024 00:00:00 GMT</pubDate></item>
+</channel></rss>
+"""
+
+
+def item(
+    url: str, duration: float | None = 90, title: str = "portable organizer review"
+) -> DiscoveredItem:
+    return DiscoveredItem(
+        source_url=url,
+        title=title,
+        description="desk organization product demo",
+        duration_sec=duration,
+        published_at="2024-01-01T00:00:00+00:00",
+    )
+
+
+def test_normalize_url_strips_tracking_params() -> None:
+    assert (
+        normalize_url("https://example.com/watch?id=1&utm_source=x&fbclid=y#frag")
+        == "https://example.com/watch?id=1"
+    )
+
+
+def test_parse_generic_rss_feed() -> None:
+    items = parse_feed(FEED)
+    assert len(items) == 2
+    assert items[0].title == "海外新品桌面收纳"
+    assert items[0].source_url == "https://example.com/a"
+    assert items[0].published_at is not None
+
+
+def test_deterministic_filters_duration_and_blacklist() -> None:
+    assert passes_deterministic_filters(item("https://example.com/a", duration=30)) is True
+    assert passes_deterministic_filters(item("https://example.com/a", duration=900)) is True
+    assert passes_deterministic_filters(item("https://example.com/a", duration=29)) is False
+    assert passes_deterministic_filters(item("https://example.com/a", duration=901)) is False
+    assert (
+        passes_deterministic_filters(item("https://example.com/a", title="livestream recap"))
+        is False
+    )
+
+
+def test_process_source_dedupes_scores_and_enqueues_with_daily_cap(
+    monkeypatch, isolated_settings
+) -> None:
+    isolated_settings.discover_auto_enqueue = True
+    isolated_settings.daily_auto_job_limit = 2
+    isolated_settings.discover_min_score = 7
+    source_id = create_watch_source("测试源", "youtube_rss", "https://example.com/feed", "收纳")
+    source = next(source for source in list_watch_sources() if source["id"] == source_id)
+    fetched = [
+        item("https://example.com/a?utm_source=x"),
+        item("https://example.com/a#frag", title="duplicate"),
+        item("https://example.com/short", duration=10),
+        item("https://example.com/c"),
+    ]
+    monkeypatch.setattr("clipforge.pipeline.discover.fetch_source_items", lambda _source: fetched)
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.score_candidates",
+        lambda items: [(9, "高分") for _item in items],
+    )
+
+    stats = process_source(source)
+
+    assert stats == {"fetched": 4, "new": 2, "filtered": 0, "queued": 2}
+    candidates = list_candidates()
+    assert len(candidates) == 2
+    assert len([candidate for candidate in candidates if candidate["status"] == "QUEUED"]) == 2
+    assert all(candidate["ai_score"] == 9 for candidate in candidates)
+    assert all(get_job(str(candidate["job_id"])) is not None for candidate in candidates)
+
+
+def test_low_score_candidate_is_filtered(monkeypatch, isolated_settings) -> None:
+    isolated_settings.discover_auto_enqueue = True
+    isolated_settings.discover_min_score = 7
+    source_id = create_watch_source("测试源", "youtube_rss", "https://example.com/feed", "")
+    source = next(source for source in list_watch_sources() if source["id"] == source_id)
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.fetch_source_items",
+        lambda _source: [item("https://example.com/low")],
+    )
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.score_candidates",
+        lambda items: [(4, "视觉演示弱") for _item in items],
+    )
+
+    stats = process_source(source)
+
+    assert stats["filtered"] == 1
+    candidate = list_candidates()[0]
+    assert candidate["status"] == "FILTERED"
+    assert candidate["ai_score"] == 4
+    assert candidate["job_id"] is None
+
+
+def test_manual_enqueue_creates_existing_pipeline_job(monkeypatch) -> None:
+    source_id = create_watch_source("测试源", "youtube_rss", "https://example.com/feed", "")
+    source = next(source for source in list_watch_sources() if source["id"] == source_id)
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.fetch_source_items",
+        lambda _source: [item("https://example.com/manual")],
+    )
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.score_candidates",
+        lambda items: [(9, "高分") for _item in items],
+    )
+    process_source(source)
+    candidate = list_candidates()[0]
+
+    from clipforge.pipeline.discover import enqueue_candidate
+
+    job_id = enqueue_candidate(int(candidate["id"]))
+    job = get_job(job_id)
+    assert job is not None
+    assert job["status"] == "QUEUED"
+    assert job["source_type"] == "url"
+    with pytest.raises(ValueError, match="已忽略"):
+        from clipforge.db import update_candidate
+
+        update_candidate(int(candidate["id"]), status="IGNORED")
+        enqueue_candidate(int(candidate["id"]))
+
+
+def test_created_job_remains_compatible_with_manual_pipeline() -> None:
+    job_id = create_job("url", "https://example.com/manual", "手工")
+    job = get_job(job_id)
+    assert job is not None
+    assert job["status"] == "QUEUED"
+
+
+def test_ytdlp_playlist_flat_json_is_parsed(monkeypatch, isolated_settings) -> None:
+    isolated_settings.ingest_proxy = "http://squid:3128"
+
+    class Result:
+        stdout = (
+            '{"id":"abc","webpage_url":"https://youtu.be/abc?utm_source=x","title":"List item",'
+            '"duration":120,"thumbnail":"https://img/1.jpg","upload_date":"20240102"}\n'
+        )
+
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> Result:
+        commands.append(command)
+        return Result()
+
+    monkeypatch.setattr("clipforge.pipeline.discover.run_command", fake_run)
+    from clipforge.pipeline.discover import fetch_ytdlp_playlist
+
+    items = fetch_ytdlp_playlist("https://youtube.com/playlist?list=PLTEST")
+    assert len(items) == 1
+    assert items[0].source_url == "https://www.youtube.com/watch?v=abc"
+    assert items[0].duration_sec == 120
+    assert items[0].title == "List item"
+    assert "--flat-playlist" in commands[0]
+    assert "--playlist-end" in commands[0]
+    assert "15" in commands[0]
+    assert commands[0][commands[0].index("--proxy") + 1] == "http://squid:3128"
+
+
+def test_non_http_candidate_urls_are_rejected() -> None:
+    assert passes_deterministic_filters(item("file:///etc/passwd")) is False
+    assert passes_deterministic_filters(item("ftp://example.com/video.mp4")) is False
+    assert (
+        passes_deterministic_filters(item("https://example.com/a", title="fast delivery review"))
+        is True
+    )
+
+
+def test_youtube_url_variants_normalize_to_watch_url() -> None:
+    expected = "https://www.youtube.com/watch?v=abc123"
+    assert normalize_url("https://youtu.be/abc123?si=xyz") == expected
+    assert normalize_url("https://www.youtube.com/watch?v=abc123&utm_source=x") == expected
+    assert normalize_url("https://www.youtube.com/shorts/abc123?feature=share") == expected
+
+
+def test_auto_enqueue_prioritizes_higher_scores_within_daily_cap(
+    monkeypatch, isolated_settings
+) -> None:
+    isolated_settings.discover_auto_enqueue = True
+    isolated_settings.daily_auto_job_limit = 1
+    source_id = create_watch_source("测试源", "youtube_rss", "https://example.com/feed", "")
+    source = next(source for source in list_watch_sources() if source["id"] == source_id)
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.fetch_source_items",
+        lambda _source: [item("https://example.com/good"), item("https://example.com/best")],
+    )
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.score_candidates",
+        lambda items: [(8, "较好"), (10, "最好")],
+    )
+
+    stats = process_source(source)
+
+    assert stats["queued"] == 1
+    best = next(c for c in list_candidates() if "best" in c["source_url"])
+    good = next(c for c in list_candidates() if "good" in c["source_url"])
+    assert best["status"] == "QUEUED"
+    assert good["status"] == "NEW"
+
+
+def test_unscored_existing_candidate_is_scored_on_next_fetch(monkeypatch) -> None:
+    from clipforge.db import upsert_candidate
+
+    source_id = create_watch_source("测试源", "rss", "https://example.com/feed", "")
+    upsert_candidate(
+        source_id=source_id,
+        source_url="https://example.com/retry",
+        title="retry",
+        description="",
+        thumbnail_url="",
+        duration_sec=90,
+        published_at="",
+    )
+    source = next(source for source in list_watch_sources() if source["id"] == source_id)
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.fetch_source_items",
+        lambda _source: [item("https://example.com/retry")],
+    )
+    monkeypatch.setattr(
+        "clipforge.pipeline.discover.score_candidates", lambda items: [(9, "补评分")]
+    )
+
+    stats = process_source(source)
+
+    assert stats["new"] == 0
+    candidate = list_candidates()[0]
+    assert candidate["ai_score"] == 9
+    assert candidate["ai_reason"] == "补评分"

@@ -41,15 +41,32 @@ def write_meta(job_dir: Path, meta: dict[str, Any]) -> None:
 
 
 def ingest_upload(source_path: Path, job_dir: Path, title: str) -> dict[str, Any]:
-    if not source_path.exists():
-        raise FileNotFoundError(f"上传文件不存在: {source_path}")
     target = job_dir / "raw.mp4"
+    if not source_path.exists():
+        if target.exists():
+            settings = get_settings()
+            meta = validate_video_file(target, settings)
+            meta.update({"source_type": "upload", "title": title})
+            write_meta(job_dir, meta)
+            return meta
+        raise FileNotFoundError(f"上传文件不存在: {source_path}")
+    copied_from_stage = False
     if source_path.resolve() != target.resolve():
         shutil.copyfile(source_path, target)
+        copied_from_stage = True
     settings = get_settings()
-    meta = validate_video_file(target, settings)
-    meta.update({"source_type": "upload", "title": title})
-    write_meta(job_dir, meta)
+    uploads_dir = (settings.data_dir / "uploads").resolve()
+    staged_upload = copied_from_stage and source_path.resolve().parent == uploads_dir
+    try:
+        meta = validate_video_file(target, settings)
+        meta.update({"source_type": "upload", "title": title})
+        write_meta(job_dir, meta)
+    except Exception:
+        if staged_upload:
+            source_path.unlink(missing_ok=True)
+        raise
+    if staged_upload:
+        source_path.unlink(missing_ok=True)
     return meta
 
 

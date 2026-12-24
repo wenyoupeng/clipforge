@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clipforge"
-version = "0.1.0"
-description = "ClipForge MVP：海外好物短视频自动化二创出片系统"
+version = "0.2.0"
+description = "ClipForge：海外好物短视频抓剪发全闭环系统"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -22,6 +22,8 @@ dependencies = [
   "edge-tts>=6.1,<8.0",
   "httpx>=0.27,<1.0",
   "python-multipart>=0.0.9,<1.0",
+  "uiautomator2>=3.2,<4.0",
+  "defusedxml>=0.7,<1.0",
 ]
 
 [project.optional-dependencies]
@@ -29,7 +31,7 @@ dashscope = ["dashscope>=1.20,<2.0"]
 dev = [
   "pytest>=8.2,<9.0",
   "pre-commit>=3.8,<5.0",
-  "ruff>=0.6,<1.0",
+  "ruff==0.8.4",
   "mypy>=1.10,<2.0",
 ]
 
@@ -46,12 +48,24 @@ where = ["src"]
 clipforge = ["web/templates/*.html"]
 
 [tool.ruff]
-line-length = 100
 target-version = "py311"
+line-length = 100
+exclude = [".venv", "build", "dist", "__pycache__"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF"]
-ignore = ["RUF001", "RUF003", "RUF012", "B008"]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "S", "C90", "RUF"]
+ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
@@ -73,5 +87,5 @@ disallow_untyped_defs = true
 disallow_incomplete_defs = true
 
 [[tool.mypy.overrides]]
-module = ["scenedetect.*", "edge_tts.*", "dashscope.*"]
+module = ["scenedetect.*", "edge_tts.*", "dashscope.*", "uiautomator2.*"]
 ignore_missing_imports = true

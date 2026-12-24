@@ -1,7 +1,7 @@
 import sqlite3
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal
@@ -17,12 +17,31 @@ JOB_STATUSES = [
     "WAIT_REVIEW",
     "RENDERING",
     "RENDERED",
+    "PUBLISHING",
+    "COMPLETED",
+    "PARTIAL_PUBLISHED",
     "FAILED",
 ]
 
+PUBLISH_STATUSES = [
+    "PENDING",
+    "RUNNING",
+    "DRAFT_SAVED",
+    "PUBLISHED",
+    "FAILED",
+    "ABORTED_RISK",
+]
 
-def utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds")
+TERMINAL_PUBLISH_STATUSES = {"DRAFT_SAVED", "PUBLISHED", "FAILED", "ABORTED_RISK"}
+SUCCESSFUL_PUBLISH_STATUSES = {"DRAFT_SAVED", "PUBLISHED"}
+
+
+def local_now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+
+
+def today_prefix() -> str:
+    return datetime.now().astimezone().date().isoformat()
 
 
 class ClosingConnection(sqlite3.Connection):
@@ -47,6 +66,12 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
 def init_db() -> None:
     with connect() as conn:
         conn.execute(
@@ -67,6 +92,60 @@ def init_db() -> None:
         )
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS watch_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss')),
+                url TEXT NOT NULL,
+                category_tag TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_fetched_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS candidates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_id INTEGER NOT NULL REFERENCES watch_sources(id) ON DELETE CASCADE,
+                source_url TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                thumbnail_url TEXT NOT NULL DEFAULT '',
+                duration_sec REAL,
+                published_at TEXT,
+                ai_score REAL,
+                ai_reason TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL CHECK(status IN ('NEW', 'QUEUED', 'IGNORED', 'FILTERED')),
+                job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS publish_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                platform TEXT NOT NULL CHECK(platform IN ('douyin', 'kuaishou', 'xiaohongshu')),
+                mode TEXT NOT NULL CHECK(mode IN ('draft', 'direct')),
+                status TEXT NOT NULL CHECK(status IN (
+                    'PENDING', 'RUNNING', 'DRAFT_SAVED', 'PUBLISHED', 'FAILED', 'ABORTED_RISK'
+                )),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                screenshot_path TEXT,
+                error_message TEXT,
+                scheduled_after TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(job_id, platform)
+            )
+            """
+        )
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS agent_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -74,12 +153,36 @@ def init_db() -> None:
                 tool_name TEXT NOT NULL,
                 args_json TEXT NOT NULL,
                 result_summary TEXT NOT NULL,
+                screenshot_path TEXT,
+                agent_type TEXT NOT NULL DEFAULT 'heal',
                 created_at TEXT NOT NULL
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS llm_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT,
+                stage TEXT NOT NULL,
+                model TEXT NOT NULL,
+                prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                completion_tokens INTEGER NOT NULL DEFAULT 0,
+                latency_ms INTEGER NOT NULL DEFAULT 0,
+                success INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        _ensure_column(conn, "agent_logs", "screenshot_path", "TEXT")
+        _ensure_column(conn, "agent_logs", "agent_type", "TEXT NOT NULL DEFAULT 'heal'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_logs_job ON agent_logs(job_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_publish_records_job ON publish_records(job_id)"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_job ON llm_usage(job_id)")
 
 
 def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -92,7 +195,7 @@ def create_job(source_type: str, source_value: str, title: str = "") -> str:
     if source_type not in {"url", "upload"}:
         raise ValueError("source_type must be 'url' or 'upload'")
     job_id = uuid.uuid4().hex[:12]
-    now = utc_now()
+    now = local_now()
     with connect() as conn:
         conn.execute(
             """
@@ -142,7 +245,7 @@ def update_job_status(
             SET status = ?, failed_step = ?, error_message = ?, traceback = ?, updated_at = ?
             WHERE id = ?
             """,
-            (status, failed_step, error_message, traceback_text, utc_now(), job_id),
+            (status, failed_step, error_message, traceback_text, local_now(), job_id),
         )
 
 
@@ -152,14 +255,15 @@ def transition_job(job_id: str, from_statuses: Iterable[str], to_status: str) ->
         raise ValueError("from_statuses cannot be empty")
     if to_status not in JOB_STATUSES:
         raise ValueError(f"invalid status: {to_status}")
-    placeholders = ",".join("?" for _ in statuses)
     with connect() as conn:
-        sql = (
-            "UPDATE jobs SET status = ?, updated_at = ? "
-            f"WHERE id = ? AND status IN ({placeholders})"
+        row = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None or str(row["status"]) not in statuses:
+            return False
+        conn.execute(
+            "UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?",
+            (to_status, local_now(), job_id),
         )
-        cursor = conn.execute(sql, (to_status, utc_now(), job_id, *statuses))
-        return cursor.rowcount == 1
+        return True
 
 
 def mark_failed(job_id: str, failed_step: str, error_message: str, traceback_text: str) -> None:
@@ -185,7 +289,7 @@ def prepare_retry(job_id: str) -> str:
                 traceback = NULL, updated_at = ?
             WHERE id = ?
             """,
-            (failed_step, utc_now(), job_id),
+            (failed_step, local_now(), job_id),
         )
     return failed_step
 
@@ -196,21 +300,394 @@ def append_agent_log(
     tool_name: str,
     args_json: str,
     result_summary: str,
+    *,
+    screenshot_path: str | None = None,
+    agent_type: str = "heal",
 ) -> None:
     with connect() as conn:
         conn.execute(
             """
             INSERT INTO agent_logs
-                (job_id, round_num, tool_name, args_json, result_summary, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (job_id, round_num, tool_name, args_json, result_summary,
+                 screenshot_path, agent_type, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (job_id, round_num, tool_name, args_json, result_summary, utc_now()),
+            (
+                job_id,
+                round_num,
+                tool_name,
+                args_json,
+                result_summary,
+                screenshot_path,
+                agent_type,
+                local_now(),
+            ),
         )
 
 
-def list_agent_logs(job_id: str) -> list[dict[str, Any]]:
+def list_agent_logs(job_id: str, agent_type: str | None = None) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM agent_logs WHERE job_id = ?"
+    args: list[Any] = [job_id]
+    if agent_type is not None:
+        sql += " AND agent_type = ?"
+        args.append(agent_type)
+    sql += " ORDER BY id ASC"
     with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM agent_logs WHERE job_id = ? ORDER BY id ASC", (job_id,)
-        ).fetchall()
+        rows = conn.execute(sql, args).fetchall()
+    return [dict(row) for row in rows]
+
+
+def create_watch_source(
+    name: str, source_type: str, url: str, category_tag: str = "", enabled: bool = True
+) -> int:
+    if source_type not in {"youtube_rss", "ytdlp_playlist", "rss"}:
+        raise ValueError("invalid watch source type")
+    with connect() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO watch_sources (name, source_type, url, category_tag, enabled, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (name, source_type, url, category_tag, int(enabled), local_now()),
+        )
+    rowid = cursor.lastrowid
+    if rowid is None:
+        raise RuntimeError("SQLite 未返回新记录 ID")
+    return int(rowid)
+
+
+def list_watch_sources(enabled_only: bool = False) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM watch_sources"
+    if enabled_only:
+        sql += " WHERE enabled = 1"
+    sql += " ORDER BY id ASC"
+    with connect() as conn:
+        rows = conn.execute(sql).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_watch_source(source_id: int) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM watch_sources WHERE id = ?", (source_id,)).fetchone()
+    return row_to_dict(row)
+
+
+def update_watch_source_fetch(source_id: int, error: str | None = None) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE watch_sources SET last_fetched_at = ?, last_error = ? WHERE id = ?",
+            (local_now(), error, source_id),
+        )
+
+
+def set_watch_source_enabled(source_id: int, enabled: bool) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE watch_sources SET enabled = ? WHERE id = ?", (int(enabled), source_id))
+
+
+def update_watch_source(
+    source_id: int, *, name: str, source_type: str, url: str, category_tag: str = ""
+) -> None:
+    if source_type not in {"youtube_rss", "ytdlp_playlist", "rss"}:
+        raise ValueError("invalid watch source type")
+    with connect() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE watch_sources
+            SET name = ?, source_type = ?, url = ?, category_tag = ?
+            WHERE id = ?
+            """,
+            (name, source_type, url, category_tag, source_id),
+        )
+    if cursor.rowcount == 0:
+        raise KeyError(f"watch source not found: {source_id}")
+
+
+def delete_watch_source(source_id: int) -> None:
+    with connect() as conn:
+        cursor = conn.execute("DELETE FROM watch_sources WHERE id = ?", (source_id,))
+    if cursor.rowcount == 0:
+        raise KeyError(f"watch source not found: {source_id}")
+
+
+def upsert_candidate(
+    *,
+    source_id: int,
+    source_url: str,
+    title: str,
+    description: str = "",
+    thumbnail_url: str = "",
+    duration_sec: float | None = None,
+    published_at: str | None = None,
+) -> int | None:
+    with connect() as conn:
+        existing = conn.execute(
+            "SELECT id FROM candidates WHERE source_url = ?", (source_url,)
+        ).fetchone()
+        if existing is not None:
+            return None
+        cursor = conn.execute(
+            """
+            INSERT INTO candidates (
+                source_id, source_url, title, description, thumbnail_url,
+                duration_sec, published_at, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'NEW', ?)
+            """,
+            (
+                source_id,
+                source_url,
+                title,
+                description,
+                thumbnail_url,
+                duration_sec,
+                published_at,
+                local_now(),
+            ),
+        )
+    rowid = cursor.lastrowid
+    if rowid is None:
+        raise RuntimeError("SQLite 未返回新记录 ID")
+    return int(rowid)
+
+
+def list_candidates(status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+    sql = "SELECT candidates.*, watch_sources.name AS source_name FROM candidates JOIN watch_sources ON watch_sources.id = candidates.source_id"
+    args: list[Any] = []
+    if status is not None:
+        sql += " WHERE candidates.status = ?"
+        args.append(status)
+    sql += " ORDER BY candidates.created_at DESC LIMIT ?"
+    args.append(limit)
+    with connect() as conn:
+        rows = conn.execute(sql, args).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_candidate(candidate_id: int) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
+    return row_to_dict(row)
+
+
+def require_candidate(candidate_id: int) -> dict[str, Any]:
+    candidate = get_candidate(candidate_id)
+    if candidate is None:
+        raise KeyError(f"candidate not found: {candidate_id}")
+    return candidate
+
+
+def update_candidate(
+    candidate_id: int,
+    *,
+    ai_score: float | None = None,
+    ai_reason: str | None = None,
+    status: str | None = None,
+    job_id: str | None = None,
+) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE candidates
+            SET ai_score = COALESCE(?, ai_score),
+                ai_reason = COALESCE(?, ai_reason),
+                status = COALESCE(?, status),
+                job_id = COALESCE(?, job_id)
+            WHERE id = ?
+            """,
+            (ai_score, ai_reason, status, job_id, candidate_id),
+        )
+
+
+def count_auto_enqueued_today() -> int:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM candidates JOIN jobs ON jobs.id = candidates.job_id
+            WHERE candidates.status = 'QUEUED' AND jobs.created_at LIKE ?
+            """,
+            (f"{today_prefix()}%",),
+        ).fetchone()
+    return int(row["count"])
+
+
+def ensure_publish_records(job_id: str, platforms: list[str], mode: str) -> None:
+    now = local_now()
+    with connect() as conn:
+        for platform in platforms:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO publish_records
+                    (job_id, platform, mode, status, created_at, updated_at)
+                VALUES (?, ?, ?, 'PENDING', ?, ?)
+                """,
+                (job_id, platform, mode, now, now),
+            )
+            conn.execute(
+                """
+                UPDATE publish_records
+                SET mode = ?
+                WHERE job_id = ? AND platform = ?
+                  AND status IN ('PENDING', 'FAILED', 'ABORTED_RISK')
+                """,
+                (mode, job_id, platform),
+            )
+
+
+def list_publish_records(job_id: str | None = None) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM publish_records"
+    args: list[Any] = []
+    if job_id is not None:
+        sql += " WHERE job_id = ?"
+        args.append(job_id)
+    sql += " ORDER BY id ASC"
+    with connect() as conn:
+        rows = conn.execute(sql, args).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_publish_record(record_id: int) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM publish_records WHERE id = ?", (record_id,)).fetchone()
+    return row_to_dict(row)
+
+
+def get_publish_record_for_platform(job_id: str, platform: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM publish_records WHERE job_id = ? AND platform = ?", (job_id, platform)
+        ).fetchone()
+    return row_to_dict(row)
+
+
+_UNSET = object()
+
+
+def update_publish_record(
+    record_id: int,
+    *,
+    status: str | None = None,
+    attempts: int | None = None,
+    screenshot_path: Any = _UNSET,
+    error_message: Any = _UNSET,
+    scheduled_after: Any = _UNSET,
+) -> None:
+    if status is not None and status not in PUBLISH_STATUSES:
+        raise ValueError(f"invalid publish status: {status}")
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM publish_records WHERE id = ?", (record_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"publish record not found: {record_id}")
+        conn.execute(
+            """
+            UPDATE publish_records
+            SET status = ?, attempts = ?, screenshot_path = ?, error_message = ?,
+                scheduled_after = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                status if status is not None else row["status"],
+                attempts if attempts is not None else row["attempts"],
+                row["screenshot_path"] if screenshot_path is _UNSET else screenshot_path,
+                row["error_message"] if error_message is _UNSET else error_message,
+                row["scheduled_after"] if scheduled_after is _UNSET else scheduled_after,
+                local_now(),
+                record_id,
+            ),
+        )
+
+
+def reset_publish_record(record_id: int) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE publish_records
+            SET status = 'PENDING', error_message = NULL, screenshot_path = NULL,
+                scheduled_after = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (local_now(), record_id),
+        )
+
+
+def count_publish_success_today(platform: str) -> int:
+    return count_publish_today(platform)
+
+
+def count_publish_today(platform: str | None = None) -> int:
+    sql = """
+        SELECT COUNT(*) AS count FROM publish_records
+        WHERE status IN ('DRAFT_SAVED', 'PUBLISHED') AND updated_at LIKE ?
+    """
+    args: list[Any] = [f"{today_prefix()}%"]
+    if platform is not None:
+        sql += " AND platform = ?"
+        args.append(platform)
+    with connect() as conn:
+        row = conn.execute(sql, args).fetchone()
+    return int(row["count"])
+
+
+def latest_publish_activity() -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT * FROM publish_records
+            WHERE status IN ('DRAFT_SAVED', 'PUBLISHED', 'FAILED', 'ABORTED_RISK')
+            ORDER BY updated_at DESC LIMIT 1
+            """
+        ).fetchone()
+    return row_to_dict(row)
+
+
+def record_llm_usage(
+    *,
+    job_id: str | None,
+    stage: str,
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    latency_ms: int,
+    success: bool,
+) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO llm_usage
+                (job_id, stage, model, prompt_tokens, completion_tokens,
+                 latency_ms, success, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                job_id,
+                stage,
+                model,
+                prompt_tokens,
+                completion_tokens,
+                latency_ms,
+                int(success),
+                local_now(),
+            ),
+        )
+
+
+def count_llm_calls(job_id: str | None) -> int:
+    if job_id is None:
+        return 0
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS count FROM llm_usage WHERE job_id = ?", (job_id,)
+        ).fetchone()
+    return int(row["count"])
+
+
+def list_llm_usage(job_id: str | None = None) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM llm_usage"
+    args: list[Any] = []
+    if job_id is not None:
+        sql += " WHERE job_id = ?"
+        args.append(job_id)
+    sql += " ORDER BY id ASC"
+    with connect() as conn:
+        rows = conn.execute(sql, args).fetchall()
     return [dict(row) for row in rows]

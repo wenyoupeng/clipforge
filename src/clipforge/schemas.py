@@ -1,8 +1,16 @@
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, Field, field_validator
+
+PlatformName = Literal["douyin", "kuaishou", "xiaohongshu"]
+
+
+def as_platform(value: str) -> PlatformName:
+    if value not in {"douyin", "kuaishou", "xiaohongshu"}:
+        raise ValueError(f"unknown platform: {value}")
+    return cast(PlatformName, value)
 
 
 class Shot(BaseModel):
@@ -49,6 +57,7 @@ class Storyboard(BaseModel):
     hook_title_line1: str = Field(min_length=1, max_length=10)
     hook_title_line2: str = Field(min_length=1, max_length=10)
     douyin_caption: str = Field(min_length=1)
+    kuaishou_caption: str = Field(min_length=1)
     hashtags: list[str] = Field(min_length=3, max_length=5)
     xhs_title: str = Field(min_length=1)
     xhs_body: str = Field(min_length=1)
@@ -86,6 +95,30 @@ class ValidationReport(BaseModel):
         return [issue for line in self.lines for issue in line.issues]
 
 
+class PopupAction(BaseModel):
+    action: Literal["CLOSE_POPUP", "ABORT_RISK", "RETRY_WAIT", "UNKNOWN"]
+    tap_x: float | None = Field(default=None, ge=0.0, le=1.0)
+    tap_y: float | None = Field(default=None, ge=0.0, le=1.0)
+    reason: str = ""
+    screenshot_path: str | None = None
+
+
+class PublishResult(BaseModel):
+    platform: PlatformName
+    status: Literal["DRAFT_SAVED", "PUBLISHED", "FAILED", "ABORTED_RISK"]
+    message: str = ""
+    screenshot_path: str | None = None
+
+
+class DiscoveredItem(BaseModel):
+    source_url: str
+    title: str
+    description: str = ""
+    thumbnail_url: str = ""
+    duration_sec: float | None = None
+    published_at: str | None = None
+
+
 def validate_storyboard_references(storyboard: Storyboard, shots: list[Shot]) -> None:
     shot_map = {shot.id: shot for shot in shots}
     errors: list[str] = []
@@ -110,9 +143,9 @@ def validate_storyboard_references(storyboard: Storyboard, shots: list[Shot]) ->
             elif shot.is_text_card:
                 errors.append(f"{line.id} 绑定了纯文字卡镜头: {shot_id}")
     if not 180 <= storyboard.total_text_length <= 250:
-        errors.append(f"口播总字数应为 180-250，当前为 {storyboard.total_text_length}")
+        errors.append(f"口播总字数应为 180-250,当前为 {storyboard.total_text_length}")
     if errors:
-        raise ValueError("；".join(errors))
+        raise ValueError(";".join(errors))
 
 
 def load_shots(path: Path) -> list[Shot]:
@@ -127,7 +160,14 @@ def dump_shots(path: Path, shots: list[Shot]) -> None:
 
 
 def load_storyboard(path: Path) -> Storyboard:
-    return Storyboard.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        isinstance(payload, dict)
+        and "kuaishou_caption" not in payload
+        and payload.get("douyin_caption")
+    ):
+        payload["kuaishou_caption"] = payload["douyin_caption"]
+    return Storyboard.model_validate(payload)
 
 
 def dump_storyboard(path: Path, storyboard: Storyboard) -> None:
