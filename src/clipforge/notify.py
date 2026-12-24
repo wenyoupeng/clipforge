@@ -54,8 +54,8 @@ def notify_risk(
     lines = [f"任务:{job_id}", f"平台:{platform}", f"原因:{reason}"]
     if screenshot_path:
         lines.append(f"现场截图:{screenshot_path}")
-    if settings.ws_scrcpy_url:
-        lines.append(f"[立即接管手机]({settings.ws_scrcpy_url})")
+    if settings.effective_phone_screen_url:
+        lines.append(f"[立即接管手机]({settings.effective_phone_screen_url})")
     return send_feishu_card("ClipForge 发布风控中止", lines, color="red")
 
 
