@@ -204,8 +204,12 @@ def fetch_dailymotion_api(
     watermark = _watermark_timestamp(since)
     query = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
     paginate_to_watermark = watermark is not None and query.get("sort") == "recent"
+    try:
+        start_page = max(1, int(query.get("page", "1")))
+    except ValueError:
+        start_page = 1
     items: list[DiscoveredItem] = []
-    for page in range(1, max_pages + 1):
+    for page in range(start_page, start_page + max_pages):
         response = httpx.get(
             _url_with_page(url, page),
             proxy=settings.ingest_proxy or None,

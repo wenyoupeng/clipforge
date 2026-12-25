@@ -248,6 +248,33 @@ def test_dailymotion_api_paginates_recent_results_to_watermark(
     ]
 
 
+def test_dailymotion_api_respects_configured_initial_page(monkeypatch, isolated_settings) -> None:
+    isolated_settings.ingest_proxy = None
+    requested_pages: list[int] = []
+
+    class Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {
+                "has_more": True,
+                "list": [{"id": "page2item", "title": "Page 2 item", "created_time": 2000}],
+            }
+
+    def fake_get(url: str, **kwargs: object) -> Response:
+        requested_pages.append(int(parse_qs(urlsplit(url).query)["page"][0]))
+        return Response()
+
+    monkeypatch.setattr("clipforge.pipeline.discover.httpx.get", fake_get)
+    from clipforge.pipeline.discover import fetch_dailymotion_api
+
+    items = fetch_dailymotion_api("https://api.dailymotion.com/videos?search=gadget&page=2")
+
+    assert requested_pages == [2]
+    assert len(items) == 1
+
+
 def test_ytdlp_playlist_flat_json_is_parsed(monkeypatch, isolated_settings) -> None:
     isolated_settings.ingest_proxy = "http://squid:3128"
 
