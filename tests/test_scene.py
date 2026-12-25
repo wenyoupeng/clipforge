@@ -17,3 +17,16 @@ def test_cap_shot_ranges_keeps_short_sources_untouched() -> None:
     ranges = [(0.0, 2.0), (2.0, 4.0)]
 
     assert cap_shot_ranges(ranges, 48) == ranges
+
+
+def test_cap_shot_ranges_preserves_adjacent_pairs_in_alternating_compilations() -> None:
+    ranges = [(float(index), float(index) + 1.0) for index in range(95)]
+
+    capped = cap_shot_ranges(ranges, 48)
+    selected_indices = [int(item[0]) for item in capped]
+
+    assert any(index % 2 == 0 for index in selected_indices)
+    assert any(index % 2 == 1 for index in selected_indices)
+    assert any(
+        index + 1 in selected_indices for index in selected_indices if index + 1 < len(ranges)
+    )
