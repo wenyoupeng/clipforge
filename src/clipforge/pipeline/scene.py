@@ -47,6 +47,8 @@ def cap_shot_ranges(ranges: list[tuple[float, float]], max_count: int) -> list[t
         return ranges[:1]
     if len(ranges) <= max_count:
         return ranges
+    if max_count == 2:
+        return [ranges[0], ranges[-1]]
 
     pair_count = max(1, max_count // 2)
     max_start = len(ranges) - 2

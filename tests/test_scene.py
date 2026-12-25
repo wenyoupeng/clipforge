@@ -30,3 +30,9 @@ def test_cap_shot_ranges_preserves_adjacent_pairs_in_alternating_compilations() 
     assert any(
         index + 1 in selected_indices for index in selected_indices if index + 1 < len(ranges)
     )
+
+
+def test_cap_shot_ranges_with_two_slots_samples_both_ends() -> None:
+    ranges = [(float(index), float(index) + 1.0) for index in range(20)]
+
+    assert cap_shot_ranges(ranges, 2) == [ranges[0], ranges[-1]]
