@@ -48,10 +48,11 @@ ws-scrcpy 本身没有认证；默认只绑定 `127.0.0.1:8001`，不要把未�
 LLM_PROVIDER=openai_compat
 LLM_BASE_URL=http://new-api:3000/v1
 LLM_API_KEY=<ClipForge 独立限额 Token>
-LLM_MODEL=qwen-vl-plus
+LLM_MODEL=codex/gpt-6.1-sol
+LLM_TEXT_MODEL=codex/gpt-6.1-sol
 ```
 
-临时使用 `https://api.aipilot.wiki/v1` 联调时，`.env.example` 默认选用该网关已验证支持图片输入的 `devin/claude-opus-5-6-fast`，文本模型拆分为 `devin/claude-fable-5-2-fast`。
+临时使用 `https://api.aipilot.wiki/v1` 联调时，`.env.example` 默认选用该网关已验证支持图片输入和 JSON 输出的 `codex/gpt-6.1-sol`。如需更换模型，只改 `.env` 的 `LLM_MODEL` / `LLM_VISION_MODEL` / `LLM_TEXT_MODEL` 后重启 Compose，不需要改代码。
 
 云端验收和无 Key 本地开发使用：
 
