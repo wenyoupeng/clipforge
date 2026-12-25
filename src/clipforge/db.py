@@ -450,12 +450,18 @@ def get_watch_source(source_id: int) -> dict[str, Any] | None:
     return row_to_dict(row)
 
 
-def update_watch_source_fetch(source_id: int, error: str | None = None) -> None:
+def update_watch_source_fetch(source_id: int, error: str | None = None, touch: bool = True) -> None:
     with connect() as conn:
-        conn.execute(
-            "UPDATE watch_sources SET last_fetched_at = ?, last_error = ? WHERE id = ?",
-            (local_now(), error, source_id),
-        )
+        if touch:
+            conn.execute(
+                "UPDATE watch_sources SET last_fetched_at = ?, last_error = ? WHERE id = ?",
+                (local_now(), error, source_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE watch_sources SET last_error = ? WHERE id = ?",
+                (error, source_id),
+            )
 
 
 def set_watch_source_enabled(source_id: int, enabled: bool) -> None:

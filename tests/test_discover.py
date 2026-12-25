@@ -1,3 +1,6 @@
+from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 
 from clipforge.db import (
@@ -188,6 +191,60 @@ def test_dailymotion_api_items_are_parsed(monkeypatch, isolated_settings) -> Non
     assert items[0].published_at is not None
     assert calls[0]["proxy"] == "http://squid:3128"
     assert calls[0]["trust_env"] is False
+
+
+def test_dailymotion_api_paginates_recent_results_to_watermark(
+    monkeypatch, isolated_settings
+) -> None:
+    isolated_settings.ingest_proxy = None
+    pages = {
+        1: {
+            "has_more": True,
+            "list": [
+                {"id": "new1", "title": "New 1", "created_time": 2000},
+                {"id": "new2", "title": "New 2", "created_time": 1600},
+            ],
+        },
+        2: {
+            "has_more": True,
+            "list": [
+                {"id": "overlap", "title": "Overlap", "created_time": 1500},
+                {"id": "old", "title": "Old", "created_time": 800},
+            ],
+        },
+    }
+    requested_pages: list[int] = []
+
+    class Response:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self.payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self.payload
+
+    def fake_get(url: str, **kwargs: object) -> Response:
+        page = int(parse_qs(urlsplit(url).query)["page"][0])
+        requested_pages.append(page)
+        return Response(pages[page])
+
+    monkeypatch.setattr("clipforge.pipeline.discover.httpx.get", fake_get)
+    from clipforge.pipeline.discover import fetch_dailymotion_api
+
+    since = datetime.fromtimestamp(1500, UTC).isoformat()
+    items = fetch_dailymotion_api(
+        "https://api.dailymotion.com/videos?search=gadget&sort=recent&limit=15", since=since
+    )
+
+    assert requested_pages == [1, 2]
+    assert [item.source_url.rsplit("/", 1)[-1] for item in items] == [
+        "new1",
+        "new2",
+        "overlap",
+        "old",
+    ]
 
 
 def test_ytdlp_playlist_flat_json_is_parsed(monkeypatch, isolated_settings) -> None:

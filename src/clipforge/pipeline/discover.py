@@ -70,9 +70,9 @@ def test_source_connectivity(source: dict[str, Any]) -> tuple[bool, str]:
     try:
         items = fetch_source_items(source)
     except Exception as exc:
-        update_watch_source_fetch(int(source["id"]), str(exc))
+        update_watch_source_fetch(int(source["id"]), str(exc), touch=False)
         return False, str(exc)
-    update_watch_source_fetch(int(source["id"]))
+    update_watch_source_fetch(int(source["id"]), touch=False)
     return True, f"连通成功,抓取到 {len(items)} 条"
 
 
@@ -175,37 +175,76 @@ def _plain_text(value: object) -> str:
     return re.sub(r"<[^>]+>", "", text).strip()
 
 
-def fetch_dailymotion_api(url: str) -> list[DiscoveredItem]:
+def _url_with_page(url: str, page: int) -> str:
+    parsed = urlsplit(url)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query["page"] = str(page)
+    return urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)
+    )
+
+
+def _watermark_timestamp(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    # 留 10 分钟重叠,避免上一页抓取期间刚发布的视频被水位线永久跳过
+    return parsed.timestamp() - 600
+
+
+def fetch_dailymotion_api(
+    url: str, since: str | None = None, max_pages: int = 20
+) -> list[DiscoveredItem]:
     settings = get_settings()
-    response = httpx.get(url, proxy=settings.ingest_proxy or None, timeout=30, trust_env=False)
-    response.raise_for_status()
-    payload = response.json()
+    watermark = _watermark_timestamp(since)
+    query = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    paginate_to_watermark = watermark is not None and query.get("sort") == "recent"
     items: list[DiscoveredItem] = []
-    for row in payload.get("list", []):
-        if not isinstance(row, dict):
-            continue
-        video_id = str(row.get("id") or "")
-        video_url = str(row.get("url") or "")
-        if not video_url and video_id:
-            video_url = f"https://www.dailymotion.com/video/{video_id}"
-        title = str(row.get("title") or "").strip()
-        if not video_url or not title:
-            continue
-        created_time = row.get("created_time")
-        published_at = None
-        if created_time is not None:
-            published_at = datetime.fromtimestamp(int(created_time), UTC).isoformat()
-        duration = row.get("duration")
-        items.append(
-            DiscoveredItem(
-                source_url=normalize_url(video_url),
-                title=title,
-                description=_plain_text(row.get("description")),
-                thumbnail_url=str(row.get("thumbnail_url") or ""),
-                duration_sec=float(duration) if duration is not None else None,
-                published_at=published_at,
-            )
+    for page in range(1, max_pages + 1):
+        response = httpx.get(
+            _url_with_page(url, page),
+            proxy=settings.ingest_proxy or None,
+            timeout=30,
+            trust_env=False,
         )
+        response.raise_for_status()
+        payload = response.json()
+        rows = [row for row in payload.get("list", []) if isinstance(row, dict)]
+        created_times: list[float] = []
+        for row in rows:
+            video_id = str(row.get("id") or "")
+            video_url = str(row.get("url") or "")
+            if not video_url and video_id:
+                video_url = f"https://www.dailymotion.com/video/{video_id}"
+            title = str(row.get("title") or "").strip()
+            if not video_url or not title:
+                continue
+            created_time = row.get("created_time")
+            published_at = None
+            if created_time is not None:
+                created_timestamp = float(created_time)
+                created_times.append(created_timestamp)
+                published_at = datetime.fromtimestamp(created_timestamp, UTC).isoformat()
+            duration = row.get("duration")
+            items.append(
+                DiscoveredItem(
+                    source_url=normalize_url(video_url),
+                    title=title,
+                    description=_plain_text(row.get("description")),
+                    thumbnail_url=str(row.get("thumbnail_url") or ""),
+                    duration_sec=float(duration) if duration is not None else None,
+                    published_at=published_at,
+                )
+            )
+        if not paginate_to_watermark or not payload.get("has_more"):
+            break
+        if watermark is None or not created_times or min(created_times) <= watermark:
+            break
     return items
 
 
@@ -256,7 +295,8 @@ def fetch_source_items(source: dict[str, Any]) -> list[DiscoveredItem]:
     if source_type == "ytdlp_playlist":
         return fetch_ytdlp_playlist(url)
     if source_type == "dailymotion_api":
-        return fetch_dailymotion_api(url)
+        since = str(source.get("last_fetched_at") or "") or None
+        return fetch_dailymotion_api(url, since=since)
     if source_type == "youtube_rss":
         return fetch_youtube_rss(url)
     return fetch_generic_rss(url)
