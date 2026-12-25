@@ -79,6 +79,12 @@ def test_deterministic_filters_duration_and_blacklist() -> None:
     gameplay_demo = item("https://example.com/a", title="handheld gaming accessory review")
     gameplay_demo.description = "Includes gameplay footage demonstrating latency and controls."
     assert passes_deterministic_filters(gameplay_demo) is True
+    podcast = item("https://example.com/a", title="weekly tech talk")
+    podcast.description = "A podcast episode about the industry."
+    assert passes_deterministic_filters(podcast) is False
+    trailer = item("https://example.com/a", title="new season preview")
+    trailer.description = "Watch the official trailer now."
+    assert passes_deterministic_filters(trailer) is False
 
 
 def test_process_source_dedupes_scores_and_enqueues_with_daily_cap(
