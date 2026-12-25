@@ -34,6 +34,7 @@ PUBLISH_STATUSES = [
 
 TERMINAL_PUBLISH_STATUSES = {"DRAFT_SAVED", "PUBLISHED", "FAILED", "ABORTED_RISK"}
 SUCCESSFUL_PUBLISH_STATUSES = {"DRAFT_SAVED", "PUBLISHED"}
+WATCH_SOURCE_TYPES = {"youtube_rss", "ytdlp_playlist", "rss", "dailymotion_api"}
 
 
 def local_now() -> str:
@@ -95,7 +96,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS watch_sources (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
-                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss')),
+                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss', 'dailymotion_api')),
                 url TEXT NOT NULL,
                 category_tag TEXT NOT NULL DEFAULT '',
                 enabled INTEGER NOT NULL DEFAULT 1,
@@ -187,6 +188,53 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_publish_records_job ON publish_records(job_id)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_job ON llm_usage(job_id)")
+        migrate_watch_sources_table(conn)
+
+
+def migrate_watch_sources_table(conn: sqlite3.Connection) -> None:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'watch_sources'"
+    ).fetchone()
+    if row is None or "dailymotion_api" in str(row["sql"]):
+        return
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            CREATE TABLE watch_sources_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss', 'dailymotion_api')),
+                url TEXT NOT NULL,
+                category_tag TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_fetched_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO watch_sources_new (
+                id, name, source_type, url, category_tag, enabled,
+                last_fetched_at, last_error, created_at
+            )
+            SELECT
+                id, name, source_type, url, category_tag, enabled,
+                last_fetched_at, last_error, created_at
+            FROM watch_sources
+            """
+        )
+        conn.execute("DROP TABLE watch_sources")
+        conn.execute("ALTER TABLE watch_sources_new RENAME TO watch_sources")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
 
 
 def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -352,7 +400,7 @@ def list_agent_logs(job_id: str, agent_type: str | None = None) -> list[dict[str
 def create_watch_source(
     name: str, source_type: str, url: str, category_tag: str = "", enabled: bool = True
 ) -> int:
-    if source_type not in {"youtube_rss", "ytdlp_playlist", "rss"}:
+    if source_type not in WATCH_SOURCE_TYPES:
         raise ValueError("invalid watch source type")
     with connect() as conn:
         cursor = conn.execute(
@@ -400,7 +448,7 @@ def set_watch_source_enabled(source_id: int, enabled: bool) -> None:
 def update_watch_source(
     source_id: int, *, name: str, source_type: str, url: str, category_tag: str = ""
 ) -> None:
-    if source_type not in {"youtube_rss", "ytdlp_playlist", "rss"}:
+    if source_type not in WATCH_SOURCE_TYPES:
         raise ValueError("invalid watch source type")
     with connect() as conn:
         cursor = conn.execute(

@@ -4,6 +4,7 @@ import logging
 import re
 import sys
 import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -30,22 +31,22 @@ logger = logging.getLogger(__name__)
 
 RECOMMENDED_SOURCES: list[dict[str, str]] = [
     {
-        "name": "Unbox Therapy 科技开箱",
-        "source_type": "youtube_rss",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCsTcErHg8oDvUnTzoqsYeNw",
-        "category_tag": "科技黑科技",
-    },
-    {
-        "name": "Linus Tech Tips 海外新品",
-        "source_type": "youtube_rss",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXuqSBlHAE6Xw-yeJA0Tunw",
-        "category_tag": "科技黑科技",
-    },
-    {
-        "name": "Marques Brownlee 产品评测",
-        "source_type": "youtube_rss",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCBJycsmduvYEL83R_U4JriQ",
+        "name": "Dailymotion Gadget 新品",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?search=gadget&sort=recent&limit=15&fields=id,title,description,url,duration,thumbnail_url,created_time",
         "category_tag": "海外新品",
+    },
+    {
+        "name": "Dailymotion 智能设备",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?search=smart%20device&sort=recent&limit=15&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "科技黑科技",
+    },
+    {
+        "name": "Dailymotion 开箱评测",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?search=unboxing%20review&sort=recent&limit=15&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "开箱评测",
     },
 ]
 
@@ -169,6 +170,45 @@ def fetch_generic_rss(url: str) -> list[DiscoveredItem]:
     return fetch_youtube_rss(url)
 
 
+def _plain_text(value: object) -> str:
+    text = re.sub(r"<br\s*/?>", "\n", str(value or ""), flags=re.IGNORECASE)
+    return re.sub(r"<[^>]+>", "", text).strip()
+
+
+def fetch_dailymotion_api(url: str) -> list[DiscoveredItem]:
+    settings = get_settings()
+    response = httpx.get(url, proxy=settings.ingest_proxy or None, timeout=30, trust_env=False)
+    response.raise_for_status()
+    payload = response.json()
+    items: list[DiscoveredItem] = []
+    for row in payload.get("list", []):
+        if not isinstance(row, dict):
+            continue
+        video_id = str(row.get("id") or "")
+        video_url = str(row.get("url") or "")
+        if not video_url and video_id:
+            video_url = f"https://www.dailymotion.com/video/{video_id}"
+        title = str(row.get("title") or "").strip()
+        if not video_url or not title:
+            continue
+        created_time = row.get("created_time")
+        published_at = None
+        if created_time is not None:
+            published_at = datetime.fromtimestamp(int(created_time), UTC).isoformat()
+        duration = row.get("duration")
+        items.append(
+            DiscoveredItem(
+                source_url=normalize_url(video_url),
+                title=title,
+                description=_plain_text(row.get("description")),
+                thumbnail_url=str(row.get("thumbnail_url") or ""),
+                duration_sec=float(duration) if duration is not None else None,
+                published_at=published_at,
+            )
+        )
+    return items
+
+
 def fetch_ytdlp_playlist(url: str) -> list[DiscoveredItem]:
     settings = get_settings()
     command = [
@@ -215,6 +255,8 @@ def fetch_source_items(source: dict[str, Any]) -> list[DiscoveredItem]:
     url = str(source["url"])
     if source_type == "ytdlp_playlist":
         return fetch_ytdlp_playlist(url)
+    if source_type == "dailymotion_api":
+        return fetch_dailymotion_api(url)
     if source_type == "youtube_rss":
         return fetch_youtube_rss(url)
     return fetch_generic_rss(url)
