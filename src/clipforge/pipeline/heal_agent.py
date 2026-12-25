@@ -108,8 +108,10 @@ class HealingAgent:
         for round_num in range(1, max_rounds + 1):
             if report.green:
                 break
-            if not self._run_llm_round(round_num, report):
-                self._run_heuristic_round(round_num, report)
+            self._run_llm_round(round_num, report)
+            interim_report = validate_storyboard_timing(self.storyboard, self.shots)
+            if not interim_report.green:
+                self._run_heuristic_round(round_num, interim_report)
             report = validate_storyboard_timing(self.storyboard, self.shots)
         return report
 
