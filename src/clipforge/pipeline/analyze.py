@@ -91,10 +91,15 @@ def _image_data_url(path: Path) -> str:
 def _prompt(error_feedback: str = "") -> str:
     feedback_line = f"上一次错误\uff1a{error_feedback}" if error_feedback else ""
     return f"""
-你是短视频编导。请根据输入的镜头编号拼图\uff0c为海外好物视频生成中文口播分镜。
+你是服务国内短视频用户的本土化二创编导。请根据输入的镜头编号拼图\uff0c把海外素材重写成一条让国内用户愿意看完的中文口播分镜。不要做逐句翻译\uff0c不要写泛泛的好物推荐腔。
+创作要求:
+- 先找出画面里最有视觉冲击和国内新鲜感的 1 个核心产品;如果素材确实是同主题合集且没有单一主角\uff0c最多选择 3 个产品\uff0c按“几个国内少见的新奇玩意”清单结构讲\uff0c每行只承接一个明确画面。
+- 第一句必须在 3 秒内说出具体反常识画面或结果\uff0c例如“桌面上能凭空打字”“手机能看到皮肤细节”;禁止使用“海外好物”“太会玩了”“神器”“黑科技”“家人们”“先别划走”“你绝对没见过”等空泛套话。
+- 本土化是把用途落到国内用户熟悉场景\uff0c如租房、小户型、办公室、通勤、宿舍、养猫、健身、露营、带娃;只基于画面可见信息表达\uff0c不能编造品牌、价格、销量、功效和购买链接。
+- 口播节奏为钩子、它是什么、怎么用、哪个细节意外、适合谁、评论互动;多用短句、具体动作和反差\uff0c少堆砌形容词。
 必须只返回一个 JSON 对象,不要输出 Markdown。字段要求:
-- hook_title_line1、hook_title_line2:每行最多 10 个汉字
-- douyin_caption、kuaishou_caption、hashtags(3-5 个标签)、xhs_title、xhs_body(清晰分段)、cover_shot_id
+- hook_title_line1、hook_title_line2:每行最多 10 个汉字\uff0c必须具体点名核心画面或结果\uff0c不能写“海外好物”
+- douyin_caption、kuaishou_caption、hashtags(3-5 个标签)、xhs_title、xhs_body(清晰分段)、cover_shot_id(选最有冲击力的真实演示镜头\uff0c不能选字卡)
 - shot_annotations:数组,每项包含 shot_id、action、is_text_card(纯英文字卡为 true)
 - lines:有序口播数组;总字数 180-250 字;口语化\uff0c不使用书面连接词;第一句是 3 秒钩子;
   每项包含 id(L01 起)、text、highlight_keywords(0-2 个)、shot_ids(1-2 个有效且非字卡镜头)
