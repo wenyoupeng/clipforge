@@ -63,6 +63,19 @@ def test_deterministic_filters_duration_and_blacklist() -> None:
         passes_deterministic_filters(item("https://example.com/a", title="livestream recap"))
         is False
     )
+    assert (
+        passes_deterministic_filters(item("https://example.com/a", title="GTA 6 gameplay")) is False
+    )
+    assert (
+        passes_deterministic_filters(
+            item("https://example.com/a", title="[COURSES2DAY.ORG] Mastering Ads")
+        )
+        is False
+    )
+    assert (
+        passes_deterministic_filters(item("https://example.com/a", title="Full Drama English"))
+        is False
+    )
 
 
 def test_process_source_dedupes_scores_and_enqueues_with_daily_cap(

@@ -31,22 +31,28 @@ logger = logging.getLogger(__name__)
 
 RECOMMENDED_SOURCES: list[dict[str, str]] = [
     {
-        "name": "Dailymotion Gadget 新品",
+        "name": "TechPulse 新奇发明",
         "source_type": "dailymotion_api",
-        "url": "https://api.dailymotion.com/videos?search=gadget&sort=recent&limit=15&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "url": "https://api.dailymotion.com/videos?owners=x4nyc5k&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "新奇发明",
+    },
+    {
+        "name": "TechZone 黑科技合集",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?owners=x2rxrbn&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "黑科技合集",
+    },
+    {
+        "name": "TechJoint 海外新品合集",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?owners=x2s466i&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
         "category_tag": "海外新品",
     },
     {
-        "name": "Dailymotion 智能设备",
+        "name": "Innovate Tech Hub 创新产品",
         "source_type": "dailymotion_api",
-        "url": "https://api.dailymotion.com/videos?search=smart%20device&sort=recent&limit=15&fields=id,title,description,url,duration,thumbnail_url,created_time",
-        "category_tag": "科技黑科技",
-    },
-    {
-        "name": "Dailymotion 开箱评测",
-        "source_type": "dailymotion_api",
-        "url": "https://api.dailymotion.com/videos?search=unboxing%20review&sort=recent&limit=15&fields=id,title,description,url,duration,thumbnail_url,created_time",
-        "category_tag": "开箱评测",
+        "url": "https://api.dailymotion.com/videos?owners=x31w4a2&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "创新产品",
     },
 ]
 
@@ -310,7 +316,11 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
     if urlsplit(item.source_url).scheme not in {"http", "https"}:
         return False
     text = f"{item.title} {item.description}".casefold()
-    if "full stream" in text or "livestream" in text or re.search(r"\b(?:podcast|live)\b", text):
+    noise_pattern = re.compile(
+        r"courses2day|\bfull\s+(?:movie|series|drama)\b|\bshort\s+drama\b"
+        r"|\bcomplete\s+series\b|\bgameplay\b|\btrailer\b|\b(?:podcast|live)\b"
+    )
+    if "full stream" in text or "livestream" in text or noise_pattern.search(text):
         return False
     return item.duration_sec is None or 30 <= item.duration_sec <= 900
 
@@ -336,8 +346,13 @@ def score_candidates(items: list[DiscoveredItem]) -> list[tuple[int, str]]:
         return [_mock_score(item) for item in items]
 
     prompt = (
-        "你是海外好物选品编辑。请给每个候选视频打 1-10 分并给出一句话理由,"
-        "重点评估产品功能是否直观、视觉演示是否丰富、是否有国内种草/带货转化潜质。"
+        "你是服务国内短视频带货团队的海外新奇好物选品编辑。请给每个候选视频打 1-10 分并给出一句话理由。"
+        "最高优先级评估,产品或发明在国内短视频/电商中是否少见、是否有明确创新点、"
+        "功能演示是否直观、视觉反差是否强、是否适合国内种草转化。"
+        "严格降分,国内常见的普通厨房小工具、常规露营/户外用品、普通手机电脑耳机配件、"
+        "手办玩具、课程广告、游戏/影视/新闻/剧情内容、无产品演示的普通开箱。"
+        "只有国内罕见且创新性明确、可视化卖点强的候选才能给 8-10 分,7 分仅用于勉强可观察项,"
+        "常见产品或内容不聚焦最多 6 分。"
         '只返回 JSON:{"scores":[{"index":0,"score":8,"reason":"..."}]}。\n'
         + json.dumps(prompt_payload, ensure_ascii=False)
     )
