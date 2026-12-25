@@ -95,7 +95,7 @@ USB 设备可在 `docker-compose.yml` 中按服务器实际情况补充 `/dev/bu
 
 ## 自动发现与发布安全开关
 
-推荐源默认使用 Dailymotion 公开 API 订阅 TechPulse、TechZone、TechJoint、Innovate Tech Hub 等海外新发明/黑科技频道，在服务器仅配置 `INGEST_PROXY` 时即可抓取和下载；YouTube 源仍可手动添加，但当前 YouTube 风控通常还需要 `YTDLP_COOKIES_PATH` 与可用 JavaScript runtime。
+推荐源默认使用 Dailymotion 公开 API 订阅 TechPulse、TechZone、TechJoint、Innovate Tech Hub 等海外新发明/黑科技频道，并叠加实时新品搜索作为持续补充，在服务器仅配置 `INGEST_PROXY` 时即可抓取和下载；YouTube 源仍可手动添加，但当前 YouTube 风控通常还需要 `YTDLP_COOKIES_PATH` 与可用 JavaScript runtime。
 
 ```env
 DISCOVER_AUTO_ENQUEUE=false  # true 后高分候选自动制作,仍受 DAILY_AUTO_JOB_LIMIT 限制

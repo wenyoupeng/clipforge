@@ -54,6 +54,12 @@ RECOMMENDED_SOURCES: list[dict[str, str]] = [
         "url": "https://api.dailymotion.com/videos?owners=x31w4a2&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
         "category_tag": "创新产品",
     },
+    {
+        "name": "Dailymotion 全球新品雷达",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?search=gadget&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "实时新品",
+    },
 ]
 
 
