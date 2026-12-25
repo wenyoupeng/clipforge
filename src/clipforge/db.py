@@ -197,6 +197,10 @@ def migrate_watch_sources_table(conn: sqlite3.Connection) -> None:
     ).fetchone()
     if row is None or "dailymotion_api" in str(row["sql"]):
         return
+    sequence_row = conn.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name = 'watch_sources'"
+    ).fetchone()
+    previous_sequence = int(sequence_row["seq"]) if sequence_row is not None else None
     conn.execute("PRAGMA foreign_keys=OFF")
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -229,6 +233,20 @@ def migrate_watch_sources_table(conn: sqlite3.Connection) -> None:
         )
         conn.execute("DROP TABLE watch_sources")
         conn.execute("ALTER TABLE watch_sources_new RENAME TO watch_sources")
+        if previous_sequence is not None:
+            migrated_sequence_row = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'watch_sources'"
+            ).fetchone()
+            if migrated_sequence_row is None:
+                conn.execute(
+                    "INSERT INTO sqlite_sequence (name, seq) VALUES ('watch_sources', ?)",
+                    (previous_sequence,),
+                )
+            elif int(migrated_sequence_row["seq"]) < previous_sequence:
+                conn.execute(
+                    "UPDATE sqlite_sequence SET seq = ? WHERE name = 'watch_sources'",
+                    (previous_sequence,),
+                )
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")

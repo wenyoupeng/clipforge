@@ -345,6 +345,13 @@ def test_watch_sources_migration_preserves_rows_and_accepts_dailymotion(tmp_path
             VALUES ('旧源', 'youtube_rss', 'https://example.com/feed', '科技', 1, 'now')
             """
         )
+        conn.execute(
+            """
+            INSERT INTO watch_sources (name, source_type, url, category_tag, enabled, created_at)
+            VALUES ('已删源', 'rss', 'https://example.com/deleted', '科技', 1, 'now')
+            """
+        )
+        conn.execute("DELETE FROM watch_sources WHERE name = '已删源'")
 
     with connect(db_path) as conn:
         migrate_watch_sources_table(conn)
@@ -360,7 +367,7 @@ def test_watch_sources_migration_preserves_rows_and_accepts_dailymotion(tmp_path
 
     assert [(row["id"], row["name"], row["source_type"]) for row in rows] == [
         (1, "旧源", "youtube_rss"),
-        (2, "新源", "dailymotion_api"),
+        (3, "新源", "dailymotion_api"),
     ]
 
 
