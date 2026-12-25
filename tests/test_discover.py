@@ -7,6 +7,7 @@ from clipforge.db import (
     create_job,
     create_watch_source,
     get_job,
+    get_watch_source,
     list_candidates,
     list_watch_sources,
 )
@@ -374,6 +375,26 @@ def test_fetch_ytdlp_command_uses_option_separator(monkeypatch) -> None:
 
     fetch_ytdlp_playlist("--help")
     assert commands[0][-2:] == ["--", "--help"]
+
+
+def test_failed_source_fetch_does_not_advance_watermark(monkeypatch) -> None:
+    source_id = create_watch_source(
+        "DM", "dailymotion_api", "https://api.dailymotion.com/videos?sort=recent"
+    )
+
+    def fail_fetch(source: dict[str, object]) -> list[DiscoveredItem]:
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr("clipforge.pipeline.discover.fetch_source_items", fail_fetch)
+    source = get_watch_source(source_id)
+    assert source is not None
+    with pytest.raises(RuntimeError, match="network down"):
+        process_source(source)
+
+    updated = get_watch_source(source_id)
+    assert updated is not None
+    assert updated["last_fetched_at"] is None
+    assert updated["last_error"] == "network down"
 
 
 def test_watch_sources_migration_preserves_rows_and_accepts_dailymotion(tmp_path) -> None:

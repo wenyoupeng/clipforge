@@ -367,7 +367,7 @@ def process_source(source: dict[str, Any]) -> dict[str, int]:
     try:
         items = fetch_source_items(source)
     except Exception as exc:
-        update_watch_source_fetch(int(source["id"]), str(exc))
+        update_watch_source_fetch(int(source["id"]), str(exc), touch=False)
         raise
     update_watch_source_fetch(int(source["id"]))
     stats["fetched"] = len(items)
