@@ -326,7 +326,8 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
         r"courses2day|\bfull\s+(?:movie|series|drama)\b|\bshort\s+drama\b"
         r"|\bcomplete\s+series\b|\bgameplay\b|\btrailer\b|\b(?:podcast|live)\b"
     )
-    if "full stream" in text or "livestream" in text or noise_pattern.search(text):
+    title_text = item.title.casefold()
+    if "full stream" in text or "livestream" in text or noise_pattern.search(title_text):
         return False
     return item.duration_sec is None or 30 <= item.duration_sec <= 900
 
