@@ -4,6 +4,7 @@ import logging
 import re
 import sys
 import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -30,22 +31,34 @@ logger = logging.getLogger(__name__)
 
 RECOMMENDED_SOURCES: list[dict[str, str]] = [
     {
-        "name": "Unbox Therapy 科技开箱",
-        "source_type": "youtube_rss",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCsTcErHg8oDvUnTzoqsYeNw",
-        "category_tag": "科技黑科技",
+        "name": "TechPulse 新奇发明",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?owners=x4nyc5k&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "新奇发明",
     },
     {
-        "name": "Linus Tech Tips 海外新品",
-        "source_type": "youtube_rss",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXuqSBlHAE6Xw-yeJA0Tunw",
-        "category_tag": "科技黑科技",
+        "name": "TechZone 黑科技合集",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?owners=x2rxrbn&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "黑科技合集",
     },
     {
-        "name": "Marques Brownlee 产品评测",
-        "source_type": "youtube_rss",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCBJycsmduvYEL83R_U4JriQ",
+        "name": "TechJoint 海外新品合集",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?owners=x2s466i&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
         "category_tag": "海外新品",
+    },
+    {
+        "name": "Innovate Tech Hub 创新产品",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?owners=x31w4a2&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "创新产品",
+    },
+    {
+        "name": "Dailymotion 全球新品雷达",
+        "source_type": "dailymotion_api",
+        "url": "https://api.dailymotion.com/videos?search=gadget&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "实时新品",
     },
 ]
 
@@ -69,9 +82,9 @@ def test_source_connectivity(source: dict[str, Any]) -> tuple[bool, str]:
     try:
         items = fetch_source_items(source)
     except Exception as exc:
-        update_watch_source_fetch(int(source["id"]), str(exc))
+        update_watch_source_fetch(int(source["id"]), str(exc), touch=False)
         return False, str(exc)
-    update_watch_source_fetch(int(source["id"]))
+    update_watch_source_fetch(int(source["id"]), touch=False)
     return True, f"连通成功,抓取到 {len(items)} 条"
 
 
@@ -169,6 +182,88 @@ def fetch_generic_rss(url: str) -> list[DiscoveredItem]:
     return fetch_youtube_rss(url)
 
 
+def _plain_text(value: object) -> str:
+    text = re.sub(r"<br\s*/?>", "\n", str(value or ""), flags=re.IGNORECASE)
+    return re.sub(r"<[^>]+>", "", text).strip()
+
+
+def _url_with_page(url: str, page: int) -> str:
+    parsed = urlsplit(url)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query["page"] = str(page)
+    return urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)
+    )
+
+
+def _watermark_timestamp(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    # 留 10 分钟重叠,避免上一页抓取期间刚发布的视频被水位线永久跳过
+    return parsed.timestamp() - 600
+
+
+def fetch_dailymotion_api(
+    url: str, since: str | None = None, max_pages: int = 20
+) -> list[DiscoveredItem]:
+    settings = get_settings()
+    watermark = _watermark_timestamp(since)
+    query = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    paginate_to_watermark = watermark is not None and query.get("sort") == "recent"
+    try:
+        start_page = max(1, int(query.get("page", "1")))
+    except ValueError:
+        start_page = 1
+    items: list[DiscoveredItem] = []
+    for page in range(start_page, start_page + max_pages):
+        response = httpx.get(
+            _url_with_page(url, page),
+            proxy=settings.ingest_proxy or None,
+            timeout=30,
+            trust_env=False,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        rows = [row for row in payload.get("list", []) if isinstance(row, dict)]
+        created_times: list[float] = []
+        for row in rows:
+            video_id = str(row.get("id") or "")
+            video_url = str(row.get("url") or "")
+            if not video_url and video_id:
+                video_url = f"https://www.dailymotion.com/video/{video_id}"
+            title = str(row.get("title") or "").strip()
+            if not video_url or not title:
+                continue
+            created_time = row.get("created_time")
+            published_at = None
+            if created_time is not None:
+                created_timestamp = float(created_time)
+                created_times.append(created_timestamp)
+                published_at = datetime.fromtimestamp(created_timestamp, UTC).isoformat()
+            duration = row.get("duration")
+            items.append(
+                DiscoveredItem(
+                    source_url=normalize_url(video_url),
+                    title=title,
+                    description=_plain_text(row.get("description")),
+                    thumbnail_url=str(row.get("thumbnail_url") or ""),
+                    duration_sec=float(duration) if duration is not None else None,
+                    published_at=published_at,
+                )
+            )
+        if not paginate_to_watermark or not payload.get("has_more"):
+            break
+        if watermark is None or not created_times or min(created_times) <= watermark:
+            break
+    return items
+
+
 def fetch_ytdlp_playlist(url: str) -> list[DiscoveredItem]:
     settings = get_settings()
     command = [
@@ -215,6 +310,9 @@ def fetch_source_items(source: dict[str, Any]) -> list[DiscoveredItem]:
     url = str(source["url"])
     if source_type == "ytdlp_playlist":
         return fetch_ytdlp_playlist(url)
+    if source_type == "dailymotion_api":
+        since = str(source.get("last_fetched_at") or "") or None
+        return fetch_dailymotion_api(url, since=since)
     if source_type == "youtube_rss":
         return fetch_youtube_rss(url)
     return fetch_generic_rss(url)
@@ -224,7 +322,18 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
     if urlsplit(item.source_url).scheme not in {"http", "https"}:
         return False
     text = f"{item.title} {item.description}".casefold()
-    if "full stream" in text or "livestream" in text or re.search(r"\b(?:podcast|live)\b", text):
+    strong_noise_pattern = re.compile(
+        r"courses2day|\bfull\s+(?:movie|series|drama)\b|\bshort\s+drama\b"
+        r"|\bcomplete\s+series\b|\bofficial\s+trailer\b|\b(?:podcast|live)\b"
+    )
+    title_noise_pattern = re.compile(r"\bgameplay\b|\btrailer\b")
+    title_text = item.title.casefold()
+    if (
+        "full stream" in text
+        or "livestream" in text
+        or strong_noise_pattern.search(text)
+        or title_noise_pattern.search(title_text)
+    ):
         return False
     return item.duration_sec is None or 30 <= item.duration_sec <= 900
 
@@ -250,8 +359,16 @@ def score_candidates(items: list[DiscoveredItem]) -> list[tuple[int, str]]:
         return [_mock_score(item) for item in items]
 
     prompt = (
-        "你是海外好物选品编辑。请给每个候选视频打 1-10 分并给出一句话理由,"
-        "重点评估产品功能是否直观、视觉演示是否丰富、是否有国内种草/带货转化潜质。"
+        "你是服务国内短视频用户的海外新奇产品选品编辑。请给每个候选视频打 1-10 分并给出一句话理由。"
+        "最高优先级评估,标题和简介体现的产品是否具备做成前 3 秒视觉钩子的潜力,产品在国内短视频/电商中是否少见,"
+        "创新点是否不靠讲解就能看懂,是否有强烈前后反差,是否能落到租房、小户型、办公室、通勤、"
+        "宿舍、养猫、健身、露营、带娃等国内高频生活场景。"
+        "严格降分,普通手机电脑耳机评测、常见厨房小工具、常规露营用品、手办玩具、课程广告、"
+        "游戏/影视/新闻/剧情内容、大型工业设备、只有概念没有真实演示、无产品演示的普通开箱。"
+        "候选可以是多产品合集,合集本身不是缺点,系统后续会自动切镜二创;此时按其中最精彩的 1-3 个"
+        "产品片段评估素材价值,高密度且能围绕同一主题剪出清楚主线的合集可以加分。"
+        "只有国内罕见、创新性明确、视觉钩子强到能直接写成具体中文封面标题的候选才能给 8-10 分,"
+        "7 分仅用于勉强可观察项,常见产品或毫无产品演示的内容最多 6 分。"
         '只返回 JSON:{"scores":[{"index":0,"score":8,"reason":"..."}]}。\n'
         + json.dumps(prompt_payload, ensure_ascii=False)
     )
@@ -285,7 +402,7 @@ def process_source(source: dict[str, Any]) -> dict[str, int]:
     try:
         items = fetch_source_items(source)
     except Exception as exc:
-        update_watch_source_fetch(int(source["id"]), str(exc))
+        update_watch_source_fetch(int(source["id"]), str(exc), touch=False)
         raise
     update_watch_source_fetch(int(source["id"]))
     stats["fetched"] = len(items)

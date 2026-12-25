@@ -48,10 +48,11 @@ ws-scrcpy 本身没有认证；默认只绑定 `127.0.0.1:8001`，不要把未�
 LLM_PROVIDER=openai_compat
 LLM_BASE_URL=http://new-api:3000/v1
 LLM_API_KEY=<ClipForge 独立限额 Token>
-LLM_MODEL=qwen-vl-plus
+LLM_MODEL=codex/gpt-6.1-sol
+LLM_TEXT_MODEL=codex/gpt-6.1-sol
 ```
 
-临时使用 `https://api.aipilot.wiki/v1` 联调时，`.env.example` 默认选用该网关已验证支持图片输入的 `devin/claude-opus-5-6-fast`，文本模型拆分为 `devin/claude-fable-5-2-fast`。
+临时使用 `https://api.aipilot.wiki/v1` 联调时，`.env.example` 默认选用该网关已验证支持图片输入和 JSON 输出的 `codex/gpt-6.1-sol`。如需更换模型，只改 `.env` 的 `LLM_MODEL` / `LLM_VISION_MODEL` / `LLM_TEXT_MODEL` 后重启 Compose，不需要改代码。
 
 云端验收和无 Key 本地开发使用：
 
@@ -94,6 +95,8 @@ PHONE_SCREEN_URL=http://127.0.0.1:8001
 USB 设备可在 `docker-compose.yml` 中按服务器实际情况补充 `/dev/bus/usb` 设备挂载；无线 ADB 不需要 USB 挂载。
 
 ## 自动发现与发布安全开关
+
+推荐源默认使用 Dailymotion 公开 API 订阅 TechPulse、TechZone、TechJoint、Innovate Tech Hub 等海外新发明/黑科技频道，并叠加实时新品搜索作为持续补充，在服务器仅配置 `INGEST_PROXY` 时即可抓取和下载；YouTube 源仍可手动添加，但当前 YouTube 风控通常还需要 `YTDLP_COOKIES_PATH` 与可用 JavaScript runtime。
 
 ```env
 DISCOVER_AUTO_ENQUEUE=false  # true 后高分候选自动制作,仍受 DAILY_AUTO_JOB_LIMIT 限制

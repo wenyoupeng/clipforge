@@ -214,3 +214,16 @@ def test_healing_hard_budget_error_is_not_swallowed(isolated_settings) -> None:
 
     with pytest.raises(LLMBudgetExceeded):
         agent.heal(max_rounds=1)
+
+
+def test_heal_agent_runs_heuristic_after_incomplete_llm_round(monkeypatch) -> None:
+    job_id = create_job("upload", "dummy.mp4", "LLM 兜底测试")
+    shots = make_shots(count=3, duration=3.0)
+    storyboard = make_storyboard(shot_ids=["S01"], audio_duration=5.0)
+    agent = HealingAgent(job_id, storyboard, shots, fake_regenerate)
+    monkeypatch.setattr(agent, "_run_llm_round", lambda _round_num, _report: True)
+
+    report = agent.heal(max_rounds=1)
+
+    assert report.green is True
+    assert storyboard.lines[0].shot_ids == ["S01", "S02"]

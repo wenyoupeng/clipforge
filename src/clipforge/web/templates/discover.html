@@ -40,7 +40,7 @@
 
   <section class="card">
     <h2>推荐源一键导入</h2>
-    <p class="muted">内置海外科技新品/黑科技频道 RSS。标准 YouTube 频道 RSS 模板：<code>https://www.youtube.com/feeds/videos.xml?channel_id=频道ID</code>；播放列表也可用 yt-dlp 播放列表类型。</p>
+    <p class="muted">内置可直接下载的 Dailymotion 海外新发明/黑科技频道源；如有 YouTube Cookie，也可手动添加标准频道 RSS：<code>https://www.youtube.com/feeds/videos.xml?channel_id=频道ID</code>。</p>
     {% for preset in recommended_sources %}
     <div class="preset"><strong>{{ preset.name }}</strong> <span class="badge">{{ preset.category_tag }}</span><br><small class="muted">{{ preset.url }}</small></div>
     {% endfor %}
@@ -52,6 +52,7 @@
     <form method="post" action="/discover/sources">
       <input name="name" placeholder="名称" required>
       <select name="source_type">
+        <option value="dailymotion_api">Dailymotion API</option>
         <option value="youtube_rss">YouTube RSS</option>
         <option value="ytdlp_playlist">yt-dlp 播放列表</option>
         <option value="rss">通用 RSS</option>
@@ -81,6 +82,7 @@
               <form method="post" action="/discover/sources/{{ source.id }}/edit">
                 <input name="name" value="{{ source.name }}" required>
                 <select name="source_type">
+                  <option value="dailymotion_api" {% if source.source_type == 'dailymotion_api' %}selected{% endif %}>Dailymotion API</option>
                   <option value="youtube_rss" {% if source.source_type == 'youtube_rss' %}selected{% endif %}>YouTube RSS</option>
                   <option value="ytdlp_playlist" {% if source.source_type == 'ytdlp_playlist' %}selected{% endif %}>yt-dlp 播放列表</option>
                   <option value="rss" {% if source.source_type == 'rss' %}selected{% endif %}>通用 RSS</option>

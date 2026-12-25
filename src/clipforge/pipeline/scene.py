@@ -1,3 +1,4 @@
+import math
 import shutil
 from pathlib import Path
 
@@ -39,6 +40,34 @@ def build_shot_ranges(video_path: Path) -> list[tuple[float, float]]:
             fallback.append((start, end))
         start = end
     return fallback
+
+
+def cap_shot_ranges(ranges: list[tuple[float, float]], max_count: int) -> list[tuple[float, float]]:
+    if max_count < 2:
+        return ranges[:1]
+    if len(ranges) <= max_count:
+        return ranges
+    if max_count == 2:
+        return [ranges[0], ranges[-1]]
+
+    pair_count = max(1, max_count // 2)
+    max_start = len(ranges) - 2
+    if pair_count == 1:
+        starts = [0]
+    else:
+        starts = [math.floor(index * max_start / (pair_count - 1)) for index in range(pair_count)]
+
+    selected_indices: set[int] = set()
+    for start in starts:
+        selected_indices.update((start, start + 1))
+
+    if max_count % 2 == 1:
+        for index in range(len(ranges) - 1, -1, -1):
+            if index not in selected_indices:
+                selected_indices.add(index)
+                break
+
+    return [ranges[index] for index in sorted(selected_indices)[:max_count]]
 
 
 def _extract_frame(video_path: Path, at: float, target: Path) -> None:
@@ -126,7 +155,12 @@ def _make_sheets(job_dir: Path, shots: list[Shot]) -> None:
 def generate_scene_assets(job_id: str) -> list[Shot]:
     job_dir = get_settings().jobs_dir / job_id
     video_path = job_dir / "raw.mp4"
-    ranges = build_shot_ranges(video_path)
+    for generated_dir in ("frames", "thumbs", "previews", "sheets"):
+        target = job_dir / generated_dir
+        if target.exists():
+            shutil.rmtree(target)
+    settings = get_settings()
+    ranges = cap_shot_ranges(build_shot_ranges(video_path), settings.max_scene_shots)
     shots: list[Shot] = []
 
     for index, (start, end) in enumerate(ranges, start=1):

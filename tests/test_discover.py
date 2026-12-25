@@ -1,9 +1,13 @@
+from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 
 from clipforge.db import (
     create_job,
     create_watch_source,
     get_job,
+    get_watch_source,
     list_candidates,
     list_watch_sources,
 )
@@ -59,6 +63,28 @@ def test_deterministic_filters_duration_and_blacklist() -> None:
         passes_deterministic_filters(item("https://example.com/a", title="livestream recap"))
         is False
     )
+    assert (
+        passes_deterministic_filters(item("https://example.com/a", title="GTA 6 gameplay")) is False
+    )
+    assert (
+        passes_deterministic_filters(
+            item("https://example.com/a", title="[COURSES2DAY.ORG] Mastering Ads")
+        )
+        is False
+    )
+    assert (
+        passes_deterministic_filters(item("https://example.com/a", title="Full Drama English"))
+        is False
+    )
+    gameplay_demo = item("https://example.com/a", title="handheld gaming accessory review")
+    gameplay_demo.description = "Includes gameplay footage demonstrating latency and controls."
+    assert passes_deterministic_filters(gameplay_demo) is True
+    podcast = item("https://example.com/a", title="weekly tech talk")
+    podcast.description = "A podcast episode about the industry."
+    assert passes_deterministic_filters(podcast) is False
+    trailer = item("https://example.com/a", title="new season preview")
+    trailer.description = "Watch the official trailer now."
+    assert passes_deterministic_filters(trailer) is False
 
 
 def test_process_source_dedupes_scores_and_enqueues_with_daily_cap(
@@ -147,6 +173,128 @@ def test_created_job_remains_compatible_with_manual_pipeline() -> None:
     job = get_job(job_id)
     assert job is not None
     assert job["status"] == "QUEUED"
+
+
+def test_dailymotion_api_items_are_parsed(monkeypatch, isolated_settings) -> None:
+    isolated_settings.ingest_proxy = "http://squid:3128"
+    calls: list[dict[str, object]] = []
+
+    class Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {
+                "list": [
+                    {
+                        "id": "xc83czu",
+                        "title": "Powerhino Rechargeable Outdoor Gas Water Heater",
+                        "description": "Portable heater<br />for camping",
+                        "url": "https://www.dailymotion.com/video/xc83czu",
+                        "duration": 39,
+                        "thumbnail_url": "https://img.example.com/thumb.jpg",
+                        "created_time": 1798153440,
+                    }
+                ]
+            }
+
+    def fake_get(url: str, **kwargs: object) -> Response:
+        calls.append({"url": url, **kwargs})
+        return Response()
+
+    monkeypatch.setattr("clipforge.pipeline.discover.httpx.get", fake_get)
+    from clipforge.pipeline.discover import fetch_dailymotion_api
+
+    items = fetch_dailymotion_api("https://api.dailymotion.com/videos?search=gadget")
+
+    assert len(items) == 1
+    assert items[0].source_url == "https://www.dailymotion.com/video/xc83czu"
+    assert items[0].duration_sec == 39
+    assert items[0].description == "Portable heater\nfor camping"
+    assert items[0].published_at is not None
+    assert calls[0]["proxy"] == "http://squid:3128"
+    assert calls[0]["trust_env"] is False
+
+
+def test_dailymotion_api_paginates_recent_results_to_watermark(
+    monkeypatch, isolated_settings
+) -> None:
+    isolated_settings.ingest_proxy = None
+    pages = {
+        1: {
+            "has_more": True,
+            "list": [
+                {"id": "new1", "title": "New 1", "created_time": 2000},
+                {"id": "new2", "title": "New 2", "created_time": 1600},
+            ],
+        },
+        2: {
+            "has_more": True,
+            "list": [
+                {"id": "overlap", "title": "Overlap", "created_time": 1500},
+                {"id": "old", "title": "Old", "created_time": 800},
+            ],
+        },
+    }
+    requested_pages: list[int] = []
+
+    class Response:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self.payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self.payload
+
+    def fake_get(url: str, **kwargs: object) -> Response:
+        page = int(parse_qs(urlsplit(url).query)["page"][0])
+        requested_pages.append(page)
+        return Response(pages[page])
+
+    monkeypatch.setattr("clipforge.pipeline.discover.httpx.get", fake_get)
+    from clipforge.pipeline.discover import fetch_dailymotion_api
+
+    since = datetime.fromtimestamp(1500, UTC).isoformat()
+    items = fetch_dailymotion_api(
+        "https://api.dailymotion.com/videos?search=gadget&sort=recent&limit=15", since=since
+    )
+
+    assert requested_pages == [1, 2]
+    assert [item.source_url.rsplit("/", 1)[-1] for item in items] == [
+        "new1",
+        "new2",
+        "overlap",
+        "old",
+    ]
+
+
+def test_dailymotion_api_respects_configured_initial_page(monkeypatch, isolated_settings) -> None:
+    isolated_settings.ingest_proxy = None
+    requested_pages: list[int] = []
+
+    class Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {
+                "has_more": True,
+                "list": [{"id": "page2item", "title": "Page 2 item", "created_time": 2000}],
+            }
+
+    def fake_get(url: str, **kwargs: object) -> Response:
+        requested_pages.append(int(parse_qs(urlsplit(url).query)["page"][0]))
+        return Response()
+
+    monkeypatch.setattr("clipforge.pipeline.discover.httpx.get", fake_get)
+    from clipforge.pipeline.discover import fetch_dailymotion_api
+
+    items = fetch_dailymotion_api("https://api.dailymotion.com/videos?search=gadget&page=2")
+
+    assert requested_pages == [2]
+    assert len(items) == 1
 
 
 def test_ytdlp_playlist_flat_json_is_parsed(monkeypatch, isolated_settings) -> None:
@@ -278,6 +426,78 @@ def test_fetch_ytdlp_command_uses_option_separator(monkeypatch) -> None:
     assert commands[0][-2:] == ["--", "--help"]
 
 
+def test_failed_source_fetch_does_not_advance_watermark(monkeypatch) -> None:
+    source_id = create_watch_source(
+        "DM", "dailymotion_api", "https://api.dailymotion.com/videos?sort=recent"
+    )
+
+    def fail_fetch(source: dict[str, object]) -> list[DiscoveredItem]:
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr("clipforge.pipeline.discover.fetch_source_items", fail_fetch)
+    source = get_watch_source(source_id)
+    assert source is not None
+    with pytest.raises(RuntimeError, match="network down"):
+        process_source(source)
+
+    updated = get_watch_source(source_id)
+    assert updated is not None
+    assert updated["last_fetched_at"] is None
+    assert updated["last_error"] == "network down"
+
+
+def test_watch_sources_migration_preserves_rows_and_accepts_dailymotion(tmp_path) -> None:
+    from clipforge.db import connect, migrate_watch_sources_table
+
+    db_path = tmp_path / "legacy.db"
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE watch_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss')),
+                url TEXT NOT NULL,
+                category_tag TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_fetched_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO watch_sources (name, source_type, url, category_tag, enabled, created_at)
+            VALUES ('旧源', 'youtube_rss', 'https://example.com/feed', '科技', 1, 'now')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO watch_sources (name, source_type, url, category_tag, enabled, created_at)
+            VALUES ('已删源', 'rss', 'https://example.com/deleted', '科技', 1, 'now')
+            """
+        )
+        conn.execute("DELETE FROM watch_sources WHERE name = '已删源'")
+
+    with connect(db_path) as conn:
+        migrate_watch_sources_table(conn)
+        conn.execute(
+            """
+            INSERT INTO watch_sources (name, source_type, url, category_tag, enabled, created_at)
+            VALUES ('新源', 'dailymotion_api', 'https://api.dailymotion.com/videos', '科技', 1, 'now')
+            """
+        )
+        rows = conn.execute(
+            "SELECT id, name, source_type FROM watch_sources ORDER BY id"
+        ).fetchall()
+
+    assert [(row["id"], row["name"], row["source_type"]) for row in rows] == [
+        (1, "旧源", "youtube_rss"),
+        (3, "新源", "dailymotion_api"),
+    ]
+
+
 def test_recommended_sources_import_is_idempotent() -> None:
     from clipforge.pipeline.discover import RECOMMENDED_SOURCES, import_recommended_sources
 
@@ -285,7 +505,7 @@ def test_recommended_sources_import_is_idempotent() -> None:
     assert import_recommended_sources() == 0
     sources = list_watch_sources()
     assert len(sources) == len(RECOMMENDED_SOURCES)
-    assert all(source["source_type"] == "youtube_rss" for source in sources)
+    assert {source["source_type"] for source in sources} == {"dailymotion_api"}
 
 
 def test_source_connectivity_records_success_without_enqueue(monkeypatch) -> None:

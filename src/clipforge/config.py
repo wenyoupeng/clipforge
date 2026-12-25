@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
     max_video_seconds: float = 900.0
+    max_scene_shots: int = 48
     max_upload_mb: int = 1024
 
     discover_auto_enqueue: bool = False
