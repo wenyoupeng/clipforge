@@ -59,13 +59,29 @@ if ! adb connect "${wireless_serial}" | grep -Eq 'connected|already connected'; 
   exit 1
 fi
 
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+adb_keys_dir="${CLIPFORGE_ADB_KEYS_DIR:-${project_root}/data/adb-keys}"
+if ! mkdir -p "${adb_keys_dir}" 2>/dev/null; then
+  sudo mkdir -p "${adb_keys_dir}"
+fi
+if [ ! -w "${adb_keys_dir}" ]; then
+  sudo chown -R "$(id -u):$(id -g)" "${adb_keys_dir}"
+fi
+if [ -f "${HOME}/.android/adbkey" ]; then
+  cp "${HOME}/.android/adbkey" "${adb_keys_dir}/"
+  if [ -f "${HOME}/.android/adbkey.pub" ]; then
+    cp "${HOME}/.android/adbkey.pub" "${adb_keys_dir}/"
+  fi
+  chmod 600 "${adb_keys_dir}/adbkey"
+fi
+
 cat <<EOF
 
 无线 ADB 已就绪。把下面配置复制到 /opt/apps/clipforge/.env:
 
 PUBLISHER_TYPE=adb
 ADB_SERIAL=${wireless_serial}
-ADB_KEYS_DIR=${HOME}/.android
+ADB_KEYS_DIR=${adb_keys_dir}
 PHONE_SCREEN_URL=http://127.0.0.1:8001
 
 然后重启服务:
