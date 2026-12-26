@@ -21,10 +21,12 @@ services:
       - "127.0.0.1:8001:8000"
     environment:
       ADB_SERIAL: ${ADB_SERIAL:-}
+      # 首次只能通过宿主机端口创建管理员;登录启用后该开关不再决定是否可操作
+      WS_SCRCPY_ALLOW_REMOTE_ADMIN: ${WS_SCRCPY_ALLOW_REMOTE_ADMIN:-1}
     volumes:
       - ./data/ws-scrcpy-web:/data
       - ./scripts/ws_scrcpy_web_start.sh:/opt/clipforge/ws_scrcpy_web_start.sh:ro
-      - ${ADB_KEYS_DIR:-./data/adb-keys}:/data/home/.android
+      - ${ADB_KEYS_DIR:-./data/adb-keys}:/opt/clipforge/adb-keys:ro
     # 无线 ADB 模式:启动器持续补连 ADB_SERIAL;不挂载 /dev/bus/usb,不与主容器争抢 USB
     command: ["/bin/sh", "/opt/clipforge/ws_scrcpy_web_start.sh"]
     restart: unless-stopped

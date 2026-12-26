@@ -61,9 +61,17 @@ fi
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 adb_keys_dir="${CLIPFORGE_ADB_KEYS_DIR:-${project_root}/data/adb-keys}"
-mkdir -p "${adb_keys_dir}"
+if ! mkdir -p "${adb_keys_dir}" 2>/dev/null; then
+  sudo mkdir -p "${adb_keys_dir}"
+fi
+if [ ! -w "${adb_keys_dir}" ]; then
+  sudo chown -R "$(id -u):$(id -g)" "${adb_keys_dir}"
+fi
 if [ -f "${HOME}/.android/adbkey" ]; then
-  cp "${HOME}/.android/adbkey" "${HOME}/.android/adbkey.pub" "${adb_keys_dir}/"
+  cp "${HOME}/.android/adbkey" "${adb_keys_dir}/"
+  if [ -f "${HOME}/.android/adbkey.pub" ]; then
+    cp "${HOME}/.android/adbkey.pub" "${adb_keys_dir}/"
+  fi
   chmod 600 "${adb_keys_dir}/adbkey"
 fi
 
