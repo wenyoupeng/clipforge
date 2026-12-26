@@ -2,6 +2,7 @@ import time
 from typing import Any
 
 from clipforge.publish.base import PublishPayload, UiDevice, caption_with_hashtags
+from clipforge.publish.device import ElementNotFoundError
 from clipforge.publish.platforms.common import (
     PopupFactory,
     ProgressCallback,
@@ -28,7 +29,7 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "next_editor": {"text": "下一步", "_timeout": 3.0, "_optional": True, "_delay_before": 2.0},
     "caption_input": {"className": "android.widget.EditText"},
     "save_draft": {
-        "textContains": "草稿",
+        "text": "存草稿",
         "_restart_package": PACKAGE,
         "_delay_before": 2.0,
         "_timeout": 5.0,
@@ -42,7 +43,10 @@ def ensure_douyin_logged_in(device: UiDevice) -> None:
     if device.text_exists("登录后即可拍摄视频", timeout=1.5):
         raise RuntimeError("抖音未登录,请先在手机实时屏幕中登录账号后重试")
     if device.text_exists("继续编辑作品吗", timeout=0.8):
-        device.tap_normalized(0.78, 0.313)
+        try:
+            device.click({"text": "存草稿"}, timeout=1.5)
+        except ElementNotFoundError:
+            device.tap_normalized(0.32, 0.463)
         time.sleep(1.0)
 
 

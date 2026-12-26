@@ -237,6 +237,91 @@ def test_adb_device_shell_sequences_cover_media_refresh_and_cleanup(monkeypatch)
     assert "+3" in find_call
 
 
+def test_push_media_refreshes_timestamp_and_requires_target_to_be_newest(
+    monkeypatch, tmp_path
+) -> None:
+    device = ADBDevice("serial-1")
+    calls: list[list[str]] = []
+    source = tmp_path / "video.mp4"
+    source.write_bytes(b"video")
+
+    def fake_adb(args: list[str], timeout: int = 30) -> str:
+        calls.append(args)
+        if "query" in args:
+            uri = args[args.index("--uri") + 1]
+            if "/video/" in uri:
+                return (
+                    "Row: 0 _display_name=clipforge_job.mp4, date_added=20, date_modified=200\n"
+                    "Row: 1 _display_name=old.mp4, date_added=1, date_modified=100\n"
+                )
+            return "Row: 0 _display_name=photo.jpg, date_added=2, date_modified=150\n"
+        return "ok"
+
+    monkeypatch.setattr(device, "adb", fake_adb)
+    monkeypatch.setattr("clipforge.publish.device.time.sleep", lambda _seconds: None)
+
+    remote_path = device.push_media(source, "clipforge_job.mp4")
+
+    assert remote_path == "/sdcard/DCIM/Camera/clipforge_job.mp4"
+    push_index = calls.index(["push", str(source), remote_path])
+    touch_index = calls.index(["shell", "touch", remote_path])
+    assert push_index < touch_index
+    assert any("content://media/external/images/media" in args for args in calls)
+
+
+def test_push_media_fails_closed_when_newer_media_exists(monkeypatch) -> None:
+    device = ADBDevice("serial-1")
+
+    def fake_adb(args: list[str], timeout: int = 30) -> str:
+        if "query" not in args:
+            return "ok"
+        uri = args[args.index("--uri") + 1]
+        if "/video/" in uri:
+            return "Row: 0 _display_name=clipforge_job.mp4, date_added=20, date_modified=100\n"
+        return "Row: 0 _display_name=photo.jpg, date_added=30, date_modified=200\n"
+
+    monkeypatch.setattr(device, "adb", fake_adb)
+
+    with pytest.raises(RuntimeError, match="避免选错素材"):
+        device.wait_until_latest_media("clipforge_job.mp4", timeout=0)
+
+
+def test_input_text_uses_named_paste_keyevent(monkeypatch) -> None:
+    device = ADBDevice("serial-1")
+
+    class Element:
+        def wait(self, timeout: float) -> bool:
+            return True
+
+        def click(self) -> None:
+            return None
+
+        def clear_text(self) -> None:
+            return None
+
+    class U2:
+        def __init__(self) -> None:
+            self.clipboard: list[str] = []
+            self.keyevents: list[str] = []
+
+        def __call__(self, **kwargs: Any) -> Element:
+            return Element()
+
+        def set_clipboard(self, text: str) -> None:
+            self.clipboard.append(text)
+
+        def keyevent(self, key: str) -> None:
+            self.keyevents.append(key)
+
+    u2 = U2()
+    monkeypatch.setattr(device, "_u2", lambda: u2)
+
+    device.input_text({"className": "android.widget.EditText"}, "中文文案")
+
+    assert u2.clipboard == ["中文文案"]
+    assert u2.keyevents == ["KEYCODE_PASTE"]
+
+
 def test_platform_flows_use_uiautomator_text_entry() -> None:
     job_id = make_rendered_job()
     payload = payload_for(job_id)
@@ -246,7 +331,7 @@ def test_platform_flows_use_uiautomator_text_entry() -> None:
     assert douyin_device.inputs
     assert "测试文案" in douyin_device.inputs[0][1]
     assert "#测试" in douyin_device.inputs[0][1]
-    assert douyin_device.clicks[-1].get("textContains") == "草稿"
+    assert douyin_device.clicks[-1].get("text") == "存草稿"
 
     direct_payload = payload_for(job_id, mode="direct")
     kuaishou_device = FakeDevice()
@@ -281,7 +366,7 @@ def test_douyin_coordinate_fallbacks_use_visible_page_guards() -> None:
 
 def test_douyin_missing_draft_button_fails_before_rescue() -> None:
     job_id = make_rendered_job()
-    device = FakeDevice(fail_click_texts={"草稿"})
+    device = FakeDevice(fail_click_texts={"存草稿"})
 
     with pytest.raises(RuntimeError, match="草稿恢复入口未出现"):
         publish_douyin(payload_for(job_id), device)
@@ -304,7 +389,20 @@ def test_douyin_recovery_prompt_is_dismissed_before_publish() -> None:
     job_id = make_rendered_job()
     device = RecoveryDevice()
     publish_douyin(payload_for(job_id), device)
-    assert device.taps[0] == (0.78, 0.313)
+    assert device.clicks[0].get("text") == "存草稿"
+    assert not device.taps
+
+
+def test_douyin_stale_recovery_prompt_falls_back_to_save_draft_button() -> None:
+    class RecoveryDevice(FakeDevice):
+        def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+            return text == "继续编辑作品吗"
+
+    job_id = make_rendered_job()
+    device = RecoveryDevice(fail_click_texts={"存草稿"})
+    publish_douyin(payload_for(job_id), device)
+
+    assert device.taps[0] == (0.32, 0.463)
 
 
 def test_douyin_login_required_has_clear_error() -> None:
