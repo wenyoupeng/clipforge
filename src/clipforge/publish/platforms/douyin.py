@@ -1,3 +1,4 @@
+import time
 from typing import Any
 
 from clipforge.publish.base import PublishPayload, UiDevice, caption_with_hashtags
@@ -10,19 +11,39 @@ from clipforge.publish.platforms.common import (
 
 PACKAGE = "com.ss.android.ugc.aweme"
 SELECTORS: dict[str, dict[str, Any]] = {
-    "plus_tab": {"description": "拍摄\uff0c按钮"},
+    "plus_tab": {
+        "description": "拍摄\uff0c按钮",
+        "_timeout": 2.0,
+        "_fallback_tap": (0.5, 0.948),
+        "_fallback_requires": ("首页", "朋友", "消息", "我"),
+    },
     "album": {"text": "相册"},
-    "latest_video": {"resourceId": "com.ss.android.ugc.aweme:id/first_video"},
+    "latest_video": {
+        "resourceId": "com.ss.android.ugc.aweme:id/first_video",
+        "_timeout": 2.0,
+        "_fallback_tap": (0.166, 0.218),
+        "_fallback_requires": ("所有照片", "视频"),
+    },
     "next": {"text": "下一步"},
+    "next_editor": {"text": "下一步", "_timeout": 3.0, "_optional": True, "_delay_before": 2.0},
     "caption_input": {"className": "android.widget.EditText"},
-    "save_draft": {"text": "存草稿"},
-    "publish": {"text": "发布"},
+    "save_draft": {
+        "textContains": "草稿",
+        "_restart_package": PACKAGE,
+        "_delay_before": 2.0,
+        "_timeout": 5.0,
+        "_missing_error": "抖音草稿恢复入口未出现,已在发布确认页安全停止,请用手机实时屏幕人工接管",
+    },
+    "publish": {"text": "发作品"},
 }
 
 
 def ensure_douyin_logged_in(device: UiDevice) -> None:
     if device.text_exists("登录后即可拍摄视频", timeout=1.5):
         raise RuntimeError("抖音未登录,请先在手机实时屏幕中登录账号后重试")
+    if device.text_exists("继续编辑作品吗", timeout=0.8):
+        device.tap_normalized(0.78, 0.313)
+        time.sleep(1.0)
 
 
 def publish_douyin(
@@ -43,6 +64,7 @@ def publish_douyin(
             ("album", None),
             ("latest_video", None),
             ("next", None),
+            ("next_editor", None),
             ("caption_input", caption),
             (final_key, None),
         ],

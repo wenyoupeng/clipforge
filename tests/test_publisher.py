@@ -85,6 +85,7 @@ class FakeDevice:
     def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
         text = str(
             selector.get("text")
+            or selector.get("textContains")
             or selector.get("resourceId")
             or selector.get("description")
             or selector
@@ -217,9 +218,16 @@ def test_adb_device_shell_sequences_cover_media_refresh_and_cleanup(monkeypatch)
         return "ok"
 
     monkeypatch.setattr(device, "adb", fake_adb)
+    monkeypatch.setattr("clipforge.publish.device.time.sleep", lambda _seconds: None)
+    device.launch_app("com.example.app")
     device.refresh_media("/sdcard/DCIM/Camera/clipforge_x.mp4")
     device.cleanup_old_files(days=3)
 
+    launch_index = calls.index(
+        ["shell", "monkey", "-p", "com.example.app", "-c", "android.intent.category.LAUNCHER", "1"]
+    )
+    force_stop_index = calls.index(["shell", "am", "force-stop", "com.example.app"])
+    assert force_stop_index < launch_index
     refresh_commands = [
         args for args in calls if "scan_file" in args or "MEDIA_SCANNER_SCAN_FILE" in args
     ]
@@ -234,11 +242,11 @@ def test_platform_flows_use_uiautomator_text_entry() -> None:
     payload = payload_for(job_id)
     douyin_device = FakeDevice()
     publish_douyin(payload, douyin_device)
-    assert douyin_device.packages == ["com.ss.android.ugc.aweme"]
+    assert douyin_device.packages == ["com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme"]
     assert douyin_device.inputs
     assert "测试文案" in douyin_device.inputs[0][1]
     assert "#测试" in douyin_device.inputs[0][1]
-    assert douyin_device.clicks[-1].get("text") == "存草稿"
+    assert douyin_device.clicks[-1].get("textContains") == "草稿"
 
     direct_payload = payload_for(job_id, mode="direct")
     kuaishou_device = FakeDevice()
@@ -253,6 +261,50 @@ def test_platform_flows_use_uiautomator_text_entry() -> None:
     assert "测试封面标题" in input_texts
     assert any("测试正文" in text and "#测试" in text for text in input_texts)
     assert xhs_device.clicks[-1].get("text") == "存草稿"
+
+
+def test_douyin_coordinate_fallbacks_use_visible_page_guards() -> None:
+    class GuardedDevice(FakeDevice):
+        def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+            return text in {"首页", "朋友", "消息", "我", "所有照片", "视频"}
+
+    job_id = make_rendered_job()
+    device = GuardedDevice(
+        fail_click_texts={"拍摄\uff0c按钮", "com.ss.android.ugc.aweme:id/first_video"}
+    )
+    publish_douyin(payload_for(job_id), device)
+
+    assert device.taps == [(0.5, 0.948), (0.166, 0.218)]
+    next_clicks = [selector for selector in device.clicks if selector.get("text") == "下一步"]
+    assert len(next_clicks) == 2
+
+
+def test_douyin_missing_draft_button_fails_before_rescue() -> None:
+    job_id = make_rendered_job()
+    device = FakeDevice(fail_click_texts={"草稿"})
+
+    with pytest.raises(RuntimeError, match="草稿恢复入口未出现"):
+        publish_douyin(payload_for(job_id), device)
+    assert not device.screenshots
+
+
+def test_douyin_recovery_prompt_is_dismissed_before_publish() -> None:
+    class RecoveryDevice(FakeDevice):
+        def __init__(self) -> None:
+            super().__init__()
+            self.prompt_visible = True
+
+        def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+            return text == "继续编辑作品吗" and self.prompt_visible
+
+        def tap_normalized(self, x: float, y: float) -> None:
+            super().tap_normalized(x, y)
+            self.prompt_visible = False
+
+    job_id = make_rendered_job()
+    device = RecoveryDevice()
+    publish_douyin(payload_for(job_id), device)
+    assert device.taps[0] == (0.78, 0.313)
 
 
 def test_douyin_login_required_has_clear_error() -> None:

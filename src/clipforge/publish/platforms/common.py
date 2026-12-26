@@ -1,3 +1,4 @@
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -23,6 +24,7 @@ STEP_LABELS = {
     "album": "刷新相册",
     "latest_video": "选择刚推送的视频",
     "next": "进入编辑页",
+    "next_editor": "进入发布页",
     "caption_input": "填写文案",
     "title_input": "填写标题",
     "body_input": "填写正文",
@@ -30,6 +32,19 @@ STEP_LABELS = {
     "save_draft": "保存草稿",
     "publish": "确认发布",
 }
+
+
+def _try_fallback_tap(device: UiDevice, selector: dict[str, Any]) -> bool:
+    tap = selector.get("_fallback_tap")
+    if not isinstance(tap, list | tuple) or len(tap) != 2:
+        return False
+    required = selector.get("_fallback_requires", ())
+    if isinstance(required, str):
+        required = (required,)
+    if not all(device.text_exists(str(text), timeout=0.25) for text in required):
+        return False
+    device.tap_normalized(float(tap[0]), float(tap[1]))
+    return True
 
 
 def default_popup_factory(job_id: str, platform: str, device: UiDevice) -> PopupRescueAgent:
@@ -44,11 +59,25 @@ def click_with_rescue(
     progress_callback: ProgressCallback = None,
 ) -> None:
     selector = selectors[key]
+    timeout = float(selector.get("_timeout", 8.0))
+    restart_package = selector.get("_restart_package")
+    if restart_package:
+        device.launch_app(str(restart_package))
+    delay_before = float(selector.get("_delay_before", 0.0))
+    if delay_before > 0:
+        time.sleep(delay_before)
     while True:
         try:
-            device.click(selector)
+            device.click(selector, timeout=timeout)
             return
         except ElementNotFoundError as exc:
+            if selector.get("_optional"):
+                return
+            if _try_fallback_tap(device, selector):
+                return
+            missing_error = selector.get("_missing_error")
+            if missing_error:
+                raise RuntimeError(str(missing_error)) from exc
             if progress_callback is not None:
                 progress_callback("弹窗救火中")
             action = popup_agent.rescue(key, exc)

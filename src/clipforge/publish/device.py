@@ -1,5 +1,6 @@
 import re
 import shutil
+import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -188,6 +189,7 @@ class ADBDevice:
             )
 
     def launch_app(self, package: str) -> None:
+        self.adb(["shell", "am", "force-stop", package], timeout=10)
         self.adb(
             [
                 "shell",
@@ -200,6 +202,7 @@ class ADBDevice:
             ],
             timeout=20,
         )
+        time.sleep(2.0)
 
     def _u2(self) -> Any:
         try:
@@ -215,26 +218,38 @@ class ADBDevice:
     def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
         device = self._u2()
         element = device(**self._selector_kwargs(selector))
-        if not element.wait(timeout=timeout):
+        try:
+            exists = bool(element.wait(timeout=timeout))
+            if exists:
+                element.click()
+        except Exception as exc:
+            raise ElementNotFoundError(f"控件读取失败: {selector}") from exc
+        if not exists:
             raise ElementNotFoundError(f"控件不存在: {selector}")
-        element.click()
 
     def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
         device = self._u2()
         element = device(**self._selector_kwargs(selector))
-        if not element.wait(timeout=timeout):
+        try:
+            exists = bool(element.wait(timeout=timeout))
+        except Exception as exc:
+            raise ElementNotFoundError(f"输入框读取失败: {selector}") from exc
+        if not exists:
             raise ElementNotFoundError(f"输入框不存在: {selector}")
         element.click()
         element.clear_text()
-        device.set_fastinput_ime(True)
         try:
-            device.send_keys(text)
-        finally:
-            device.set_fastinput_ime(False)
+            device.set_clipboard(text)
+            device.keyevent(279)
+        except Exception as exc:
+            raise RuntimeError("剪贴板输入失败,请确认 uiautomator2 服务在线") from exc
 
     def text_exists(self, text: str, timeout: float = 1.0) -> bool:
         device = self._u2()
-        return bool(device(text=text).wait(timeout=timeout))
+        try:
+            return bool(device(text=text).wait(timeout=timeout))
+        except Exception:
+            return False
 
     def screen_size(self) -> tuple[int, int]:
         output = self.adb(["shell", "wm", "size"], timeout=10)
