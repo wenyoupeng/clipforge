@@ -15,17 +15,18 @@ services:
     restart: unless-stopped
 
   ws-scrcpy:
-    image: scavin/ws-scrcpy:latest
+    image: bilbospocketses/ws-scrcpy-web:beta
     profiles: ["phone"]
     ports:
       - "127.0.0.1:8001:8000"
     environment:
       ADB_SERIAL: ${ADB_SERIAL:-}
     volumes:
-      - ./scripts/ws_scrcpy_start.mjs:/opt/clipforge/ws_scrcpy_start.mjs:ro
-      - ${ADB_KEYS_DIR:-./data/adb-keys}:/root/.android
-    # 无线 ADB 模式:启动器用 execFile 风格连接并周期重连 ADB_SERIAL,不使用 shell,也不挂载 /dev/bus/usb
-    command: ["node", "/opt/clipforge/ws_scrcpy_start.mjs"]
+      - ./data/ws-scrcpy-web:/data
+      - ./scripts/ws_scrcpy_web_start.sh:/opt/clipforge/ws_scrcpy_web_start.sh:ro
+      - ${ADB_KEYS_DIR:-./data/adb-keys}:/data/home/.android
+    # 无线 ADB 模式:启动器持续补连 ADB_SERIAL;不挂载 /dev/bus/usb,不与主容器争抢 USB
+    command: ["/bin/sh", "/opt/clipforge/ws_scrcpy_web_start.sh"]
     restart: unless-stopped
 
 networks:

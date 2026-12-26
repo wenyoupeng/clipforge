@@ -83,7 +83,12 @@ class FakeDevice:
         self.packages.append(package)
 
     def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
-        text = str(selector.get("text") or selector.get("resourceId") or selector)
+        text = str(
+            selector.get("text")
+            or selector.get("resourceId")
+            or selector.get("description")
+            or selector
+        )
         if text in self.fail_click_texts and text not in self.failed_once:
             self.failed_once.add(text)
             raise ElementNotFoundError(f"missing {text}")
@@ -91,6 +96,9 @@ class FakeDevice:
 
     def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
         self.inputs.append((selector, text))
+
+    def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+        return False
 
     def tap_normalized(self, x: float, y: float) -> None:
         self.taps.append((x, y))
@@ -247,6 +255,16 @@ def test_platform_flows_use_uiautomator_text_entry() -> None:
     assert xhs_device.clicks[-1].get("text") == "存草稿"
 
 
+def test_douyin_login_required_has_clear_error() -> None:
+    class LoginDevice(FakeDevice):
+        def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+            return text == "登录后即可拍摄视频"
+
+    job_id = make_rendered_job()
+    with pytest.raises(RuntimeError, match="抖音未登录"):
+        publish_douyin(payload_for(job_id), LoginDevice())
+
+
 def test_xiaohongshu_cover_fallback_keeps_first_frame() -> None:
     job_id = make_rendered_job()
     device = FakeDevice(fail_click_texts={"编辑封面"})
@@ -270,7 +288,7 @@ class ScriptedPopup(PopupRescueAgent):
 
 def test_popup_rescue_closes_popup_within_two_rounds_and_retries() -> None:
     job_id = make_rendered_job()
-    device = FakeDevice(fail_click_texts={"com.ss.android.ugc.aweme:id/plus"})
+    device = FakeDevice(fail_click_texts={"拍摄\uff0c按钮"})
     actions = [
         PopupAction(action="UNKNOWN", reason="未识别"),
         PopupAction(action="CLOSE_POPUP", tap_x=0.92, tap_y=0.08, reason="关闭弹窗"),
@@ -282,7 +300,7 @@ def test_popup_rescue_closes_popup_within_two_rounds_and_retries() -> None:
     publish_douyin(payload_for(job_id), device, popup_factory=factory)
     assert device.taps == [(0.92, 0.08)]
     assert len(device.screenshots) == 2
-    assert device.clicks[0].get("description") == "底部加号"
+    assert device.clicks[0].get("description") == "拍摄\uff0c按钮"
     logs = list_agent_logs(job_id)
     popup_logs = [log for log in logs if log["agent_type"] == "popup"]
     assert len(popup_logs) == 2
@@ -292,7 +310,7 @@ def test_popup_rescue_closes_popup_within_two_rounds_and_retries() -> None:
 def test_popup_abort_risk_marks_publish_record_and_stops(monkeypatch) -> None:
     job_id = make_rendered_job()
     get_settings().publish_platforms = "douyin"
-    device = FakeDevice(fail_click_texts={"com.ss.android.ugc.aweme:id/plus"})
+    device = FakeDevice(fail_click_texts={"拍摄\uff0c按钮"})
 
     monkeypatch.setattr(
         "clipforge.publish.popup_agent.PopupRescueAgent.decide",
@@ -390,7 +408,7 @@ def test_adb_ui_failure_captures_publish_screenshot() -> None:
 
 def test_popup_rescue_budget_is_two_rounds_per_platform_publish() -> None:
     job_id = make_rendered_job()
-    device = FakeDevice(fail_click_texts={"com.ss.android.ugc.aweme:id/plus", "相册"})
+    device = FakeDevice(fail_click_texts={"拍摄\uff0c按钮", "相册"})
     actions = [
         PopupAction(action="UNKNOWN", reason="未识别"),
         PopupAction(action="CLOSE_POPUP", tap_x=0.9, tap_y=0.1, reason="关闭"),

@@ -232,6 +232,10 @@ class ADBDevice:
         finally:
             device.set_fastinput_ime(False)
 
+    def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+        device = self._u2()
+        return bool(device(text=text).wait(timeout=timeout))
+
     def screen_size(self) -> tuple[int, int]:
         output = self.adb(["shell", "wm", "size"], timeout=10)
         match = re.search(r"(\d+)x(\d+)", output)

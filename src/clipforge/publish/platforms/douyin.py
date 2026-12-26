@@ -10,7 +10,7 @@ from clipforge.publish.platforms.common import (
 
 PACKAGE = "com.ss.android.ugc.aweme"
 SELECTORS: dict[str, dict[str, Any]] = {
-    "plus_tab": {"resourceId": "com.ss.android.ugc.aweme:id/plus", "description": "底部加号"},
+    "plus_tab": {"description": "拍摄\uff0c按钮"},
     "album": {"text": "相册"},
     "latest_video": {"resourceId": "com.ss.android.ugc.aweme:id/first_video"},
     "next": {"text": "下一步"},
@@ -18,6 +18,11 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "save_draft": {"text": "存草稿"},
     "publish": {"text": "发布"},
 }
+
+
+def ensure_douyin_logged_in(device: UiDevice) -> None:
+    if device.text_exists("登录后即可拍摄视频", timeout=1.5):
+        raise RuntimeError("抖音未登录,请先在手机实时屏幕中登录账号后重试")
 
 
 def publish_douyin(
@@ -44,4 +49,5 @@ def publish_douyin(
         device,
         popup_factory,
         progress_callback,
+        preflight=ensure_douyin_logged_in,
     )

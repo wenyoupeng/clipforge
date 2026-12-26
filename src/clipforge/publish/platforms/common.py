@@ -15,6 +15,7 @@ class PopupRiskAbort(RuntimeError):
 
 PopupFactory = Callable[[str, str, UiDevice], PopupRescueAgent]
 ProgressCallback = Callable[[str], None] | None
+PreflightCallback = Callable[[UiDevice], None] | None
 
 
 STEP_LABELS = {
@@ -89,11 +90,14 @@ def publish_with_flow(
     device: UiDevice,
     popup_factory: PopupFactory = default_popup_factory,
     progress_callback: ProgressCallback = None,
+    preflight: PreflightCallback = None,
 ) -> None:
     popup_agent = popup_factory(payload.job_id, platform, device)
     if progress_callback is not None:
         progress_callback("打开 App")
     device.launch_app(package)
+    if preflight is not None:
+        preflight(device)
     for key, input_text in steps:
         if progress_callback is not None:
             progress_callback(STEP_LABELS.get(key, f"执行 {key}"))
