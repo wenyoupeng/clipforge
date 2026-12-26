@@ -36,7 +36,7 @@ compose 启动器会每 15 秒自动补连 `adb connect "$ADB_SERIAL"`；主容�
 PHONE_SCREEN_URL=http://127.0.0.1:8001
 ```
 
-ws-scrcpy-web 自带账号登录。首次启动后在本机打开 `http://127.0.0.1:8001` 创建首个管理员；不要把未启用登录的 8001 直接公开。若要公网接管，先在 `data/ws-scrcpy-web/config.json` 配置：
+ws-scrcpy-web 自带账号登录。首次创建管理员时在宿主机临时运行 `WS_SCRCPY_ALLOW_REMOTE_ADMIN=1 docker compose --profile phone up -d ws-scrcpy`，立即打开 `http://127.0.0.1:8001` 创建首个管理员，然后执行 `docker compose --profile phone up -d --force-recreate ws-scrcpy` 关闭这个未认证管理窗口。不要把未启用登录的 8001 直接公开。若要公网接管，先在 `data/ws-scrcpy-web/config.json` 配置：
 
 ```json
 {"allowedHosts":["phone.example.com"],"frameAncestors":["https://clip.example.com"]}

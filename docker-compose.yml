@@ -21,8 +21,8 @@ services:
       - "127.0.0.1:8001:8000"
     environment:
       ADB_SERIAL: ${ADB_SERIAL:-}
-      # 首次只能通过宿主机端口创建管理员;登录启用后该开关不再决定是否可操作
-      WS_SCRCPY_ALLOW_REMOTE_ADMIN: ${WS_SCRCPY_ALLOW_REMOTE_ADMIN:-1}
+      # 仅在首次创建管理员时由操作者显式设为 1;默认关闭,避免未认证远程管理
+      WS_SCRCPY_ALLOW_REMOTE_ADMIN: ${WS_SCRCPY_ALLOW_REMOTE_ADMIN:-}
     volumes:
       - ./data/ws-scrcpy-web:/data
       - ./scripts/ws_scrcpy_web_start.sh:/opt/clipforge/ws_scrcpy_web_start.sh:ro
