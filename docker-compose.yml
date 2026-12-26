@@ -25,10 +25,11 @@ services:
       WS_SCRCPY_ALLOW_REMOTE_ADMIN: ${WS_SCRCPY_ALLOW_REMOTE_ADMIN:-}
     volumes:
       - ./data/ws-scrcpy-web:/data
+      - ./scripts/ws_scrcpy_web_entry.sh:/opt/clipforge/ws_scrcpy_web_entry.sh:ro
       - ./scripts/ws_scrcpy_web_start.sh:/opt/clipforge/ws_scrcpy_web_start.sh:ro
       - ${ADB_KEYS_DIR:-./data/adb-keys}:/opt/clipforge/adb-keys:ro
-    # 无线 ADB 模式:启动器持续补连 ADB_SERIAL;不挂载 /dev/bus/usb,不与主容器争抢 USB
-    command: ["/bin/sh", "/opt/clipforge/ws_scrcpy_web_start.sh"]
+    # root 入口先复制共享 ADB 授权,再交给镜像入口降权;无线模式不挂载 /dev/bus/usb
+    entrypoint: ["/usr/local/bin/tini", "-g", "--", "/bin/sh", "/opt/clipforge/ws_scrcpy_web_entry.sh"]
     restart: unless-stopped
 
 networks:
