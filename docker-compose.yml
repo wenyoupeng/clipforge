@@ -30,6 +30,16 @@ services:
       - ${ADB_KEYS_DIR:-./data/adb-keys}:/opt/clipforge/adb-keys:ro
     # root 入口先复制共享 ADB 授权,再交给镜像入口降权;无线模式不挂载 /dev/bus/usb
     entrypoint: ["/usr/local/bin/tini", "-g", "--", "/bin/sh", "/opt/clipforge/ws_scrcpy_web_entry.sh"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - "-e"
+        - "fetch('http://127.0.0.1:8000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
 
 networks:
