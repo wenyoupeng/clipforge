@@ -1,5 +1,6 @@
 import re
 import shutil
+import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -122,8 +123,48 @@ class ADBDevice:
         remote_path = f"/sdcard/DCIM/Camera/{remote_name}"
         self.adb(["shell", "mkdir", "-p", "/sdcard/DCIM/Camera"], timeout=10)
         self.adb(["push", str(local_path), remote_path], timeout=300)
+        self.adb(["shell", "touch", remote_path], timeout=10)
         self.refresh_media(remote_path)
+        self.wait_until_latest_media(remote_name)
         return remote_path
+
+    def _media_rows(self, media_type: str) -> list[str]:
+        output = self.adb(
+            [
+                "shell",
+                "content",
+                "query",
+                "--uri",
+                f"content://media/external/{media_type}/media",
+                "--projection",
+                "_display_name:date_added:date_modified",
+            ],
+            timeout=30,
+        )
+        return [line for line in output.splitlines() if line.startswith("Row:")]
+
+    def wait_until_latest_media(self, remote_name: str, timeout: float = 8.0) -> None:
+        deadline = time.monotonic() + timeout
+        while True:
+            target_times: list[int] = []
+            other_times: list[int] = []
+            for media_type in ("video", "images"):
+                for line in self._media_rows(media_type):
+                    match = re.search(r"date_modified=(\d+)", line)
+                    if match is None:
+                        continue
+                    modified = int(match.group(1))
+                    if f"_display_name={remote_name}" in line:
+                        target_times.append(modified)
+                    else:
+                        other_times.append(modified)
+            if target_times and max(target_times) > max(other_times, default=-1):
+                return
+            if time.monotonic() >= deadline:
+                if not target_times:
+                    raise RuntimeError(f"媒体库未索引刚推送的视频: {remote_name}")
+                raise RuntimeError("媒体库中存在更新的媒体,已停止发布以避免选错素材")
+            time.sleep(0.5)
 
     def refresh_media(self, remote_path: str) -> None:
         commands = [
@@ -188,6 +229,7 @@ class ADBDevice:
             )
 
     def launch_app(self, package: str) -> None:
+        self.adb(["shell", "am", "force-stop", package], timeout=10)
         self.adb(
             [
                 "shell",
@@ -200,6 +242,7 @@ class ADBDevice:
             ],
             timeout=20,
         )
+        time.sleep(2.0)
 
     def _u2(self) -> Any:
         try:
@@ -215,22 +258,38 @@ class ADBDevice:
     def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
         device = self._u2()
         element = device(**self._selector_kwargs(selector))
-        if not element.wait(timeout=timeout):
+        try:
+            exists = bool(element.wait(timeout=timeout))
+            if exists:
+                element.click()
+        except Exception as exc:
+            raise ElementNotFoundError(f"控件读取失败: {selector}") from exc
+        if not exists:
             raise ElementNotFoundError(f"控件不存在: {selector}")
-        element.click()
 
     def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
         device = self._u2()
         element = device(**self._selector_kwargs(selector))
-        if not element.wait(timeout=timeout):
+        try:
+            exists = bool(element.wait(timeout=timeout))
+        except Exception as exc:
+            raise ElementNotFoundError(f"输入框读取失败: {selector}") from exc
+        if not exists:
             raise ElementNotFoundError(f"输入框不存在: {selector}")
         element.click()
         element.clear_text()
-        device.set_fastinput_ime(True)
         try:
-            device.send_keys(text)
-        finally:
-            device.set_fastinput_ime(False)
+            device.set_clipboard(text)
+            device.keyevent("KEYCODE_PASTE")
+        except Exception as exc:
+            raise RuntimeError("剪贴板输入失败,请确认 uiautomator2 服务在线") from exc
+
+    def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+        device = self._u2()
+        try:
+            return bool(device(text=text).wait(timeout=timeout))
+        except Exception:
+            return False
 
     def screen_size(self) -> tuple[int, int]:
         output = self.adb(["shell", "wm", "size"], timeout=10)
