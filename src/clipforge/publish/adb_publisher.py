@@ -199,10 +199,7 @@ class PublishCoordinator:
     @staticmethod
     def _reset_failed_platform(job_id: str, platform: str) -> None:
         for existing in list_publish_records(job_id):
-            if str(existing["platform"]) == platform and str(existing["status"]) in {
-                "FAILED",
-                "ABORTED_RISK",
-            }:
+            if str(existing["platform"]) == platform and str(existing["status"]) == "FAILED":
                 reset_publish_record(int(existing["id"]))
 
     def _schedule_gate(self, record: dict[str, Any], now: datetime) -> tuple[bool, bool]:

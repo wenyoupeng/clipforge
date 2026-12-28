@@ -15,6 +15,7 @@ from clipforge.db import (
     list_publish_records,
     mark_publish_record_manual,
     update_job_status,
+    update_publish_record,
 )
 from clipforge.publish.adb_publisher import ADBPlatformPublisher, PublishCoordinator
 from clipforge.publish.base import PublishPayload
@@ -455,6 +456,28 @@ def test_popup_rescue_closes_popup_within_two_rounds_and_retries() -> None:
     popup_logs = [log for log in logs if log["agent_type"] == "popup"]
     assert len(popup_logs) == 2
     assert all(log["screenshot_path"] for log in popup_logs)
+
+
+def test_risk_record_is_not_retried_by_background_platform_scan(monkeypatch) -> None:
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["douyin"], "draft")
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    update_publish_record(int(record["id"]), status="ABORTED_RISK")
+    publish_calls: list[str] = []
+
+    def fake_publish(self: MockPublisher, payload: PublishPayload, platform: str) -> PublishResult:
+        publish_calls.append(platform)
+        return PublishResult(platform="douyin", status="DRAFT_SAVED", message="ok")
+
+    monkeypatch.setattr(MockPublisher, "publish", fake_publish)
+
+    PublishCoordinator().publish_job(job_id, only_platform="douyin")
+
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["status"] == "ABORTED_RISK"
+    assert publish_calls == []
 
 
 def test_popup_abort_risk_marks_publish_record_and_stops(monkeypatch) -> None:
