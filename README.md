@@ -1,8 +1,8 @@
 # ClipForge
 
-ClipForge 是运行在单台 Ubuntu 24.04 纯 CPU 服务器上的自动化海外好物短视频系统：自动发现海外新品视频、下载并智能二创剪辑、节奏自愈/可选免审，再把成片推送到一台闲置安卓真机，按安全策略发布到抖音、快手、小红书。
+ClipForge 是运行在单台 Ubuntu 24.04 纯 CPU 服务器上的自动化海外纪实短视频系统：自动发现海外法庭、执法调解和奇闻异物视频、下载并智能二创剪辑、节奏自愈/可选免审，再把成片推送到一台闲置安卓真机，按安全策略发布到抖音、快手、小红书。
 
-v2 全链路：`discover 自动抓源 → AI 选品 → 切镜/分镜/配音 → 有界自愈 → 人工审片或全绿灯免审 → FFmpeg 9:16 渲染 → 三平台独立发布 → 飞书通知与磁盘清理`。
+v2 全链路：`discover 自动抓源 → AI 选题 → 切镜/分镜/配音 → 有界自愈 → 人工审片或全绿灯免审 → FFmpeg 9:16 渲染 → 三平台独立发布 → 飞书通知与磁盘清理`。
 
 ## 架构约束
 
@@ -96,18 +96,19 @@ PUBLISH_MODE=draft
 PHONE_SCREEN_URL=http://127.0.0.1:8001
 ```
 
-建议冷启动先用 `draft`：自动选片、填文案/标签/封面，最后只点「存草稿」。稳定后再切换 `direct`。`direct` 受作息窗口、平台随机冷却和每平台每日上限保护。发布前必须先在手机上人工登录抖音/快手/小红书；抖音登录缺失时任务会以明确错误中止，可通过「手机实时屏幕」网页远控完成登录和验证码。
+建议冷启动先用 `draft`：自动选片、填文案/标签/封面，最后只点「存草稿」。稳定后再切换 `direct`。为防止未审内容被公开发布，`direct` 渲染后默认停在“成片可发布”，需要人工检查后手动点击发布；只有明确设置 `ALLOW_UNREVIEWED_DIRECT_PUBLISH=true` 才会恢复渲染后自动公开发布。`direct` 受作息窗口、平台随机冷却和每平台每日上限保护。发布前必须先在手机上人工登录抖音/快手/小红书；抖音登录缺失时任务会以明确错误中止，可通过「手机实时屏幕」网页远控完成登录和验证码。
 
 USB 设备可在 `docker-compose.yml` 中按服务器实际情况补充 `/dev/bus/usb` 设备挂载；无线 ADB 不需要 USB 挂载。
 
 ## 自动发现与发布安全开关
 
-推荐源默认使用 Dailymotion 公开 API 订阅 TechPulse、TechZone、TechJoint、Innovate Tech Hub 等海外新发明/黑科技频道，并叠加实时新品搜索作为持续补充，在服务器仅配置 `INGEST_PROXY` 时即可抓取和下载；YouTube 源仍可手动添加，但当前 YouTube 风控通常还需要 `YTDLP_COOKIES_PATH` 与可用 JavaScript runtime。
+推荐源默认使用 Dailymotion 公开 API 订阅 Courtroom Reality、CourtCaseUSA、Policecam Justice、Legal Oddities 等海外法庭、执法调解和法律奇闻频道，在服务器仅配置 `INGEST_PROXY` 时即可抓取和下载；YouTube 源仍可手动添加，但当前 YouTube 风控通常还需要 `YTDLP_COOKIES_PATH` 与可用 JavaScript runtime。
 
 ```env
 DISCOVER_AUTO_ENQUEUE=false  # true 后高分候选自动制作,仍受 DAILY_AUTO_JOB_LIMIT 限制
 AUTO_APPROVE_GREEN=false     # true 后自愈全绿灯免审,红灯仍强制人工审片
-PUBLISH_MODE=draft           # draft 存草稿;direct 自动发布
+PUBLISH_MODE=draft           # draft 存草稿;direct 公开发布(默认仍需人工点发布)
+ALLOW_UNREVIEWED_DIRECT_PUBLISH=false # true 才允许未人工审阅直接公开发布
 PUBLISH_DRAFT_IGNORE_WINDOW=true  # false 后 draft 也严格受作息窗口限制
 PUBLISH_COOLDOWN_MIN_SEC=900
 PUBLISH_COOLDOWN_MAX_SEC=1800

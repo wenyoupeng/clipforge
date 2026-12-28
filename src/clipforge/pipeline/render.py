@@ -398,7 +398,7 @@ def make_cover(raw_video: Path, storyboard: Storyboard, shots: list[Shot], targe
     for text in lines:
         draw.text((58, y), text, fill="#ffffff", font=font, stroke_width=4, stroke_fill="#000000")
         y += 88
-    draw.text((60, 1360), "海外好物 · 实测分享", fill="#ffd94a", font=small_font)
+    draw.text((60, 1360), "海外庭审 · 现场解读", fill="#ffd94a", font=small_font)
     canvas.save(target, quality=93)
     frame_path.unlink(missing_ok=True)
 

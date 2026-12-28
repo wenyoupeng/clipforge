@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     ingest_proxy: str = ""
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
-    max_video_seconds: float = 900.0
+    max_video_seconds: float = 1500.0
     max_scene_shots: int = 48
     max_upload_mb: int = 1024
 
@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     publisher_type: Literal["mock", "adb"] = "mock"
     publish_platforms: str = "douyin,kuaishou,xiaohongshu"
     publish_mode: Literal["draft", "direct"] = "draft"
+    allow_unreviewed_direct_publish: bool = False
     publish_window_start: str = "09:00"
     publish_window_end: str = "22:30"
     publish_draft_ignore_window: bool = True

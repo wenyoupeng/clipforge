@@ -22,15 +22,37 @@ def _detect_with_pyscenedetect(video_path: Path) -> list[tuple[float, float]]:
         return []
 
 
+def split_long_ranges(
+    ranges: list[tuple[float, float]], max_seconds: float = 3.0
+) -> list[tuple[float, float]]:
+    split_ranges: list[tuple[float, float]] = []
+    for start, end in ranges:
+        duration = end - start
+        if duration <= max_seconds:
+            split_ranges.append((start, end))
+            continue
+        pieces = math.ceil(duration / max_seconds)
+        piece_duration = duration / pieces
+        for index in range(pieces):
+            piece_start = start + index * piece_duration
+            piece_end = end if index == pieces - 1 else start + (index + 1) * piece_duration
+            split_ranges.append((piece_start, piece_end))
+    return split_ranges
+
+
 def build_shot_ranges(video_path: Path) -> list[tuple[float, float]]:
     duration, _, _, _ = video_info(video_path)
-    ranges = [
-        (start, end) for start, end in _detect_with_pyscenedetect(video_path) if end - start >= 1.0
-    ]
+    ranges = split_long_ranges(
+        [
+            (start, end)
+            for start, end in _detect_with_pyscenedetect(video_path)
+            if end - start >= 1.0
+        ]
+    )
     if len(ranges) >= 4:
         return ranges
 
-    # 兜底均匀切片:优先 3 秒一段;素材较短时仍保证至少 4 个可用镜头。
+    # 兜底均匀切片:优先 3 秒一段,让短钩子也能配平;素材较短时仍保证至少 4 个可用镜头。
     step = min(3.0, max(1.0, duration / 4.0))
     fallback: list[tuple[float, float]] = []
     start = 0.0

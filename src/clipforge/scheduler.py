@@ -77,7 +77,10 @@ def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
 def _run_render_step(job_id: str, settings: Settings) -> bool:
     render_job(job_id)
     platforms = settings.enabled_publish_platforms
-    if platforms:
+    direct_publish_allowed = (
+        settings.publish_mode == "draft" or settings.allow_unreviewed_direct_publish
+    )
+    if platforms and direct_publish_allowed:
         ensure_publish_records(job_id, platforms, settings.publish_mode)
         update_job_status(job_id, "PUBLISHING")
         reached_stable_state = False

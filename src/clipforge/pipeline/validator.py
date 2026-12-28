@@ -50,7 +50,7 @@ def validate_line(line: Line, shots: list[Shot]) -> LineValidation:
                 ValidationIssue(
                     line_id=line.id,
                     reason=f"绑定了纯文字卡镜头: {shot_id}",
-                    suggestion="换成非字卡产品画面",
+                    suggestion="换成非字卡纪实画面",
                 )
             )
         else:

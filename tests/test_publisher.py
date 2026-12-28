@@ -703,6 +703,30 @@ def test_deferred_manual_platform_outside_automatic_list_resumes(isolated_settin
     assert record["attempts"] == 1
 
 
+def test_manual_single_platform_resume_does_not_create_unselected_platforms(
+    isolated_settings,
+) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_platforms = "douyin,kuaishou,xiaohongshu"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["douyin"], "direct")
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    mark_publish_record_manual(int(record["id"]))
+    from clipforge.db import update_publish_record
+
+    update_publish_record(
+        int(record["id"]), scheduled_after=datetime(2000, 1, 1, tzinfo=UTC).isoformat()
+    )
+
+    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
+        job_id
+    )
+
+    assert final == "COMPLETED"
+    assert [record["platform"] for record in list_publish_records(job_id)] == ["douyin"]
+
+
 def test_disabled_automatic_platform_does_not_resume_or_block_completion(isolated_settings) -> None:
     isolated_settings.publish_platforms = "xiaohongshu"
     job_id = make_rendered_job()

@@ -87,6 +87,56 @@ def test_deterministic_filters_duration_and_blacklist() -> None:
     assert passes_deterministic_filters(trailer) is False
 
 
+def test_livestream_source_credit_does_not_filter_edited_court_clips() -> None:
+    court_clip = item("https://example.com/court", title="Judge Perkins caught him lying")
+    court_clip.description = (
+        "Edited courtroom hearing with timestamped key moments. " * 5
+        + "Footage: 36th District Court official live stream."
+    )
+    live_archive = item("https://example.com/live", title="LIVE: Bond hearing")
+    live_archive.description = "Full live stream replay of the complete hearing."
+
+    assert passes_deterministic_filters(court_clip) is True
+    assert passes_deterministic_filters(live_archive) is False
+
+
+def test_uppercase_live_broadcast_label_is_replay_noise() -> None:
+    replay = item("https://example.com/live-hearing", title="LIVE Court Hearing: Bond Review")
+
+    assert passes_deterministic_filters(replay) is False
+
+
+def test_live_as_subject_word_in_title_is_not_replay_noise() -> None:
+    edited_clip = item(
+        "https://example.com/live-ammunition",
+        title="Live ammunition found during traffic stop",
+    )
+
+    assert passes_deterministic_filters(edited_clip) is True
+
+
+def test_description_cutoff_does_not_turn_lives_into_live_noise() -> None:
+    edge_case = item("https://example.com/edge", title="Judge reviews livescan evidence")
+    edge_case.description = "x" * 496 + "livescan evidence appears later in the hearing."
+    assert edge_case.description[:500].endswith("live")
+
+    assert passes_deterministic_filters(edge_case) is True
+
+
+def test_blacklist_terms_are_still_found_late_in_long_descriptions() -> None:
+    long_description = item("https://example.com/long", title="Court hearing recap")
+    long_description.description = "ordinary context. " * 60 + "This is the official trailer."
+
+    assert passes_deterministic_filters(long_description) is False
+
+
+def test_duration_filter_uses_configured_maximum(isolated_settings) -> None:
+    isolated_settings.max_video_seconds = 1500
+
+    assert passes_deterministic_filters(item("https://example.com/a", duration=1200)) is True
+    assert passes_deterministic_filters(item("https://example.com/a", duration=1501)) is False
+
+
 def test_process_source_dedupes_scores_and_enqueues_with_daily_cap(
     monkeypatch, isolated_settings
 ) -> None:
@@ -506,6 +556,12 @@ def test_recommended_sources_import_is_idempotent() -> None:
     sources = list_watch_sources()
     assert len(sources) == len(RECOMMENDED_SOURCES)
     assert {source["source_type"] for source in sources} == {"dailymotion_api"}
+    assert {source["name"] for source in sources} >= {
+        "Courtroom Reality 庭审现场",
+        "CourtCaseUSA 法庭冲突",
+        "Policecam Justice 执法纪实",
+    }
+    assert all("owners=" in str(source["url"]) for source in sources)
 
 
 def test_source_connectivity_records_success_without_enqueue(monkeypatch) -> None:
