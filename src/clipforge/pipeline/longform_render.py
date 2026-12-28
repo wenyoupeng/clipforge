@@ -99,18 +99,19 @@ def write_segment_subtitles(
     target.write_text(_ass_header() + "\n".join(events) + "\n", encoding="utf-8")
 
 
-def _base_video_filter(subtitle_path: Path, *, censor: bool = False) -> str:
+def _base_video_filter(
+    subtitle_path: Path, *, censor: bool = False, pad_duration: float = 0.0
+) -> str:
     base = (
         f"scale={OUTPUT_WIDTH}:{OUTPUT_HEIGHT}:force_original_aspect_ratio=decrease,"
         f"pad={OUTPUT_WIDTH}:{OUTPUT_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black"
     )
     if censor:
         base += ",scale=160:90,scale=1920:1080:flags=neighbor"
-    return (
-        base
-        + ",fps=30,format=yuv420p,"
-        + f"subtitles=filename='{ffmpeg_escape_path(subtitle_path)}'"
-    )
+    base += ",fps=30"
+    if pad_duration > 0:
+        base += f",tpad=stop_mode=clone:stop_duration={pad_duration:.3f}"
+    return base + ",format=yuv420p," + f"subtitles=filename='{ffmpeg_escape_path(subtitle_path)}'"
 
 
 def _run_segment_ffmpeg(
@@ -222,14 +223,9 @@ def render_narration_segment(
         )
         labels.append(f"[{label}]")
     filters.append("".join(labels) + f"concat=n={chunk_count}:v=1:a=0[cat]")
-    video_label = "cat"
-    if visual_duration > source_duration:
-        filters.append(
-            f"[cat]tpad=stop_mode=clone:stop_duration={visual_duration - source_duration:.3f}[padded]"
-        )
-        video_label = "padded"
+    pad_duration = max(0.0, visual_duration - source_duration)
     filters.append(
-        f"[{video_label}]{_base_video_filter(subtitle_path, censor=segment.censor)}[vout]"
+        f"[cat]{_base_video_filter(subtitle_path, censor=segment.censor, pad_duration=pad_duration)}[vout]"
     )
     _run_segment_ffmpeg(
         raw_video,
