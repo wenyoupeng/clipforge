@@ -321,7 +321,9 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
         r"|\bcomplete\s+series\b|\bofficial\s+trailer\b|\bpodcast\b"
     )
     title_noise_pattern = re.compile(r"\bgameplay\b|\btrailer\b")
-    live_title_pattern = re.compile(r"^live\b|\blivestream\b|\blive\s+stream\b|\bfull\s+stream\b")
+    live_title_pattern = re.compile(
+        r"^(?:live\s*[:\-|\[]|\[live\])|\blivestream\b|\blive\s+stream\b|\bfull\s+stream\b"
+    )
     title_text = item.title.casefold()
     if (
         live_title_pattern.search(title_text)

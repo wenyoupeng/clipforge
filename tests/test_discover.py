@@ -100,6 +100,15 @@ def test_livestream_source_credit_does_not_filter_edited_court_clips() -> None:
     assert passes_deterministic_filters(live_archive) is False
 
 
+def test_live_as_subject_word_in_title_is_not_replay_noise() -> None:
+    edited_clip = item(
+        "https://example.com/live-ammunition",
+        title="Live ammunition found during traffic stop",
+    )
+
+    assert passes_deterministic_filters(edited_clip) is True
+
+
 def test_description_cutoff_does_not_turn_lives_into_live_noise() -> None:
     edge_case = item("https://example.com/edge", title="Judge reviews livescan evidence")
     edge_case.description = "x" * 496 + "livescan evidence appears later in the hearing."
