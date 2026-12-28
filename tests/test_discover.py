@@ -87,6 +87,19 @@ def test_deterministic_filters_duration_and_blacklist() -> None:
     assert passes_deterministic_filters(trailer) is False
 
 
+def test_livestream_source_credit_does_not_filter_edited_court_clips() -> None:
+    court_clip = item("https://example.com/court", title="Judge Perkins caught him lying")
+    court_clip.description = (
+        "Edited courtroom hearing with timestamped key moments. " * 20
+        + "Footage: 36th District Court official livestream."
+    )
+    live_archive = item("https://example.com/live", title="Court hearing archive")
+    live_archive.description = "Full livestream replay of the complete hearing."
+
+    assert passes_deterministic_filters(court_clip) is True
+    assert passes_deterministic_filters(live_archive) is False
+
+
 def test_duration_filter_uses_configured_maximum(isolated_settings) -> None:
     isolated_settings.max_video_seconds = 1500
 
