@@ -1,6 +1,6 @@
 import pytest
 
-from clipforge.tmdb import search_tv_series
+from clipforge.tmdb import SeriesSearchResult, search_tv_series
 
 
 class FakeResponse:
@@ -44,3 +44,29 @@ def test_search_tv_series_uses_bearer_token_and_deduplicates(
     headers = calls[0]["headers"]
     assert isinstance(headers, dict)
     assert headers["Authorization"] == "Bearer token-value"
+
+
+def test_series_slug_uses_ascii_fallback_for_non_ascii_title() -> None:
+    result = SeriesSearchResult(
+        tmdb_id=42,
+        name="暗黑荣耀",
+        original_name="暗黑荣耀",
+        first_air_date="2024-01-01",
+        overview="",
+        poster_url="",
+    )
+
+    assert result.slug == "tmdb-42"
+
+
+def test_series_slug_discards_non_ascii_characters() -> None:
+    result = SeriesSearchResult(
+        tmdb_id=42,
+        name="test",
+        original_name="Aşk 101",
+        first_air_date="2024-01-01",
+        overview="",
+        poster_url="",
+    )
+
+    assert result.slug == "a-k-101"

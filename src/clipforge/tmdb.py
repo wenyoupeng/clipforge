@@ -21,7 +21,7 @@ class SeriesSearchResult:
         chars = []
         previous_dash = False
         for char in base.lower():
-            if char.isalnum():
+            if char.isascii() and char.isalnum():
                 chars.append(char)
                 previous_dash = False
             elif not previous_dash:
