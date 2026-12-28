@@ -160,3 +160,19 @@ def test_moderation_assessments_censor_or_skip_segments() -> None:
     assert [segment.mode for segment in moderated.segments] == ["original", "original"]
     assert moderated.segments[0].censor is False
     assert moderated.segments[1].censor is True
+
+
+def test_snap_plan_to_subtitles_moves_boundaries_to_cue_edges() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(10.0, 12.0, "one"), (12.0, 15.0, "two"), (30.0, 33.0, "three")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=9.0, end=14.0, mode="original")],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+
+    assert snapped.segments[0].start == 10.0
+    assert snapped.segments[0].end == 15.0

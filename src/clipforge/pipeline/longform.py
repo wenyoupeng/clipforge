@@ -77,7 +77,7 @@ def _format_time(seconds: float) -> str:
 
 
 def compact_transcript(
-    entries: list[tuple[float, float, str]], *, window_seconds: float = 45, budget: int = 24000
+    entries: list[tuple[float, float, str]], *, window_seconds: float = 30, budget: int = 28000
 ) -> str:
     if not entries:
         return ""
@@ -88,10 +88,11 @@ def compact_transcript(
     used = 0
     for window in sorted(grouped):
         text = re.sub(r"\s+", " ", " ".join(grouped[window])).strip()
-        if len(text) > 320:
-            text = text[:320].rstrip() + "..."
+        if len(text) > 360:
+            text = text[:360].rstrip() + "..."
         start = window * window_seconds
-        line = f"[{_format_time(start)}-{_format_time(start + window_seconds)}] {text}"
+        end_time = _format_time(start + window_seconds)
+        line = f"[{_format_time(start)}-{end_time}] {text}"
         if used + len(line) > budget:
             break
         lines.append(line)
@@ -192,6 +193,31 @@ def _plan_prompt(
 """.strip()
 
 
+def _nearest_boundary(candidates: list[float], value: float, *, tolerance: float) -> float:
+    nearby = [candidate for candidate in candidates if abs(candidate - value) <= tolerance]
+    if not nearby:
+        return value
+    return min(nearby, key=lambda candidate: abs(candidate - value))
+
+
+def snap_plan_to_subtitles(
+    plan: LongformPlan, entries: list[tuple[float, float, str]], tolerance: float = 9.0
+) -> LongformPlan:
+    starts = [start for start, _end, _text in entries]
+    ends = [end for _start, end, _text in entries]
+    snapped: list[LongformSegment] = []
+    previous_end = -1.0
+    for segment in plan.segments:
+        start = _nearest_boundary(starts, segment.start, tolerance=tolerance)
+        end = _nearest_boundary(ends, segment.end, tolerance=tolerance)
+        if end <= start + 2 or start < previous_end - 0.05:
+            start = segment.start
+            end = segment.end
+        previous_end = end
+        snapped.append(segment.model_copy(update={"start": round(start, 3), "end": round(end, 3)}))
+    return plan.model_copy(update={"segments": snapped})
+
+
 def _validate_plan_duration(plan: LongformPlan, duration: float) -> None:
     for segment in plan.segments:
         if segment.end > duration + 0.5:
@@ -228,6 +254,7 @@ def generate_plan_with_llm(
             payload = _extract_json(text)
             payload["series_title"] = series_title
             plan = LongformPlan.model_validate(payload)
+            plan = snap_plan_to_subtitles(plan, entries)
             _validate_plan_duration(plan, duration)
             return plan
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
