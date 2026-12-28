@@ -239,3 +239,36 @@ def test_corrupt_cached_episode_is_removed_and_retried(
     with pytest.raises(RuntimeError, match="stop before download"):
         download_series_episode(1, "show", 1, 1, root=tmp_path)
     assert not target.exists()
+
+
+def test_validate_public_https_url_allows_proxy_only_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clipforge.pipeline.series_download import validate_public_https_url
+
+    def fail_dns(*args: object, **kwargs: object) -> list[object]:
+        raise OSError("temporary failure")
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.socket.getaddrinfo", fail_dns)
+    validate_public_https_url(
+        "https://cdn.example/video.m3u8", label="视频流地址", allow_unresolved=True
+    )
+
+
+def test_invalid_subtitle_url_is_dropped_not_fatal(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clipforge.pipeline.series_download import validate_episode_streams
+
+    def fake_dns(host: str, *args: object, **kwargs: object) -> list[tuple[object, ...]]:
+        address = "192.168.1.10" if "subtitles" in host else "8.8.8.8"
+        return [(None, None, None, None, (address, 443))]
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.socket.getaddrinfo", fake_dns)
+    streams = EpisodeStreams(
+        source="test",
+        embed_url="https://embed.example/player",
+        video_m3u8="https://video.example/master.m3u8",
+        subtitle_m3u8="https://subtitles.example/sub.vtt",
+    )
+
+    validated = validate_episode_streams(streams)
+
+    assert validated.video_m3u8 == streams.video_m3u8
+    assert validated.subtitle_m3u8 is None
