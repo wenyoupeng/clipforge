@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     max_scene_shots: int = 48
     max_upload_mb: int = 1024
 
+    automation_paused: bool = False
     discover_auto_enqueue: bool = False
     discover_min_score: int = 7
     daily_auto_job_limit: int = 2

@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}ClipForge A/B 内容测试{% endblock %}
+{% block head %}
+<style>
+  .ab-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .variant-panel { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: #fff; min-width: 0; }
+  .variant-panel.winner { border-color: #9ed2aa; background: var(--success-soft); }
+  .variant-media { width: 100%; max-height: 430px; object-fit: contain; background: #111827; }
+  .variant-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; margin-bottom: 10px; }
+  .direction-selects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 900px) { .ab-grid, .direction-selects { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>A/B 内容方向测试</h1>
+    <p>先小规模生成两个方向的样片，再人工选出胜者。当前不会自动公开发布；短剧、动漫和真人秀素材要注意版权风险。</p>
+  </div>
+  <a class="button secondary" href="/">返回任务台</a>
+</div>
+
+<section class="panel" aria-labelledby="new-ab-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="new-ab-title">新建一组 A/B 样片</h2>
+      <p>各贴一个可下载的海外视频链接，系统会按所选方向分别生成分镜、配音和成片。</p>
+    </div>
+  </div>
+  <form method="post" action="/ab/tests">
+    <div class="form-grid" style="margin-bottom:14px">
+      <label class="span-6">测试名称（可选）<input name="test_name" placeholder="例如 无脑看内容第一轮"></label>
+    </div>
+    <div class="direction-selects">
+      <div class="input-panel">
+        <h3 style="margin-top:0">A 组</h3>
+        <div class="form-grid">
+          <label class="span-6">内容方向
+            <select name="direction_a">
+              {% for key, item in directions.items() %}<option value="{{ key }}" {% if key == 'drama' %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="span-6">标题备注（可选）<input name="title_a" placeholder="例如 反转短剧样片"></label>
+          <label class="span-12">素材链接<input name="source_url_a" type="url" placeholder="https://…" required></label>
+        </div>
+      </div>
+      <div class="input-panel">
+        <h3 style="margin-top:0">B 组</h3>
+        <div class="form-grid">
+          <label class="span-6">内容方向
+            <select name="direction_b">
+              {% for key, item in directions.items() %}<option value="{{ key }}" {% if key == 'satisfying' %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="span-6">标题备注（可选）<input name="title_b" placeholder="例如 解压修复样片"></label>
+          <label class="span-12">素材链接<input name="source_url_b" type="url" placeholder="https://…" required></label>
+        </div>
+      </div>
+    </div>
+    <div class="actions" style="margin-top:14px"><button>生成 A/B 样片</button></div>
+  </form>
+</section>
+
+<section class="panel" aria-labelledby="ab-results-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="ab-results-title">测试组</h2>
+      <p>两组并排验收。看完后在更好看的一组下面点“选为胜者”。</p>
+    </div>
+  </div>
+  {% if tests %}
+    {% for test in tests %}
+    <section style="border-top:1px solid var(--line);padding-top:16px;margin-top:16px">
+      <div class="integration-hero" style="margin-bottom:12px">
+        <div>
+          <h3 style="margin:0">{{ test.name }}</h3>
+          <p class="help">创建于 {{ test.created_at|short_datetime }}{% if test.winner_variant %} · 当前胜者：{{ test.winner_variant }} 组{% else %} · 尚未选出胜者{% endif %}</p>
+        </div>
+      </div>
+      <div class="ab-grid">
+        {% for item in test.variants %}
+        <article class="variant-panel {{ 'winner' if test.winner_variant == item.variant }}">
+          <div class="variant-head">
+            <div>
+              <strong>{{ item.variant }} 组 · {{ item.direction|direction_label }}</strong>
+              <div class="job-meta">{{ item.title }}</div>
+            </div>
+            <span class="badge {{ item.job_status }}">{{ item.job_status|status_label }}</span>
+          </div>
+          {% if item.has_video %}
+            <video class="variant-media" controls preload="none" src="/files/jobs/{{ item.job_id }}/output/video_9x16.mp4"></video>
+          {% elif item.has_cover %}
+            <img class="variant-media" src="/files/jobs/{{ item.job_id }}/output/cover_3x4.jpg" alt="{{ item.variant }} 组封面">
+          {% else %}
+            <div class="empty-state"><strong>样片制作中</strong>已生成到 {{ item.job_status|status_label }} 阶段，稍后刷新。</div>
+          {% endif %}
+          {% if item.hook_title %}<p><strong>钩子：</strong>{{ item.hook_title }}</p>{% endif %}
+          {% if item.job_error_message %}<p class="bad">{{ item.job_error_message }}</p>{% endif %}
+          <div class="actions" style="margin-top:10px">
+            <a class="button secondary" href="/jobs/{{ item.job_id }}">打开审片页</a>
+            <form class="inline" method="post" action="/ab/tests/{{ test.id }}/winner">
+              <input type="hidden" name="variant" value="{{ item.variant }}">
+              <button class="{{ 'secondary' if test.winner_variant == item.variant }}">{{ '已选为胜者' if test.winner_variant == item.variant else '选为胜者' }}</button>
+            </form>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  {% else %}
+  <div class="empty-state"><strong>还没有 A/B 测试</strong>先在上方创建一组；建议一组测剧情反转，一组测解压爽感。</div>
+  {% endif %}
+</section>
+{% endblock %}

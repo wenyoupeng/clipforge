@@ -24,6 +24,14 @@ def test_storyboard_prompt_uses_job_title_as_fact_anchor() -> None:
     assert "法庭、执法、调解现场" in prompt
 
 
+def test_storyboard_prompt_switches_content_direction() -> None:
+    prompt = _prompt("Amazing restoration", content_direction="satisfying")
+
+    assert "解压修复/工厂爽感" in prompt
+    assert "前后反差" in prompt
+    assert "法庭、执法、调解现场" not in prompt
+
+
 def test_mock_storyboard_uses_documentary_identity() -> None:
     storyboard = mock_storyboard(make_shots())
 
@@ -45,16 +53,20 @@ def test_analyze_job_passes_source_title_to_llm(monkeypatch, isolated_settings) 
     captured: list[str] = []
 
     def fake_storyboard(
-        job_id_arg: str, job_dir_arg: Path, shots_arg: list[Shot], job_title: str
+        job_id_arg: str,
+        job_dir_arg: Path,
+        shots_arg: list[Shot],
+        job_title: str,
+        content_direction: str = "court",
     ) -> Storyboard:
-        captured.append(job_title)
+        captured.append(f"{job_title}|{content_direction}")
         return make_storyboard()
 
     monkeypatch.setattr("clipforge.pipeline.analyze.openai_compat_storyboard", fake_storyboard)
 
     storyboard = analyze_job(job_id)
 
-    assert captured == ["Judge Perkins Caught Him Lying Down in Zoom Court"]
+    assert captured == ["Judge Perkins Caught Him Lying Down in Zoom Court|court"]
     assert storyboard is not None
 
 

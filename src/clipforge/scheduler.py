@@ -222,7 +222,9 @@ class ClipForgeScheduler:
         tick_seconds = min(60.0, max(0.2, settings.scheduler_tick_seconds))
         while not self._stop_event.is_set():
             now = time.monotonic()
-            if now - last_discover >= settings.discover_interval_minutes * 60:
+            if settings.automation_paused:
+                self._next_discover_wallclock = None
+            elif now - last_discover >= settings.discover_interval_minutes * 60:
                 last_discover = now
                 self._last_discover_wallclock = time.time()
                 self._next_discover_wallclock = (
@@ -239,11 +241,12 @@ class ClipForgeScheduler:
                     cleanup_old_job_files()
                 except Exception:
                     logger.exception("scheduled cleanup failed")
-            try:
-                publishing_jobs = list_jobs_by_status("PUBLISHING")
-            except Exception:
-                logger.exception("scheduled publish scan failed")
-                publishing_jobs = []
+            publishing_jobs: list[dict[str, Any]] = []
+            if not settings.automation_paused:
+                try:
+                    publishing_jobs = list_jobs_by_status("PUBLISHING")
+                except Exception:
+                    logger.exception("scheduled publish scan failed")
             for job in publishing_jobs:
                 self.submit(str(job["id"]))
             if self._stop_event.wait(tick_seconds):

@@ -29,6 +29,42 @@ def test_index_and_job_submission_api() -> None:
         assert payload[0]["status"] == "QUEUED"
 
 
+def test_ab_test_page_creation_and_chinese_statuses() -> None:
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get("/ab")
+        assert response.status_code == 200
+        assert "新建一组 A/B 样片" in response.text
+
+        created = client.post(
+            "/ab/tests",
+            data={
+                "test_name": "第一轮方向测试",
+                "direction_a": "drama",
+                "title_a": "剧情样片",
+                "source_url_a": "https://example.com/drama",
+                "direction_b": "satisfying",
+                "title_b": "解压样片",
+                "source_url_b": "https://example.com/satisfying",
+            },
+            follow_redirects=False,
+        )
+        assert created.status_code == 303
+
+        page = client.get("/ab")
+        assert "剧情样片" in page.text
+        assert "解压样片" in page.text
+        assert "排队等待" in page.text
+        assert ">QUEUED<" not in page.text
+
+        jobs = client.get("/api/jobs").json()
+        winner = client.post(
+            "/ab/tests/invalid/winner", data={"variant": "A"}, follow_redirects=False
+        )
+        assert winner.status_code == 404
+        assert {job["content_direction"] for job in jobs} == {"drama", "satisfying"}
+
+
 def test_attention_queue_includes_jobs_older_than_recent_list_limit() -> None:
     old_job_id = create_job("url", "https://example.com/old", "旧的待审任务")
     update_job_status(old_job_id, "WAIT_REVIEW")

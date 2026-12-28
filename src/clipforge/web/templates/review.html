@@ -16,7 +16,7 @@
 <div class="page-heading">
   <div>
     <h1>{{ job.title }}</h1>
-    <p><span class="mono">{{ job_id }}</span> · <span class="badge {{ job.status }}">{{ job.status }}</span> · 更新于 {{ job.updated_at|short_datetime }}</p>
+    <p><span class="mono">{{ job_id }}</span> · <span class="badge {{ job.status }}">{{ job.status|status_label }}</span> · 更新于 {{ job.updated_at|short_datetime }}</p>
   </div>
   <div class="actions">
     <a class="button secondary" href="/">返回任务台</a>
@@ -53,7 +53,7 @@
 
 {% if job.error_message %}
 <section class="panel" style="border-color:#f0c8cc;background:var(--danger-soft)">
-  <h2 class="bad">{{ job.failed_step }} 失败</h2>
+  <h2 class="bad">{{ job.failed_step|status_label }}失败</h2>
   <pre style="background:#fff;color:var(--danger);border:1px solid #f0c8cc">{{ job.error_message }}</pre>
 </section>
 {% endif %}
@@ -108,7 +108,7 @@
         <div class="stat">
           <strong>{{ label }}</strong>
           {% if record %}
-            <div><span class="badge {{ record.status }}">{{ record.status }}</span></div>
+            <div><span class="badge {{ record.status }}">{{ record.status|publish_status_label }}</span></div>
             <p><strong>{{ record.progress_step or '等待调度' }}</strong></p>
             <p class="muted">尝试 {{ record.attempts }} 次{% if record.error_message %} · <span class="bad">{{ record.error_message }}</span>{% endif %}{% if record.scheduled_after %} · 延后到 {{ record.scheduled_after }}{% endif %}</p>
             {% if record.screenshot_path %}
@@ -244,7 +244,8 @@
   <aside class="side-stack">
     <section class="panel" aria-labelledby="facts-title">
       <h2 id="facts-title">任务信息</h2>
-      <p><strong>状态</strong><br><span class="badge {{ job.status }}">{{ job.status }}</span></p>
+      <p><strong>状态</strong><br><span class="badge {{ job.status }}">{{ job.status|status_label }}</span></p>
+      <p><strong>内容方向</strong><br>{{ job.content_direction|direction_label }}</p>
       <p><strong>来源</strong><br>{% if job.source_type == 'url' %}<a href="{{ job.source_value }}" target="_blank" rel="noopener" style="word-break:break-all">{{ job.source_value }}</a>{% else %}<span style="word-break:break-all">{{ job.source_value }}</span>{% endif %}</p>
       <p><strong>创建/更新</strong><br>{{ job.created_at|short_datetime }}<br>{{ job.updated_at|short_datetime }}</p>
     </section>
@@ -270,7 +271,7 @@ async function refreshPublishStatus() {
     const active = data.records.some(record => ['PENDING', 'RUNNING'].includes(record.status));
     const target = document.getElementById('publish-live');
     if (target) {
-      target.textContent = data.records.map(record => `${record.platform}: ${record.progress_step || record.status}`).join(' · ') || '尚未创建发布记录';
+      target.textContent = data.records.map(record => `${record.platform_label || record.platform}: ${record.progress_step || record.status_label || record.status}`).join(' · ') || '尚未创建发布记录';
     }
     if (active) setTimeout(refreshPublishStatus, 2500);
   } catch (error) {

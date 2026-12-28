@@ -118,6 +118,32 @@ def test_render_completion_sends_feishu_notification(
     assert sent == [(job_id, f"https://clip.example.com/jobs/{job_id}", "PUBLISHING")]
 
 
+def test_automation_pause_skips_scheduled_discovery(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import threading
+    import time
+
+    from clipforge import scheduler
+
+    isolated_settings.automation_paused = True
+    isolated_settings.scheduler_tick_seconds = 0.05
+    calls: list[str] = []
+    monkeypatch.setattr(scheduler, "run_discovery_once", lambda: calls.append("discover"))
+    monkeypatch.setattr(scheduler, "cleanup_old_job_files", lambda: 0)
+
+    worker = scheduler.ClipForgeScheduler()
+    thread = threading.Thread(target=worker._run_periodic, daemon=True)
+    worker._periodic_thread = thread
+    thread.start()
+    time.sleep(0.14)
+    worker.stop()
+    thread.join(timeout=1)
+
+    assert calls == []
+    assert worker.discovery_status()["next_run_at"] is None
+
+
 def test_direct_render_requires_manual_publish_unless_explicitly_allowed(
     isolated_settings: Settings, monkeypatch
 ) -> None:

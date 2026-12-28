@@ -238,3 +238,34 @@ def test_list_jobs_by_status_is_not_capped_by_recent_jobs() -> None:
         update_job_status(newer_id, "COMPLETED")
 
     assert [job["id"] for job in list_jobs_by_status("PUBLISHING")] == [publishing_id]
+
+
+def test_content_test_creation_and_winner() -> None:
+    from clipforge.db import create_content_test, list_content_tests, set_content_test_winner
+
+    test_id, job_ids = create_content_test(
+        "第一轮方向测试",
+        [
+            {
+                "direction": "drama",
+                "title": "剧情样片",
+                "source_url": "https://example.com/drama",
+            },
+            {
+                "direction": "satisfying",
+                "title": "解压样片",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+
+    tests = list_content_tests()
+    assert len(tests) == 1
+    assert tests[0]["id"] == test_id
+    assert len(job_ids) == 2
+    assert [item["variant"] for item in tests[0]["variants"]] == ["A", "B"]
+    assert [item["direction"] for item in tests[0]["variants"]] == ["drama", "satisfying"]
+    assert all(item["job_status"] == "QUEUED" for item in tests[0]["variants"])
+
+    set_content_test_winner(test_id, "B")
+    assert list_content_tests()[0]["winner_variant"] == "B"
