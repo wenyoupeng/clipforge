@@ -35,6 +35,9 @@ def test_feishu_webhook_web_save_test_and_clear(isolated_settings: Settings, mon
             def raise_for_status(self) -> None:
                 return None
 
+            def json(self) -> dict[str, object]:
+                return {"code": 0, "msg": "success"}
+
         return Response()
 
     monkeypatch.setattr("httpx.post", fake_post)
@@ -73,6 +76,22 @@ def test_feishu_webhook_web_save_test_and_clear(isolated_settings: Settings, mon
         cleared = client.post("/integrations/feishu/clear", follow_redirects=False)
         assert cleared.status_code == 303
         assert json.loads(path.read_text(encoding="utf-8")) == {}
+
+
+def test_feishu_rejection_response_returns_false(isolated_settings: Settings, monkeypatch) -> None:
+    class Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"code": 19021, "msg": "sign match fail"}
+
+    monkeypatch.setattr("httpx.post", lambda *_args, **_kwargs: Response())
+    isolated_settings.feishu_webhook_url = "https://feishu.example.com/webhook"
+
+    from clipforge.notify import notify_feishu_test
+
+    assert notify_feishu_test() is False
 
 
 def test_render_completion_sends_feishu_notification(

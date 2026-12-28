@@ -631,6 +631,9 @@ def test_risk_notification_prefers_phone_screen_url(monkeypatch, isolated_settin
         def raise_for_status(self) -> None:
             return None
 
+        def json(self) -> dict[str, object]:
+            return {"code": 0, "msg": "success"}
+
     def fake_post(_url: str, **kwargs: object) -> Response:
         payloads.append(kwargs)
         return Response()

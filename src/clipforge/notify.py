@@ -25,8 +25,14 @@ def send_feishu_card(title: str, lines: list[str], *, color: str = "blue") -> bo
     try:
         response = httpx.post(webhook_url, json=payload, timeout=10, trust_env=False)
         response.raise_for_status()
+        body = response.json()
     except (httpx.HTTPError, ValueError):
         return False
+    if isinstance(body, dict):
+        if "code" in body and body["code"] != 0:
+            return False
+        if "StatusCode" in body and body["StatusCode"] != 0:
+            return False
     return True
 
 
