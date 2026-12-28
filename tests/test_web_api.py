@@ -58,6 +58,16 @@ def test_ab_test_page_creation_and_chinese_statuses() -> None:
         assert ">QUEUED<" not in page.text
 
         jobs = client.get("/api/jobs").json()
+        from clipforge.config import get_settings
+
+        first_job_dir = get_settings().jobs_dir / jobs[0]["id"] / "output"
+        first_job_dir.mkdir(parents=True, exist_ok=True)
+        (first_job_dir / "video_9x16.mp4").write_bytes(b"video")
+        (first_job_dir / "cover_3x4.jpg").write_bytes(b"cover")
+        rendered_page = client.get("/ab")
+        assert f"/files/jobs/{jobs[0]['id']}/output/video_9x16.mp4" in rendered_page.text
+        assert f"/files/jobs/{jobs[0]['id']}/output/cover_3x4.jpg" in rendered_page.text
+
         winner = client.post(
             "/ab/tests/invalid/winner", data={"variant": "A"}, follow_redirects=False
         )
