@@ -4,6 +4,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from clipforge.config import get_settings
+from clipforge.content_directions import content_direction_cover_label
+from clipforge.db import require_job
 from clipforge.pipeline.common import (
     ass_time,
     ffmpeg_escape_path,
@@ -347,7 +349,14 @@ def _concat_final(
     run_command(command, timeout=1800)
 
 
-def make_cover(raw_video: Path, storyboard: Storyboard, shots: list[Shot], target: Path) -> None:
+def make_cover(
+    raw_video: Path,
+    storyboard: Storyboard,
+    shots: list[Shot],
+    target: Path,
+    cover_label: str | None = None,
+) -> None:
+    cover_label = cover_label or content_direction_cover_label(None)
     shot_map = {shot.id: shot for shot in shots}
     cover_shot = shot_map.get(storyboard.cover_shot_id) or shots[0]
     frame_path = target.parent / "cover_source.jpg"
@@ -398,7 +407,7 @@ def make_cover(raw_video: Path, storyboard: Storyboard, shots: list[Shot], targe
     for text in lines:
         draw.text((58, y), text, fill="#ffffff", font=font, stroke_width=4, stroke_fill="#000000")
         y += 88
-    draw.text((60, 1360), "海外庭审 · 现场解读", fill="#ffd94a", font=small_font)
+    draw.text((60, 1360), cover_label, fill="#ffd94a", font=small_font)
     canvas.save(target, quality=93)
     frame_path.unlink(missing_ok=True)
 
@@ -443,7 +452,9 @@ def render_job(job_id: str) -> dict[str, str]:
     _concat_final(line_videos, line_audios, hook_overlay, subtitle_path, video_path)
 
     cover_path = output_dir / "cover_3x4.jpg"
-    make_cover(raw_video, storyboard, shots, cover_path)
+    job = require_job(job_id)
+    cover_label = content_direction_cover_label(str(job.get("content_direction") or ""))
+    make_cover(raw_video, storyboard, shots, cover_path, cover_label)
     (output_dir / "render_meta.json").write_text(
         json.dumps({"video": "output/video_9x16.mp4", "cover": "output/cover_3x4.jpg"}, indent=2),
         encoding="utf-8",

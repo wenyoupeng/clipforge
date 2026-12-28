@@ -40,8 +40,8 @@
     <div class="attention-item">
       <div>
         <strong>{{ job.title }}</strong>
-        <span class="badge {{ job.status }}">{{ job.status }}</span>
-        <div class="job-meta">更新于 {{ job.updated_at|short_datetime }}{% if job.error_message %} · <span class="bad">{{ job.failed_step }} 失败</span>{% endif %}</div>
+        <span class="badge {{ job.status }}">{{ job.status|status_label }}</span>
+        <div class="job-meta">更新于 {{ job.updated_at|short_datetime }}{% if job.error_message %} · <span class="bad">{{ job.failed_step|status_label }}失败</span>{% endif %}</div>
       </div>
       <a class="button" href="/jobs/{{ job.id }}">{{ action_by_job.get(job.id, '查看') }}</a>
     </div>
@@ -83,7 +83,8 @@
       <strong>自动化策略</strong>
       <small>自动抓源入队</small> <span class="{{ 'ok' if health.policy.discover_auto_enqueue else 'muted' }}">{{ '开' if health.policy.discover_auto_enqueue else '关' }}</span><br>
       <small>全绿灯自动渲染</small> <span class="{{ 'ok' if health.policy.auto_approve_green else 'muted' }}">{{ '开' if health.policy.auto_approve_green else '关' }}</span><br>
-      <small>发布模式：{{ '直接发布' if health.policy.publish_mode == 'direct' else '存草稿' }} · {{ health.policy.publisher_type }}</small>
+      <small>定时自动化</small> <span class="{{ 'muted' if health.policy.automation_paused else 'ok' }}">{{ '已暂停' if health.policy.automation_paused else '运行中' }}</span><br>
+      <small>发布模式：{{ '直接发布' if health.policy.publish_mode == 'direct' else '存草稿' }} · {{ health.policy.publisher_type_label }}</small>
     </div>
     <div class="stat">
       <strong>今日配额 / 磁盘</strong>
@@ -139,14 +140,14 @@
         <div>
           <h3 class="job-title">{{ job.title }}</h3>
           <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}</div>
-          <div style="margin-top:8px"><span class="badge {{ job.status }}">{{ job.status }}</span></div>
+          <div style="margin-top:8px"><span class="badge {{ job.status }}">{{ job.status|status_label }}</span></div>
           <div class="publish-badges">
             {% for record in publish_by_job.get(job.id, []) %}
-              <span class="badge {{ record.status }}" title="{{ record.progress_step }}">{{ platform_names[record.platform] }} · {{ record.progress_step or record.status }}</span>
+              <span class="badge {{ record.status }}" title="{{ record.progress_step }}">{{ platform_names[record.platform] }} · {{ record.progress_step or (record.status|publish_status_label) }}</span>
             {% else %}<span class="muted">发布记录未创建</span>{% endfor %}
           </div>
           {% if job.error_message %}
-          <details class="advanced" style="margin-bottom:0"><summary class="bad">{{ job.failed_step }} 失败</summary><pre>{{ job.error_message }}</pre></details>
+          <details class="advanced" style="margin-bottom:0"><summary class="bad">{{ job.failed_step|status_label }}失败</summary><pre>{{ job.error_message }}</pre></details>
           {% endif %}
         </div>
         <div class="actions job-actions" style="justify-content:flex-end">

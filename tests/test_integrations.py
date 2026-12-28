@@ -118,6 +118,78 @@ def test_render_completion_sends_feishu_notification(
     assert sent == [(job_id, f"https://clip.example.com/jobs/{job_id}", "PUBLISHING")]
 
 
+def test_ab_samples_render_without_automatic_publish(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    from clipforge import scheduler
+    from clipforge.db import create_content_test, get_job, list_publish_records
+
+    monkeypatch.setattr(scheduler, "render_job", lambda _job_id: None)
+    monkeypatch.setattr(scheduler, "notify_render_completed", lambda *_args: False)
+    _test_id, job_ids = create_content_test(
+        "样片测试",
+        [
+            {
+                "direction": "drama",
+                "title": "剧情样片",
+                "source_url": "https://example.com/drama",
+            },
+            {
+                "direction": "satisfying",
+                "title": "解压样片",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+
+    scheduler._run_render_step(job_ids[0], isolated_settings)
+
+    assert get_job(job_ids[0])["status"] == "RENDERED"
+    assert list_publish_records(job_ids[0]) == []
+
+
+def test_automation_pause_skips_scheduled_discovery(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import threading
+
+    from clipforge import scheduler
+
+    isolated_settings.automation_paused = True
+    isolated_settings.scheduler_tick_seconds = 0.05
+    calls: list[str] = []
+    monkeypatch.setattr(scheduler, "run_discovery_once", lambda: calls.append("discover"))
+    monkeypatch.setattr(scheduler, "cleanup_old_job_files", lambda: 0)
+    monkeypatch.setattr(
+        scheduler,
+        "list_jobs_with_manual_pending_publish",
+        lambda: [{"id": "manual-job", "manual_platforms": "douyin"}],
+    )
+    submissions: list[tuple[str, str | None]] = []
+    manual_submitted = threading.Event()
+
+    def fake_submit(
+        self: scheduler.ClipForgeScheduler, job_id: str, only_platform: str | None = None
+    ) -> None:
+        submissions.append((job_id, only_platform))
+        if (job_id, only_platform) == ("manual-job", "douyin"):
+            manual_submitted.set()
+
+    monkeypatch.setattr(scheduler.ClipForgeScheduler, "submit", fake_submit)
+
+    worker = scheduler.ClipForgeScheduler()
+    thread = threading.Thread(target=worker._run_periodic, daemon=True)
+    worker._periodic_thread = thread
+    thread.start()
+    assert manual_submitted.wait(timeout=1)
+    worker.stop()
+    thread.join(timeout=1)
+
+    assert calls == []
+    assert ("manual-job", "douyin") in submissions
+    assert worker.discovery_status()["next_run_at"] is None
+
+
 def test_direct_render_requires_manual_publish_unless_explicitly_allowed(
     isolated_settings: Settings, monkeypatch
 ) -> None:

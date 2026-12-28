@@ -18,9 +18,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from clipforge.config import get_settings
+from clipforge.content_directions import CONTENT_DIRECTIONS, content_direction_label
 from clipforge.db import (
     count_auto_enqueued_today,
     count_publish_today,
+    create_content_test,
     create_job,
     create_watch_source,
     delete_watch_source,
@@ -28,8 +30,10 @@ from clipforge.db import (
     get_publish_record_for_platform,
     get_watch_source,
     init_db,
+    is_content_test_job,
     list_agent_logs,
     list_candidates,
+    list_content_tests,
     list_jobs,
     list_jobs_by_status,
     list_publish_records,
@@ -39,6 +43,7 @@ from clipforge.db import (
     require_candidate,
     require_job,
     reset_publish_record,
+    set_content_test_winner,
     set_watch_source_enabled,
     update_candidate,
     update_job_status,
@@ -68,7 +73,54 @@ from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_stor
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 REVIEW_EDIT_LOCK = threading.Lock()
 PLATFORM_NAMES = {"douyin": "抖音", "kuaishou": "快手", "xiaohongshu": "小红书"}
+JOB_STATUS_LABELS = {
+    "QUEUED": "排队等待",
+    "INGESTED": "素材已下载",
+    "SHOTS_READY": "镜头已切好",
+    "SCRIPT_READY": "文案已生成",
+    "TTS_READY": "配音已完成",
+    "WAIT_REVIEW": "等待审片",
+    "RENDERING": "渲染中",
+    "RENDERED": "成片已完成",
+    "PUBLISHING": "发布中",
+    "COMPLETED": "已完成",
+    "PARTIAL_PUBLISHED": "部分平台完成",
+    "FAILED": "失败",
+}
+CANDIDATE_STATUS_LABELS = {
+    "NEW": "新候选",
+    "QUEUED": "已入队",
+    "IGNORED": "已忽略",
+    "FILTERED": "已过滤",
+}
+PUBLISH_STATUS_LABELS = {
+    "PENDING": "等待发布",
+    "RUNNING": "发布中",
+    "DRAFT_SAVED": "已存草稿",
+    "PUBLISHED": "已发布",
+    "FAILED": "发布失败",
+    "ABORTED_RISK": "风控中止",
+}
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def status_label(value: object) -> str:
+    text = str(value or "")
+    return JOB_STATUS_LABELS.get(text, text or "未知")
+
+
+def candidate_status_label(value: object) -> str:
+    text = str(value or "")
+    return CANDIDATE_STATUS_LABELS.get(text, text or "未知")
+
+
+def publish_status_label(value: object) -> str:
+    text = str(value or "")
+    return PUBLISH_STATUS_LABELS.get(text, text or "未知")
+
+
+def direction_label(value: object) -> str:
+    return content_direction_label(str(value or ""))
 
 
 def short_datetime(value: object) -> str:
@@ -158,10 +210,12 @@ def system_health() -> dict[str, Any]:
             "publish_limit_per_platform": settings.daily_publish_limit_per_platform,
         },
         "policy": {
+            "automation_paused": settings.automation_paused,
             "discover_auto_enqueue": settings.discover_auto_enqueue,
             "auto_approve_green": settings.auto_approve_green,
             "publish_mode": settings.publish_mode,
             "publisher_type": settings.publisher_type,
+            "publisher_type_label": "真实手机" if settings.publisher_type == "adb" else "模拟模式",
         },
         "phone_screen_url": settings.effective_phone_screen_url,
         "disk": {
@@ -495,6 +549,7 @@ def request_render_endpoint(request: Request, job_id: str) -> RedirectResponse:
         can_retry_render = status == "FAILED" and job.get("failed_step") == "RENDERING"
         if status not in {"WAIT_REVIEW", "RENDERED"} and not can_retry_render:
             raise HTTPException(status_code=409, detail="任务尚未进入人工审片阶段")
+        require_available_ab_source(job_id)
         update_job_status(job_id, "RENDERING")
         _worker(request).submit(job_id)
         return _redirect(f"/jobs/{job_id}")
@@ -526,9 +581,18 @@ def request_publish_endpoint(request: Request, job_id: str, platform: str) -> Re
 
 def publish_status_api(job_id: str) -> dict[str, Any]:
     job = require_job(job_id)
+    records = []
+    for record in list_publish_records(job_id):
+        item = dict(record)
+        item["status_label"] = publish_status_label(record["status"])
+        item["platform_label"] = PLATFORM_NAMES.get(
+            str(record["platform"]), str(record["platform"])
+        )
+        records.append(item)
     return {
         "job_status": job["status"],
-        "records": list_publish_records(job_id),
+        "job_status_label": status_label(job["status"]),
+        "records": records,
         "phone_screen_url": get_settings().effective_phone_screen_url,
     }
 
@@ -650,6 +714,84 @@ def xianyu_page(request: Request) -> HTMLResponse:
     )
 
 
+def _content_test_views() -> list[dict[str, Any]]:
+    settings = get_settings()
+    tests = list_content_tests()
+    for test in tests:
+        for variant in test.get("variants", []):
+            job_id = str(variant["job_id"])
+            job_dir = settings.jobs_dir / job_id
+            storyboard_path = job_dir / "storyboard.json"
+            variant["has_video"] = (job_dir / "output" / "video_9x16.mp4").exists()
+            variant["has_cover"] = (job_dir / "output" / "cover_3x4.jpg").exists()
+            job_title = str(variant.get("job_title") or "").strip()
+            placeholder_title = f"{variant['variant']} 组测试素材"
+            if str(variant.get("title") or "").strip() in {
+                "",
+                placeholder_title,
+            } and job_title not in {
+                "",
+                "未命名任务",
+            }:
+                variant["title"] = job_title
+            variant["hook_title"] = ""
+            if storyboard_path.exists():
+                try:
+                    storyboard = load_storyboard(storyboard_path)
+                    variant["hook_title"] = (
+                        f"{storyboard.hook_title_line1} / {storyboard.hook_title_line2}"
+                    )
+                except (ValueError, KeyError, TypeError):
+                    pass
+    return tests
+
+
+def ab_page(request: Request) -> HTMLResponse:
+    return _templates(request).TemplateResponse(
+        request,
+        "ab.html",
+        {
+            "tests": _content_test_views(),
+            "directions": CONTENT_DIRECTIONS,
+            "nav_active": "ab",
+        },
+    )
+
+
+def create_ab_test_endpoint(
+    request: Request,
+    test_name: Annotated[str, Form()] = "",
+    direction_a: Annotated[str, Form()] = "drama",
+    title_a: Annotated[str, Form()] = "",
+    source_url_a: Annotated[str, Form()] = "",
+    direction_b: Annotated[str, Form()] = "satisfying",
+    title_b: Annotated[str, Form()] = "",
+    source_url_b: Annotated[str, Form()] = "",
+) -> RedirectResponse:
+    try:
+        _test_id, job_ids = create_content_test(
+            test_name,
+            [
+                {"direction": direction_a, "title": title_a, "source_url": source_url_a},
+                {"direction": direction_b, "title": title_b, "source_url": source_url_b},
+            ],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    worker = _worker(request)
+    for job_id in job_ids:
+        worker.submit(job_id)
+    return _redirect("/ab")
+
+
+def set_ab_winner_endpoint(test_id: str, variant: Annotated[str, Form(...)]) -> RedirectResponse:
+    try:
+        set_content_test_winner(test_id, variant)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="A/B 测试或分组不存在") from exc
+    return _redirect("/ab")
+
+
 def phone_page(request: Request) -> HTMLResponse:
     return _templates(request).TemplateResponse(
         request,
@@ -701,6 +843,18 @@ def require_editable_job(job_id: str) -> None:
     job = require_job(job_id)
     if str(job["status"]) not in {"WAIT_REVIEW", "RENDERED"}:
         raise HTTPException(status_code=409, detail="请等待任务进入人工审片阶段")
+    require_available_ab_source(job_id)
+
+
+def require_available_ab_source(job_id: str) -> None:
+    if not is_content_test_job(job_id):
+        return
+    job_dir = get_settings().jobs_dir / job_id
+    if not (job_dir / "raw.mp4").exists() or not (job_dir / "audio").is_dir():
+        raise HTTPException(
+            status_code=409,
+            detail="A/B 样片素材已过期清理\uff0c不能再编辑或重渲\uff1b当前成片仍可播放",
+        )
 
 
 def invalidate_render_output(job_id: str) -> None:
@@ -779,6 +933,10 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app = FastAPI(title="ClipForge", lifespan=lifespan)
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
     templates.env.filters["short_datetime"] = short_datetime
+    templates.env.filters["status_label"] = status_label
+    templates.env.filters["candidate_status_label"] = candidate_status_label
+    templates.env.filters["publish_status_label"] = publish_status_label
+    templates.env.filters["direction_label"] = direction_label
     app.state.templates = templates
     settings.ensure_directories()
     app.mount("/files/jobs", StaticFiles(directory=settings.jobs_dir), name="files")
@@ -843,6 +1001,9 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/integrations/feishu/clear", clear_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/test", test_feishu_webhook, methods=["POST"])
     app.add_api_route("/xianyu", xianyu_page, methods=["GET"], response_class=HTMLResponse)
+    app.add_api_route("/ab", ab_page, methods=["GET"], response_class=HTMLResponse)
+    app.add_api_route("/ab/tests", create_ab_test_endpoint, methods=["POST"])
+    app.add_api_route("/ab/tests/{test_id}/winner", set_ab_winner_endpoint, methods=["POST"])
     app.add_api_route("/phone", phone_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/api/device/status", device_status_api, methods=["GET"])
     app.add_api_route("/api/device/wake", device_wake_api, methods=["POST"])

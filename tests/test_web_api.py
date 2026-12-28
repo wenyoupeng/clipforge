@@ -29,6 +29,121 @@ def test_index_and_job_submission_api() -> None:
         assert payload[0]["status"] == "QUEUED"
 
 
+def test_ab_test_page_creation_and_chinese_statuses() -> None:
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get("/ab")
+        assert response.status_code == 200
+        assert "新建一组 A/B 样片" in response.text
+
+        created = client.post(
+            "/ab/tests",
+            data={
+                "test_name": "第一轮方向测试",
+                "direction_a": "drama",
+                "title_a": "剧情样片",
+                "source_url_a": "https://example.com/drama",
+                "direction_b": "satisfying",
+                "title_b": "解压样片",
+                "source_url_b": "https://example.com/satisfying",
+            },
+            follow_redirects=False,
+        )
+        assert created.status_code == 303
+
+        page = client.get("/ab")
+        assert "剧情样片" in page.text
+        assert "解压样片" in page.text
+        assert "排队等待" in page.text
+        assert ">QUEUED<" not in page.text
+
+        jobs = client.get("/api/jobs").json()
+        from clipforge.config import get_settings
+
+        first_job_dir = get_settings().jobs_dir / jobs[0]["id"] / "output"
+        first_job_dir.mkdir(parents=True, exist_ok=True)
+        (first_job_dir / "video_9x16.mp4").write_bytes(b"video")
+        (first_job_dir / "cover_3x4.jpg").write_bytes(b"cover")
+        rendered_page = client.get("/ab")
+        assert f"/files/jobs/{jobs[0]['id']}/output/video_9x16.mp4" in rendered_page.text
+        assert f"/files/jobs/{jobs[0]['id']}/output/cover_3x4.jpg" in rendered_page.text
+
+        winner = client.post(
+            "/ab/tests/invalid/winner", data={"variant": "A"}, follow_redirects=False
+        )
+        assert winner.status_code == 404
+        assert {job["content_direction"] for job in jobs} == {"drama", "satisfying"}
+
+
+def test_ab_page_prefers_ingested_source_title_for_blank_variant() -> None:
+    from clipforge.db import create_content_test, update_placeholder_job_title
+
+    _test_id, job_ids = create_content_test(
+        "标题回填",
+        [
+            {"direction": "drama", "title": "", "source_url": "https://example.com/drama"},
+            {
+                "direction": "satisfying",
+                "title": "",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+    update_placeholder_job_title(job_ids[0], "剧情源站标题")
+    update_placeholder_job_title(job_ids[1], "解压源站标题")
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        page = client.get("/ab")
+
+    assert page.status_code == 200
+    assert "剧情源站标题" in page.text
+    assert "解压源站标题" in page.text
+    assert "A 组测试素材" not in page.text
+    assert "B 组测试素材" not in page.text
+
+
+def test_expired_ab_sample_edit_preserves_existing_video() -> None:
+    from clipforge.config import get_settings
+    from clipforge.db import create_content_test
+    from clipforge.schemas import dump_shots, dump_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    _test_id, job_ids = create_content_test(
+        "过期素材保护",
+        [
+            {"direction": "drama", "title": "", "source_url": "https://example.com/drama"},
+            {
+                "direction": "satisfying",
+                "title": "",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+    job_id = job_ids[0]
+    update_job_status(job_id, "RENDERED")
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True)
+    (output_dir / "video_9x16.mp4").write_bytes(b"finished")
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        edited = client.post(
+            f"/jobs/{job_id}/lines/L01/shots",
+            data={"shot_ids": ["S01", "S02"]},
+            follow_redirects=False,
+        )
+        assert edited.status_code == 409
+        rendered = client.post(f"/jobs/{job_id}/render", follow_redirects=False)
+        assert rendered.status_code == 409
+
+    assert (output_dir / "video_9x16.mp4").read_bytes() == b"finished"
+    assert get_job(job_id)["status"] == "RENDERED"
+
+
 def test_attention_queue_includes_jobs_older_than_recent_list_limit() -> None:
     old_job_id = create_job("url", "https://example.com/old", "旧的待审任务")
     update_job_status(old_job_id, "WAIT_REVIEW")

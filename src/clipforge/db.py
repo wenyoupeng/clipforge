@@ -7,6 +7,7 @@ from types import TracebackType
 from typing import Any, Literal
 
 from clipforge.config import get_settings
+from clipforge.content_directions import normalize_content_direction
 
 JOB_STATUSES = [
     "QUEUED",
@@ -86,6 +87,7 @@ def init_db() -> None:
                 failed_step TEXT,
                 error_message TEXT,
                 traceback TEXT,
+                content_direction TEXT NOT NULL DEFAULT 'court',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -177,6 +179,35 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS content_tests (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                winner_variant TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS content_test_variants (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                test_id TEXT NOT NULL REFERENCES content_tests(id) ON DELETE CASCADE,
+                variant TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                title TEXT NOT NULL,
+                source_url TEXT NOT NULL,
+                job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                UNIQUE(test_id, variant),
+                UNIQUE(job_id)
+            )
+            """
+        )
+        _ensure_column(conn, "jobs", "content_direction", "TEXT NOT NULL DEFAULT 'court'")
         _ensure_column(conn, "publish_records", "request_source", "TEXT NOT NULL DEFAULT 'auto'")
         _ensure_column(conn, "publish_records", "progress_step", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "agent_logs", "screenshot_path", "TEXT")
@@ -188,6 +219,10 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_publish_records_job ON publish_records(job_id)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_job ON llm_usage(job_id)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_content_test_variants_test "
+            "ON content_test_variants(test_id)"
+        )
         migrate_watch_sources_table(conn)
 
 
@@ -261,7 +296,12 @@ def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
     return dict(row)
 
 
-def create_job(source_type: str, source_value: str, title: str = "") -> str:
+def create_job(
+    source_type: str,
+    source_value: str,
+    title: str = "",
+    content_direction: str = "court",
+) -> str:
     if source_type not in {"url", "upload"}:
         raise ValueError("source_type must be 'url' or 'upload'")
     job_id = uuid.uuid4().hex[:12]
@@ -269,10 +309,21 @@ def create_job(source_type: str, source_value: str, title: str = "") -> str:
     with connect() as conn:
         conn.execute(
             """
-            INSERT INTO jobs (id, title, source_type, source_value, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'QUEUED', ?, ?)
+            INSERT INTO jobs (
+                id, title, source_type, source_value, status,
+                content_direction, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?)
             """,
-            (job_id, title or "未命名任务", source_type, source_value, now, now),
+            (
+                job_id,
+                title or "未命名任务",
+                source_type,
+                source_value,
+                normalize_content_direction(content_direction),
+                now,
+                now,
+            ),
         )
     return job_id
 
@@ -304,6 +355,38 @@ def list_jobs_by_status(status: str) -> list[dict[str, Any]]:
             "SELECT * FROM jobs WHERE status = ? ORDER BY created_at ASC", (status,)
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def list_jobs_with_manual_pending_publish() -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT j.*, GROUP_CONCAT(p.platform) AS manual_platforms
+            FROM jobs j
+            JOIN publish_records p ON p.job_id = j.id
+            WHERE j.status = 'PUBLISHING'
+              AND p.request_source = 'manual'
+              AND p.status IN ('PENDING', 'RUNNING')
+            GROUP BY j.id
+            ORDER BY j.updated_at ASC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def update_placeholder_job_title(job_id: str, title: str) -> None:
+    clean_title = title.strip()
+    if not clean_title:
+        return
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE jobs
+            SET title = ?, updated_at = ?
+            WHERE id = ? AND title IN ('', '未命名任务')
+            """,
+            (clean_title, local_now(), job_id),
+        )
 
 
 def update_job_status(
@@ -370,6 +453,107 @@ def prepare_retry(job_id: str) -> str:
             (failed_step, local_now(), job_id),
         )
     return failed_step
+
+
+def create_content_test(name: str, variants: list[dict[str, str]]) -> tuple[str, list[str]]:
+    if len(variants) != 2:
+        raise ValueError("A/B 测试必须包含 A、B 两个方向样本")
+    test_id = uuid.uuid4().hex[:12]
+    now = local_now()
+    job_ids: list[str] = []
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO content_tests (id, name, winner_variant, note, created_at, updated_at)
+            VALUES (?, ?, '', '', ?, ?)
+            """,
+            (test_id, name.strip() or "未命名 A/B 测试", now, now),
+        )
+        for index, item in enumerate(variants):
+            variant = "AB"[index]
+            direction = normalize_content_direction(item.get("direction"))
+            source_url = str(item.get("source_url", "")).strip()
+            if not source_url.startswith(("http://", "https://")):
+                raise ValueError(f"{variant} 组素材链接无效")
+            operator_title = str(item.get("title", "")).strip()
+            display_title = operator_title or f"{variant} 组测试素材"
+            job_id = uuid.uuid4().hex[:12]
+            conn.execute(
+                """
+                INSERT INTO jobs (
+                    id, title, source_type, source_value, status,
+                    content_direction, created_at, updated_at
+                )
+                VALUES (?, ?, 'url', ?, 'QUEUED', ?, ?, ?)
+                """,
+                (job_id, operator_title, source_url, direction, now, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO content_test_variants (
+                    test_id, variant, direction, title, source_url, job_id, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (test_id, variant, direction, display_title, source_url, job_id, now),
+            )
+            job_ids.append(job_id)
+    return test_id, job_ids
+
+
+def list_content_tests() -> list[dict[str, Any]]:
+    with connect() as conn:
+        tests = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM content_tests ORDER BY created_at DESC"
+            ).fetchall()
+        ]
+        variants = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT
+                    v.*,
+                    j.status AS job_status,
+                    j.title AS job_title,
+                    j.error_message AS job_error_message,
+                    j.updated_at AS job_updated_at
+                FROM content_test_variants v
+                JOIN jobs j ON j.id = v.job_id
+                ORDER BY v.test_id, v.variant
+                """
+            ).fetchall()
+        ]
+    by_test: dict[str, list[dict[str, Any]]] = {}
+    for variant in variants:
+        by_test.setdefault(str(variant["test_id"]), []).append(variant)
+    for test in tests:
+        test["variants"] = by_test.get(str(test["id"]), [])
+    return tests
+
+
+def is_content_test_job(job_id: str) -> bool:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM content_test_variants WHERE job_id = ?", (job_id,)
+        ).fetchone()
+    return row is not None
+
+
+def set_content_test_winner(test_id: str, variant: str) -> None:
+    variant = variant.strip().upper()
+    with connect() as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM content_test_variants WHERE test_id = ? AND variant = ?",
+            (test_id, variant),
+        ).fetchone()
+        if exists is None:
+            raise KeyError("content test variant not found")
+        conn.execute(
+            "UPDATE content_tests SET winner_variant = ?, updated_at = ? WHERE id = ?",
+            (variant, local_now(), test_id),
+        )
 
 
 def append_agent_log(

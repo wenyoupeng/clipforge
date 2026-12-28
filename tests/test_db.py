@@ -178,6 +178,42 @@ def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None
     assert (job_dir / "storyboard.json").exists()
 
 
+def test_cleanup_removes_intermediates_for_old_rendered_ab_samples() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from clipforge.config import get_settings
+    from clipforge.db import create_content_test
+    from clipforge.scheduler import cleanup_old_job_files
+
+    _test_id, job_ids = create_content_test(
+        "清理 AB 样片",
+        [
+            {"direction": "drama", "title": "", "source_url": "https://example.com/drama"},
+            {
+                "direction": "satisfying",
+                "title": "",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+    job_id = job_ids[0]
+    update_job_status(job_id, "RENDERED")
+    old_time = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    with connect() as conn:
+        conn.execute("UPDATE jobs SET updated_at = ? WHERE id = ?", (old_time, job_id))
+    job_dir = get_settings().jobs_dir / job_id
+    (job_dir / "audio").mkdir(parents=True)
+    (job_dir / "output").mkdir()
+    (job_dir / "raw.mp4").write_bytes(b"raw")
+    (job_dir / "audio" / "L01.mp3").write_bytes(b"audio")
+    (job_dir / "output" / "video_9x16.mp4").write_bytes(b"output")
+
+    assert cleanup_old_job_files(retention_days=7) == 1
+    assert not (job_dir / "raw.mp4").exists()
+    assert not (job_dir / "audio").exists()
+    assert (job_dir / "output" / "video_9x16.mp4").exists()
+
+
 def test_pending_publish_mode_follows_current_env_switch() -> None:
     from clipforge.db import ensure_publish_records, get_publish_record_for_platform
 
@@ -238,3 +274,77 @@ def test_list_jobs_by_status_is_not_capped_by_recent_jobs() -> None:
         update_job_status(newer_id, "COMPLETED")
 
     assert [job["id"] for job in list_jobs_by_status("PUBLISHING")] == [publishing_id]
+
+
+def test_content_test_creation_and_winner() -> None:
+    from clipforge.db import create_content_test, list_content_tests, set_content_test_winner
+
+    test_id, job_ids = create_content_test(
+        "第一轮方向测试",
+        [
+            {
+                "direction": "drama",
+                "title": "剧情样片",
+                "source_url": "https://example.com/drama",
+            },
+            {
+                "direction": "satisfying",
+                "title": "解压样片",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+
+    tests = list_content_tests()
+    assert len(tests) == 1
+    assert tests[0]["id"] == test_id
+    assert len(job_ids) == 2
+    assert [item["variant"] for item in tests[0]["variants"]] == ["A", "B"]
+    assert [item["direction"] for item in tests[0]["variants"]] == ["drama", "satisfying"]
+    assert all(item["job_status"] == "QUEUED" for item in tests[0]["variants"])
+
+    set_content_test_winner(test_id, "B")
+    assert list_content_tests()[0]["winner_variant"] == "B"
+
+
+def test_manual_pending_publish_jobs_exclude_automatic_only_records() -> None:
+    from clipforge.db import (
+        ensure_publish_records,
+        get_publish_record_for_platform,
+        list_jobs_with_manual_pending_publish,
+        mark_publish_record_manual,
+    )
+
+    automatic_job_id = create_job("upload", "dummy.mp4", "自动发布")
+    ensure_publish_records(automatic_job_id, ["douyin"], "draft")
+    update_job_status(automatic_job_id, "PUBLISHING")
+    manual_job_id = create_job("upload", "dummy.mp4", "手动发布")
+    ensure_publish_records(manual_job_id, ["kuaishou"], "draft")
+    record = get_publish_record_for_platform(manual_job_id, "kuaishou")
+    assert record is not None
+    mark_publish_record_manual(int(record["id"]))
+    update_job_status(manual_job_id, "PUBLISHING")
+
+    rows = list_jobs_with_manual_pending_publish()
+
+    assert [row["id"] for row in rows] == [manual_job_id]
+    assert rows[0]["manual_platforms"] == "kuaishou"
+
+
+def test_content_test_blank_title_lets_ingest_use_source_title() -> None:
+    from clipforge.db import create_content_test, list_content_tests
+
+    _test_id, job_ids = create_content_test(
+        "空标题测试",
+        [
+            {"direction": "drama", "title": "", "source_url": "https://example.com/drama"},
+            {
+                "direction": "satisfying",
+                "title": "解压样片",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+
+    assert get_job(job_ids[0])["title"] == ""
+    assert list_content_tests()[0]["variants"][0]["title"] == "A 组测试素材"

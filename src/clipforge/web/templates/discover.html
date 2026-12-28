@@ -19,7 +19,7 @@
   <div class="grid-4">
     <div class="stat"><strong>后台调度</strong><span class="value {{ 'ok' if discovery_status.running else 'bad' }}">{{ '运行中' if discovery_status.running else '未运行' }}</span></div>
     <div class="stat"><strong>上次后台抓取</strong><span class="value" style="font-size:16px">{{ discovery_status.last_run_at or '尚未运行' }}</span></div>
-    <div class="stat"><strong>下次抓取</strong><span class="value" style="font-size:16px">{% if discovery_status.countdown_seconds is not none %}约 {{ (discovery_status.countdown_seconds / 60)|round(1) }} 分钟后{% else %}等待调度{% endif %}</span><br><small>{{ discovery_status.next_run_at or '' }}</small></div>
+    <div class="stat"><strong>下次抓取</strong><span class="value" style="font-size:16px">{% if health.policy.automation_paused %}定时自动化已暂停{% elif discovery_status.countdown_seconds is not none %}约 {{ (discovery_status.countdown_seconds / 60)|round(1) }} 分钟后{% else %}等待调度{% endif %}</span><br><small>{{ discovery_status.next_run_at or '' }}</small></div>
     <div class="stat"><strong>今日自动入队</strong><span class="value">{{ health.quota.auto_jobs }}/{{ health.quota.auto_job_limit }}</span><br><small>自动入队 {{ '开' if health.policy.discover_auto_enqueue else '关' }} · 全绿自动渲染 {{ '开' if health.policy.auto_approve_green else '关' }}</small></div>
   </div>
 </section>
@@ -125,7 +125,7 @@
           <td><strong>{{ item.title }}</strong><br><small style="word-break:break-all"><a href="{{ item.source_url }}" target="_blank" rel="noopener">{{ item.source_url }}</a></small><br>
             <small class="muted">{% if item.duration_sec %}{{ '%.0f'|format(item.duration_sec) }}s{% else %}时长未知{% endif %} · {{ item.published_at or '' }}</small></td>
           <td>{{ item.source_name }}</td>
-          <td><span class="badge {{ item.status }}">{{ item.status }}</span>{% if item.job_id %}<br><a href="/jobs/{{ item.job_id }}">{{ item.job_id }}</a>{% endif %}</td>
+          <td><span class="badge {{ item.status }}">{{ item.status|candidate_status_label }}</span>{% if item.job_id %}<br><a href="/jobs/{{ item.job_id }}">{{ item.job_id }}</a>{% endif %}</td>
           <td>{{ item.ai_reason }}</td>
           <td>
             {% if item.status == 'NEW' %}

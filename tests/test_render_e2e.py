@@ -116,6 +116,49 @@ def test_subtitle_chunks_preserve_highlight_keywords() -> None:
     assert "".join(chunks) == text
 
 
+def test_render_cover_label_follows_content_direction(monkeypatch) -> None:
+    from clipforge.config import get_settings
+    from clipforge.pipeline import render
+    from clipforge.schemas import dump_shots, dump_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    job_id = create_job(
+        "url", "https://example.com/video", "解压测试", content_direction="satisfying"
+    )
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "raw.mp4").write_bytes(b"video")
+    (job_dir / "audio").mkdir()
+    (job_dir / "audio" / "L01.mp3").write_bytes(b"audio")
+    shots = make_shots()
+    storyboard = make_storyboard()
+    dump_shots(job_dir / "shots.json", shots)
+    dump_storyboard(job_dir / "storyboard.json", storyboard)
+
+    monkeypatch.setattr(
+        render,
+        "_render_line_segment",
+        lambda *_args, **_kwargs: _args[3].write_bytes(b"segment"),
+    )
+    monkeypatch.setattr(
+        render,
+        "_concat_final",
+        lambda *_args, **_kwargs: _args[4].write_bytes(b"video"),
+    )
+    captured: list[str] = []
+
+    def fake_make_cover(*_args, **_kwargs) -> None:
+        captured.append(str(_args[4]))
+        _args[3].write_bytes(b"cover")
+
+    monkeypatch.setattr(render, "make_cover", fake_make_cover)
+
+    result = render.render_job(job_id)
+
+    assert result["video"].endswith("video_9x16.mp4")
+    assert captured == ["解压修复 · 过程爽感"]
+
+
 def test_multiline_narration_uses_ass_line_breaks(tmp_path) -> None:
     from clipforge.pipeline.render import write_subtitles
     from tests.conftest import make_storyboard

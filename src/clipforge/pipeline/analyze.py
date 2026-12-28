@@ -6,6 +6,7 @@ from pathlib import Path
 from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionUserMessageParam
 
 from clipforge.config import get_settings
+from clipforge.content_directions import CONTENT_DIRECTIONS, normalize_content_direction
 from clipforge.db import require_job
 from clipforge.llm_client import LLMBudgetExceeded, LLMClient
 from clipforge.schemas import (
@@ -166,15 +167,19 @@ def _prompt(
     transcript_context: str = "",
     error_feedback: str = "",
     source_description: str = "",
+    content_direction: str = "court",
 ) -> str:
     feedback_line = f"上一次错误\uff1a{error_feedback}" if error_feedback else ""
     description_block = source_description or "无可用素材描述。"
     subtitle_block = (
         transcript_context or "无可用字幕\uff0c只能使用素材标题、素材描述和画面可见信息。"
     )
+    direction = CONTENT_DIRECTIONS[normalize_content_direction(content_direction)]
     return f"""
-你是服务国内短视频用户的海外纪实二创编导,主攻法庭、执法、调解现场\uff0c兼顾奇闻异物和自动化农业/工厂。请根据输入的镜头编号拼图\uff0c把海外素材重写成一条让国内用户愿意看完的中文口播分镜。不要做逐句翻译\uff0c不要写泛泛的解说腔。
+你是服务国内短视频用户的海外纪实二创编导,{direction['audience']}。请根据输入的镜头编号拼图\uff0c把海外素材重写成一条让国内用户愿意看完的中文口播分镜。不要做逐句翻译\uff0c不要写泛泛的解说腔。
 素材标题(最高优先级事实锚点):{job_title}
+内容方向:{direction['label']}
+方向创作要求:{direction['guidance']}
 素材描述(辅助事实\uff0c可能包含时间戳、作者总结或宣传内容):
 {description_block}
 原声字幕参考(按镜头编号\uff0c可能缺失或识别有误\uff0c只能作为事实辅助):
@@ -183,8 +188,8 @@ def _prompt(
 - 先围绕素材标题确定唯一核心事件或人物冲突;如果是合集\uff0c只选画面里最清楚、最有冲突的一个事件\uff0c不要贪多。
 - 第一句必须在 3 秒内说出具体冲突、证据或结果\uff0c例如“她刚否认\uff0c执法记录仪就出场”“法官只给两个选择”;禁止使用“海外好物”“太会玩了”“震惊”“奇葩”“家人们”“先别划走”“你绝对没见过”等空泛套话。
 - 只把素材标题、素材描述、原声字幕和画面可见信息当事实;不能编造罪名、判决结果、罚款金额、人物身份、日期地点、购买信息或未出现的动作。看不清时只能描述可见状态\uff0c如“当事人仍在辩解”“法官继续追问”。
-- 本土化不是硬扯商品\uff0c而是解释清楚规则冲突和人情反差\uff1a谁说了什么、证据如何打脸、法官/警察怎么处理、这个结果为什么有争议。
-- 口播节奏为冲突钩子、事情起因、关键问答或动作、证据/反转、处理结果、评论互动;多用短句、具体动作和反差\uff0c少堆砌形容词。
+- 本土化不是硬扯商品\uff0c而是解释清楚冲突、反差或结果\uff1a谁做了什么、关键证据或过程是什么、最后怎么处理、这个结果为什么值得讨论。
+- 口播节奏为冲突/反差钩子、事情起因、关键问答或动作、证据/过程/反转、处理结果、评论互动;多用短句、具体动作和反差\uff0c少堆砌形容词。
 - 血腥重伤、露骨伤亡和儿童受侵害细节不要渲染;遇到这类画面只概括事件\uff0c不写刺激性细节。
 必须只返回一个 JSON 对象,不要输出 Markdown。字段要求:
 - hook_title_line1、hook_title_line2:每行最多 10 个汉字\uff0c必须具体点名冲突、证据或结果\uff0c不能写“海外好物”
@@ -198,7 +203,11 @@ def _prompt(
 
 
 def openai_compat_storyboard(
-    job_id: str, job_dir: Path, shots: list[Shot], job_title: str
+    job_id: str,
+    job_dir: Path,
+    shots: list[Shot],
+    job_title: str,
+    content_direction: str = "court",
 ) -> Storyboard:
     sheets = sorted((job_dir / "sheets").glob("sheet_*.jpg"))
     if not sheets:
@@ -218,6 +227,7 @@ def openai_compat_storyboard(
                     transcript_context,
                     error_feedback,
                     source_description,
+                    content_direction,
                 ),
             }
         ]
@@ -286,8 +296,15 @@ def analyze_job(job_id: str) -> Storyboard:
         corrected = apply_text_card_annotations(shots, storyboard)
         validate_storyboard_references(storyboard, corrected)
     else:
-        job_title = source_title_from_meta(job_dir) or str(require_job(job_id)["title"])
-        storyboard = openai_compat_storyboard(job_id, job_dir, shots, job_title)
+        job = require_job(job_id)
+        job_title = source_title_from_meta(job_dir) or str(job["title"])
+        storyboard = openai_compat_storyboard(
+            job_id,
+            job_dir,
+            shots,
+            job_title,
+            str(job.get("content_direction") or "court"),
+        )
         corrected = apply_text_card_annotations(shots, storyboard)
     dump_shots(job_dir / "shots.json", corrected)
     dump_storyboard(job_dir / "storyboard.json", storyboard)
