@@ -94,7 +94,7 @@ def test_livestream_source_credit_does_not_filter_edited_court_clips() -> None:
         + "Footage: 36th District Court official live stream."
     )
     live_archive = item("https://example.com/live", title="Court hearing archive")
-    live_archive.description = "Full livestream replay of the complete hearing."
+    live_archive.description = "Full live stream replay of the complete hearing."
 
     assert passes_deterministic_filters(court_clip) is True
     assert passes_deterministic_filters(live_archive) is False
