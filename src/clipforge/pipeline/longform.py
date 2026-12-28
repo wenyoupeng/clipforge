@@ -417,12 +417,3 @@ def validate_longform_plan_ready(plan: LongformPlan) -> None:
     ]
     if missing:
         raise ValueError(f"缺少解说音频:{','.join(missing)}")
-    overrun = [
-        segment.id
-        for segment in plan.segments
-        if segment.mode == "narration"
-        and segment.audio_duration is not None
-        and float(segment.audio_duration) > segment.duration + 0.5
-    ]
-    if overrun:
-        raise ValueError(f"解说音频超出对应原片范围:{','.join(overrun)}")

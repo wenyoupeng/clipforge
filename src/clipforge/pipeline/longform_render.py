@@ -222,7 +222,15 @@ def render_narration_segment(
         )
         labels.append(f"[{label}]")
     filters.append("".join(labels) + f"concat=n={chunk_count}:v=1:a=0[cat]")
-    filters.append(f"[cat]{_base_video_filter(subtitle_path, censor=segment.censor)}[vout]")
+    video_label = "cat"
+    if visual_duration > source_duration:
+        filters.append(
+            f"[cat]tpad=stop_mode=clone:stop_duration={visual_duration - source_duration:.3f}[padded]"
+        )
+        video_label = "padded"
+    filters.append(
+        f"[{video_label}]{_base_video_filter(subtitle_path, censor=segment.censor)}[vout]"
+    )
     _run_segment_ffmpeg(
         raw_video,
         segment,

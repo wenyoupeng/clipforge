@@ -249,9 +249,7 @@ def test_snap_plan_to_subtitles_reverts_when_boundaries_would_overlap() -> None:
     assert [(segment.start, segment.end) for segment in snapped.segments] == [(0, 15), (15, 22)]
 
 
-def test_validate_longform_rejects_narration_audio_overrun() -> None:
-    import pytest
-
+def test_validate_longform_allows_padded_narration_overrun() -> None:
     from clipforge.pipeline.longform import validate_longform_plan_ready
 
     plan = LongformPlan(
@@ -271,5 +269,35 @@ def test_validate_longform_rejects_narration_audio_overrun() -> None:
         ],
     )
 
-    with pytest.raises(ValueError, match="超出对应原片范围"):
-        validate_longform_plan_ready(plan)
+    validate_longform_plan_ready(plan)
+
+
+def test_narration_overrun_pads_video_inside_approved_range(tmp_path: Path, monkeypatch) -> None:
+    from clipforge.pipeline.longform_render import render_narration_segment
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        "clipforge.pipeline.longform_render.run_command",
+        lambda command, timeout=0: commands.append(command),
+    )
+    raw = tmp_path / "raw.mp4"
+    raw.write_bytes(b"fake")
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    (audio_dir / "LF01.mp3").write_bytes(b"fake")
+    segment = LongformSegment(
+        id="LF01",
+        start=0,
+        end=30,
+        mode="narration",
+        narration="过渡解说",
+        audio_path="audio/LF01.mp3",
+        audio_duration=35,
+    )
+    subtitles = tmp_path / "segment.ass"
+    subtitles.write_text("", encoding="utf-8")
+
+    render_narration_segment(raw, segment, subtitles, tmp_path / "segments" / "LF01.mp4")
+
+    filter_complex = commands[0][commands[0].index("-filter_complex") + 1]
+    assert "tpad=stop_mode=clone:stop_duration=5.000" in filter_complex
