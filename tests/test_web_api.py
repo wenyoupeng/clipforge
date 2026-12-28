@@ -29,6 +29,37 @@ def test_index_and_job_submission_api() -> None:
         assert payload[0]["status"] == "QUEUED"
 
 
+def test_attention_queue_includes_jobs_older_than_recent_list_limit() -> None:
+    old_job_id = create_job("url", "https://example.com/old", "旧的待审任务")
+    update_job_status(old_job_id, "WAIT_REVIEW")
+    for index in range(100):
+        create_job("url", f"https://example.com/new-{index}", f"新任务{index}")
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "旧的待审任务" in response.text
+        assert "去审片" in response.text
+
+
+def test_attention_queue_keeps_new_review_visible_behind_old_failures() -> None:
+    for index in range(5):
+        failed_id = create_job("url", f"https://example.com/failed-{index}", f"旧失败{index}")
+        update_job_status(failed_id, "FAILED")
+    review_id = create_job("url", "https://example.com/review", "新的待审任务")
+    update_job_status(review_id, "WAIT_REVIEW")
+    for index in range(100):
+        create_job("url", f"https://example.com/queued-{index}", f"排队任务{index}")
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "旧失败4" in response.text
+        assert "新的待审任务" in response.text
+
+
 def test_cross_site_write_requests_are_rejected() -> None:
     app = create_app(autostart_worker=False)
     with TestClient(app) as client:
@@ -630,6 +661,9 @@ def test_risk_notification_prefers_phone_screen_url(monkeypatch, isolated_settin
     class Response:
         def raise_for_status(self) -> None:
             return None
+
+        def json(self) -> dict[str, object]:
+            return {"code": 0, "msg": "success"}
 
     def fake_post(_url: str, **kwargs: object) -> Response:
         payloads.append(kwargs)

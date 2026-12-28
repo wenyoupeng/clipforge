@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}ClipForge 闲鱼助手{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>闲鱼助手</h1>
+    <p>为闲鱼自动回复、采货和订单辅助预留的工作区。当前只做功能规划，不会读取或操作你的闲鱼账号。</p>
+  </div>
+  <span class="badge coming">规划中 · 未启用</span>
+</div>
+
+<section class="panel" aria-labelledby="xianyu-plan-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="xianyu-plan-title">规划中的自动化模块</h2>
+      <p>后续接入真实接口或手机自动化前，会先单独确认账号授权、风控边界和触发范围。</p>
+    </div>
+  </div>
+  <div class="grid-3">
+    <div class="stat">
+      <strong>消息自动回复</strong>
+      <span class="badge coming">预留</span>
+      <p class="muted">按商品、关键词和买家意图生成回复；人工可审阅常用话术。</p>
+    </div>
+    <div class="stat">
+      <strong>采货助手</strong>
+      <span class="badge coming">预留</span>
+      <p class="muted">监控目标商品、价格波动和上新，辅助判断利润空间。</p>
+    </div>
+    <div class="stat">
+      <strong>订单与售后提醒</strong>
+      <span class="badge coming">预留</span>
+      <p class="muted">集中提示待发货、待收货、退款和需要人工介入的会话。</p>
+    </div>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="xianyu-boundary-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="xianyu-boundary-title">边界与安全</h2>
+      <p>预留入口不等于自动执行，后续每一步都需要明确开关。</p>
+    </div>
+  </div>
+  <ul class="feature-list">
+    <li><strong>默认人工确认</strong>真实发送消息、下单、改价、收款相关动作不会默认自动执行。</li>
+    <li><strong>独立凭据存储</strong>如果需要登录态或接口密钥，将使用独立配置和脱敏展示，不与飞书 Webhook 混用。</li>
+    <li><strong>风险控制</strong>频控、黑白名单、敏感词、异常暂停和手动接管按钮会先于自动执行上线。</li>
+    <li><strong>与视频流水线隔离</strong>闲鱼助手作为独立功能区，不影响 ClipForge 抓视频、剪辑和发布。</li>
+  </ul>
+</section>
+{% endblock %}

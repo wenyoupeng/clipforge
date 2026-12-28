@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}ClipForge 集成中心{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>集成中心</h1>
+    <p>集中管理通知与未来业务接口。飞书 Webhook 可以直接在网页保存，不需要登录服务器改环境变量。</p>
+  </div>
+</div>
+
+{% if notice %}<div class="panel" style="border-color:#bbe8c9;background:var(--success-soft)"><strong class="ok">{{ notice }}</strong></div>{% endif %}
+{% if error %}<div class="panel" style="border-color:#f0c8cc;background:var(--danger-soft)"><strong class="bad">{{ error }}</strong></div>{% endif %}
+
+<section class="panel" aria-labelledby="feishu-title">
+  <div class="integration-hero">
+    <div>
+      <h2 id="feishu-title">飞书群机器人 Webhook</h2>
+      <p class="help">用于发送待审片、成片完成、发布结束和风控异常通知。当前状态：<span class="badge {{ 'status-success' if feishu.configured }}">{{ '已配置' if feishu.configured else '未配置' }}</span> {% if feishu.configured %}<small>{{ feishu.source }} · <span class="mono">{{ feishu.masked_url }}</span></small>{% endif %}</p>
+    </div>
+    <form class="inline" method="post" action="/integrations/feishu/test"><button class="secondary">发送测试消息</button></form>
+  </div>
+  <div class="grid-2" style="margin-top:18px">
+    <div>
+      <h3>配置步骤</h3>
+      <ol>
+        <li>在飞书群「设置 → 群机器人」中添加自定义机器人。</li>
+        <li>复制 Webhook 地址，粘贴到右侧输入框。</li>
+        <li>保存后先点「发送测试消息」确认群里能收到。</li>
+      </ol>
+      <p class="muted">保存后只显示脱敏地址；留空保存不会覆盖现有配置。网页配置优先于 <span class="mono">FEISHU_WEBHOOK_URL</span> 环境变量。</p>
+    </div>
+    <div>
+      <form method="post" action="/integrations/feishu">
+        <label>飞书 Webhook 地址
+          <input name="feishu_webhook_url" type="url" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…">
+        </label>
+        <div class="actions" style="margin-top:12px">
+          <button>保存 Webhook</button>
+        </div>
+      </form>
+      {% if feishu.source == '网页配置' %}
+      <form method="post" action="/integrations/feishu/clear" style="margin-top:10px" onsubmit="return confirm('确定清除网页保存的飞书 Webhook?')">
+        <button class="secondary">清除网页配置</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="notify-types-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="notify-types-title">会通知什么</h2>
+      <p>不需要申请企业应用，只要群机器人 Webhook 就能工作。</p>
+    </div>
+  </div>
+  <ul class="feature-list">
+    <li><strong>等待人工审片</strong>视频节奏未全绿灯，需要打开任务页确认或微调。</li>
+    <li><strong>成片渲染完成</strong>成片已经生成，可以直接在手机上验收或进入发布流程。</li>
+    <li><strong>发布流程结束</strong>各平台草稿/发布结果汇总。</li>
+    <li><strong>风控与异常</strong>验证码、登录失效、设备掉线、流水线失败。</li>
+  </ul>
+</section>
+{% endblock %}
