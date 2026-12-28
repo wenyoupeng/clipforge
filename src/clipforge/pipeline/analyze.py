@@ -222,6 +222,20 @@ def apply_text_card_annotations(shots: list[Shot], storyboard: Storyboard) -> li
     return [shot.model_copy(update={"is_text_card": shot.id in text_cards}) for shot in shots]
 
 
+def source_title_from_meta(job_dir: Path) -> str:
+    meta_path = job_dir / "meta.json"
+    if not meta_path.exists():
+        return ""
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    title = meta.get("title")
+    if isinstance(title, str) and title.strip() and title.strip() != "未命名视频":
+        return title.strip()
+    return ""
+
+
 def analyze_job(job_id: str) -> Storyboard:
     settings = get_settings()
     job_dir = settings.jobs_dir / job_id
@@ -241,7 +255,7 @@ def analyze_job(job_id: str) -> Storyboard:
         corrected = apply_text_card_annotations(shots, storyboard)
         validate_storyboard_references(storyboard, corrected)
     else:
-        job_title = str(require_job(job_id)["title"])
+        job_title = source_title_from_meta(job_dir) or str(require_job(job_id)["title"])
         storyboard = openai_compat_storyboard(job_id, job_dir, shots, job_title)
         corrected = apply_text_card_annotations(shots, storyboard)
     dump_shots(job_dir / "shots.json", corrected)

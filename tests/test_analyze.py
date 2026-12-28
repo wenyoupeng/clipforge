@@ -31,11 +31,14 @@ def test_mock_storyboard_uses_documentary_identity() -> None:
 
 
 def test_analyze_job_passes_source_title_to_llm(monkeypatch, isolated_settings) -> None:
-    job_id = create_job("url", "https://example.com/court", "Judge Perkins court test")
+    job_id = create_job("url", "https://example.com/court", "人工备注")
     job_dir = isolated_settings.jobs_dir / job_id
     job_dir.mkdir(parents=True)
     shots = make_shots()
     dump_shots(job_dir / "shots.json", shots)
+    (job_dir / "meta.json").write_text(
+        '{"title": "Judge Perkins Caught Him Lying Down in Zoom Court"}', encoding="utf-8"
+    )
     isolated_settings.llm_provider = "openai_compat"
     captured: list[str] = []
 
@@ -49,7 +52,7 @@ def test_analyze_job_passes_source_title_to_llm(monkeypatch, isolated_settings) 
 
     storyboard = analyze_job(job_id)
 
-    assert captured == ["Judge Perkins court test"]
+    assert captured == ["Judge Perkins Caught Him Lying Down in Zoom Court"]
     assert storyboard is not None
 
 
