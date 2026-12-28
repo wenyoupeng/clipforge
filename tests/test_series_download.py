@@ -286,3 +286,31 @@ def test_invalid_subtitle_url_is_dropped_not_fatal(monkeypatch: pytest.MonkeyPat
 
     assert validated.video_m3u8 == streams.video_m3u8
     assert validated.subtitle_m3u8 is None
+
+
+def test_remote_hls_subtitle_command_uses_proxy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from clipforge.pipeline.series_download import _download_subtitle
+
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> None:
+        commands.append(command)
+        Path(command[-1]).write_text(
+            "1\n00:00:00,000 --> 00:00:01,000\n" + "hello\n" * 30, encoding="utf-8"
+        )
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.run_command", fake_run)
+    streams = EpisodeStreams(
+        source="vidrift-direct",
+        embed_url="https://embed.vidrift.net/embed/tv/111803/3/1",
+        video_m3u8="https://cdn.example/master.m3u8",
+        subtitle_m3u8="https://cdn.example/hls/subtitles_eng/index.m3u8",
+    )
+
+    result = _download_subtitle(streams, tmp_path, "white-lotus.s03e01", proxy="http://squid:3128")
+
+    assert result is not None
+    assert "-http_proxy" in commands[0]
+    assert "http://squid:3128" in commands[0]

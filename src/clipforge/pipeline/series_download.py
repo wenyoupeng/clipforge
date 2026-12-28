@@ -445,6 +445,8 @@ def _download_subtitle(
         ]
         if subtitle_input.startswith(("http://", "https://")):
             command.extend(["-headers", f"Referer: {origin}\r\n"])
+            if proxy:
+                command.extend(["-http_proxy", proxy])
         command.extend(
             [
                 "-i",
