@@ -315,6 +315,7 @@ def fetch_source_items(source: dict[str, Any]) -> list[DiscoveredItem]:
 def passes_deterministic_filters(item: DiscoveredItem) -> bool:
     if urlsplit(item.source_url).scheme not in {"http", "https"}:
         return False
+    text = f"{item.title} {item.description}".casefold()
     noise_probe = f"{item.title} {item.description[:500]}".casefold()
     strong_noise_pattern = re.compile(
         r"courses2day|\bfull\s+(?:movie|series|drama)\b|\bshort\s+drama\b"
@@ -325,7 +326,7 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
     if (
         "full stream" in noise_probe
         or "livestream" in noise_probe
-        or strong_noise_pattern.search(noise_probe)
+        or strong_noise_pattern.search(text)
         or title_noise_pattern.search(title_text)
     ):
         return False

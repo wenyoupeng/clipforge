@@ -100,6 +100,13 @@ def test_livestream_source_credit_does_not_filter_edited_court_clips() -> None:
     assert passes_deterministic_filters(live_archive) is False
 
 
+def test_blacklist_terms_are_still_found_late_in_long_descriptions() -> None:
+    long_description = item("https://example.com/long", title="Court hearing recap")
+    long_description.description = "ordinary context. " * 60 + "This is the official trailer."
+
+    assert passes_deterministic_filters(long_description) is False
+
+
 def test_duration_filter_uses_configured_maximum(isolated_settings) -> None:
     isolated_settings.max_video_seconds = 1500
 
