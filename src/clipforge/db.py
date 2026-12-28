@@ -495,6 +495,7 @@ def enqueue_series_download(
         raise ValueError("season and episode must be positive")
     now = local_now()
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             """
             SELECT id, status FROM series_downloads
