@@ -403,18 +403,22 @@ def _download_video(
         timeout=6 * 3600,
         on_line=progress_lines(progress_callback, "下载视频流"),
     )
-    run_command_stream(
-        [
-            *common_args,
-            "-f",
-            "ba[language=en]/bestaudio/ba",
-            "-o",
-            audio_template,
-            streams.video_m3u8,
-        ],
-        timeout=1800,
-        on_line=progress_lines(progress_callback, "下载英文音轨"),
-    )
+    audio_error: RuntimeError | None = None
+    try:
+        run_command_stream(
+            [
+                *common_args,
+                "-f",
+                "ba[language=en]/bestaudio/ba",
+                "-o",
+                audio_template,
+                streams.video_m3u8,
+            ],
+            timeout=1800,
+            on_line=progress_lines(progress_callback, "下载英文音轨"),
+        )
+    except RuntimeError as exc:
+        audio_error = exc
     video_parts = sorted(out_dir.glob(f"{base}.video.*"))
     audio_parts = sorted(out_dir.glob(f"{base}.audio.*"))
     media_suffixes = {".mp4", ".mkv", ".webm", ".m4a", ".mp3", ".aac"}
@@ -422,9 +426,38 @@ def _download_video(
     audio_part = next((path for path in audio_parts if path.suffix in media_suffixes), None)
     if video_part is None:
         raise FileNotFoundError("yt-dlp 未产出剧集视频流")
-    if audio_part is None:
-        raise FileNotFoundError("yt-dlp 未产出剧集音频流")
     target = out_dir / f"{base}.mp4"
+    if audio_part is None:
+        _, _, _, has_audio = video_info(video_part)
+        if not has_audio:
+            raise FileNotFoundError("yt-dlp 未产出剧集音频流") from audio_error
+        if progress_callback is not None:
+            progress_callback("整理合并流视频")
+        run_command(
+            [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(video_part),
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                str(target),
+            ],
+            timeout=1800,
+        )
+        video_part.unlink(missing_ok=True)
+        if not target.exists():
+            raise FileNotFoundError("ffmpeg 未产出整理后的剧集 mp4")
+        return target
     if progress_callback is not None:
         progress_callback("合并音视频")
     run_command(

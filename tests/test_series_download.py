@@ -181,3 +181,37 @@ def test_local_vtt_subtitle_command_omits_http_headers(
 
     assert result is not None
     assert "-headers" not in commands[0]
+
+
+def test_download_video_accepts_combined_stream(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from clipforge.pipeline.series_download import _download_video
+
+    base = "show.s01e01"
+
+    def fake_stream(command: list[str], **kwargs: object) -> str:
+        if "bv*/bestvideo" in command:
+            (tmp_path / f"{base}.video.mp4").write_bytes(b"combined")
+            return "video"
+        raise RuntimeError("no audio-only format")
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> None:
+        Path(command[-1]).write_bytes(b"mp4")
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.run_command_stream", fake_stream)
+    monkeypatch.setattr("clipforge.pipeline.series_download.run_command", fake_run)
+    monkeypatch.setattr(
+        "clipforge.pipeline.series_download.video_info", lambda path: (10.0, 1920, 1080, True)
+    )
+    streams = EpisodeStreams(
+        source="test",
+        embed_url="https://embed.example/player",
+        video_m3u8="https://cdn.example/master.m3u8",
+        subtitle_m3u8=None,
+    )
+
+    result = _download_video(streams, tmp_path, base)
+
+    assert result == tmp_path / f"{base}.mp4"
+    assert result.exists()
