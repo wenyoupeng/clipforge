@@ -149,6 +149,18 @@ PUBLISH_PLATFORMS=
 
 这样定时抓源和后台自动发布都会暂停；手工提交的任务仍会进入队列并完成制作，便于在 `/ab` 验收。
 
+## 剧集云端下载
+
+管理台顶部新增「剧集下载」。配置 `TMDB_API_TOKEN`（TMDB API 读取令牌，Bearer 方式）后可按中文/英文剧名搜索剧集；也可以手动填写 TMDB ID、季和集数。下载任务进入独立后台队列，不阻塞短视频 Worker，页面会显示解析、视频流、英文音轨、字幕、合并和校验状态。
+
+```env
+TMDB_API_TOKEN=<TMDB API 读取令牌>
+STREAM_INGEST_PROXY=http://squid:3128
+SERIES_DOWNLOAD_DIR=./data/series
+```
+
+剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`。
+
 ## 戴尔 Ubuntu 服务器部署/更新
 
 服务器新站规范要求项目位于 `/opt/apps/clipforge`，公开 HTTP 只绑定 `127.0.0.1`，并用 `home-site` 自动挂载通配 DNS 与 HTTPS。一次性部署或更新：

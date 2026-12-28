@@ -26,6 +26,7 @@ from clipforge.db import (
     create_job,
     create_watch_source,
     delete_watch_source,
+    enqueue_series_download,
     ensure_publish_records,
     get_publish_record_for_platform,
     get_watch_source,
@@ -37,6 +38,7 @@ from clipforge.db import (
     list_jobs,
     list_jobs_by_status,
     list_publish_records,
+    list_series_downloads,
     list_watch_sources,
     mark_publish_record_manual,
     prepare_retry,
@@ -64,11 +66,14 @@ from clipforge.pipeline.discover import (
     run_discovery_once,
     test_source_connectivity,
 )
+from clipforge.pipeline.series_download import parse_episode_ranges
 from clipforge.pipeline.tts import regenerate_single_line_tts
 from clipforge.pipeline.validator import validate_storyboard_timing
 from clipforge.publish.device import ADBDevice
 from clipforge.scheduler import ClipForgeScheduler
 from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_storyboard
+from clipforge.series_worker import SeriesDownloadWorker
+from clipforge.tmdb import search_tv_series
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 REVIEW_EDIT_LOCK = threading.Lock()
@@ -93,6 +98,12 @@ CANDIDATE_STATUS_LABELS = {
     "IGNORED": "已忽略",
     "FILTERED": "已过滤",
 }
+SERIES_STATUS_LABELS = {
+    "QUEUED": "排队中",
+    "RUNNING": "下载中",
+    "COMPLETED": "已完成",
+    "FAILED": "失败",
+}
 PUBLISH_STATUS_LABELS = {
     "PENDING": "等待发布",
     "RUNNING": "发布中",
@@ -112,6 +123,11 @@ def status_label(value: object) -> str:
 def candidate_status_label(value: object) -> str:
     text = str(value or "")
     return CANDIDATE_STATUS_LABELS.get(text, text or "未知")
+
+
+def series_status_label(value: object) -> str:
+    text = str(value or "")
+    return SERIES_STATUS_LABELS.get(text, text or "未知")
 
 
 def publish_status_label(value: object) -> str:
@@ -706,6 +722,91 @@ def test_feishu_webhook() -> RedirectResponse:
     )
 
 
+def _series_file_view(path_text: str) -> dict[str, str]:
+    if not path_text:
+        return {}
+    settings = get_settings()
+    root = settings.series_download_dir.resolve()
+    path = Path(path_text)
+    if not path.exists():
+        return {}
+    try:
+        relative = path.resolve().relative_to(root)
+    except ValueError:
+        return {}
+    size = path.stat().st_size
+    size_label = f"{size / 1024**3:.2f} GB" if size >= 1024**3 else f"{size / 1024**2:.1f} MB"
+    return {
+        "url": "/files/series/" + quote(relative.as_posix(), safe="/"),
+        "size_label": size_label,
+    }
+
+
+def _series_download_views() -> list[dict[str, Any]]:
+    rows = list_series_downloads()
+    for item in rows:
+        item["status_label"] = series_status_label(item.get("status"))
+        video = _series_file_view(str(item.get("file_path") or ""))
+        item["file_url"] = video.get("url", "")
+        item["size_label"] = video.get("size_label", "")
+        subtitle = _series_file_view(str(item.get("subtitle_path") or ""))
+        item["subtitle_url"] = subtitle.get("url", "")
+    return rows
+
+
+def series_page(request: Request) -> HTMLResponse:
+    downloads = _series_download_views()
+    query = request.query_params.get("q", "").strip()
+    search_results = []
+    search_error = ""
+    if query:
+        try:
+            search_results = search_tv_series(query, get_settings().tmdb_api_token)
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            search_error = f"剧集搜索失败:{exc}"
+    return _templates(request).TemplateResponse(
+        request,
+        "series.html",
+        {
+            "downloads": downloads,
+            "active_count": sum(1 for item in downloads if item["status"] in {"QUEUED", "RUNNING"}),
+            "notice": request.query_params.get("notice", ""),
+            "error": request.query_params.get("error", ""),
+            "query": query,
+            "search_results": search_results,
+            "search_error": search_error,
+            "nav_active": "series",
+        },
+    )
+
+
+def search_series_endpoint(q: Annotated[str, Form(...)]) -> RedirectResponse:
+    return _redirect(f"/series?q={quote(q.strip())}")
+
+
+def enqueue_series_downloads_endpoint(
+    series_title: Annotated[str, Form()] = "",
+    series_slug: Annotated[str, Form(...)] = "",
+    tmdb_id: Annotated[int, Form(...)] = 0,
+    season: Annotated[int, Form(...)] = 1,
+    episodes: Annotated[str, Form(...)] = "",
+) -> RedirectResponse:
+    try:
+        episode_numbers = parse_episode_ranges(episodes)
+        for episode in episode_numbers:
+            enqueue_series_download(
+                tmdb_id,
+                series_slug,
+                season,
+                episode,
+                series_title=series_title,
+            )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    notice = quote(f"已加入 {len(episode_numbers)} 个剧集下载任务")
+    return _redirect(f"/series?notice={notice}")
+
+
 def xianyu_page(request: Request) -> HTMLResponse:
     return _templates(request).TemplateResponse(
         request,
@@ -924,11 +1025,15 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         init_db()
         worker = ClipForgeScheduler()
+        series_worker = SeriesDownloadWorker()
         app.state.worker = worker
+        app.state.series_worker = series_worker
         if autostart_worker:
             worker.start()
+            series_worker.start()
         yield
         worker.stop()
+        series_worker.stop()
 
     app = FastAPI(title="ClipForge", lifespan=lifespan)
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
@@ -936,10 +1041,16 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     templates.env.filters["status_label"] = status_label
     templates.env.filters["candidate_status_label"] = candidate_status_label
     templates.env.filters["publish_status_label"] = publish_status_label
+    templates.env.filters["series_status_label"] = series_status_label
     templates.env.filters["direction_label"] = direction_label
     app.state.templates = templates
     settings.ensure_directories()
     app.mount("/files/jobs", StaticFiles(directory=settings.jobs_dir), name="files")
+    app.mount(
+        "/files/series",
+        StaticFiles(directory=settings.series_download_dir),
+        name="series_files",
+    )
 
     @app.middleware("http")
     async def basic_auth(
@@ -1000,6 +1111,9 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/integrations/feishu", save_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/clear", clear_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/test", test_feishu_webhook, methods=["POST"])
+    app.add_api_route("/series", series_page, methods=["GET"], response_class=HTMLResponse)
+    app.add_api_route("/series/downloads", enqueue_series_downloads_endpoint, methods=["POST"])
+    app.add_api_route("/series/search", search_series_endpoint, methods=["POST"])
     app.add_api_route("/xianyu", xianyu_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/ab", ab_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/ab/tests", create_ab_test_endpoint, methods=["POST"])

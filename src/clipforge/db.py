@@ -36,6 +36,7 @@ PUBLISH_STATUSES = [
 TERMINAL_PUBLISH_STATUSES = {"DRAFT_SAVED", "PUBLISHED", "FAILED", "ABORTED_RISK"}
 SUCCESSFUL_PUBLISH_STATUSES = {"DRAFT_SAVED", "PUBLISHED"}
 WATCH_SOURCE_TYPES = {"youtube_rss", "ytdlp_playlist", "rss", "dailymotion_api"}
+SERIES_DOWNLOAD_STATUSES = {"QUEUED", "RUNNING", "COMPLETED", "FAILED"}
 
 
 def local_now() -> str:
@@ -193,6 +194,27 @@ def init_db() -> None:
         )
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS series_downloads (
+                id TEXT PRIMARY KEY,
+                tmdb_id INTEGER NOT NULL,
+                series_slug TEXT NOT NULL,
+                series_title TEXT NOT NULL DEFAULT '',
+                season INTEGER NOT NULL,
+                episode INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED')),
+                progress_step TEXT NOT NULL DEFAULT '',
+                file_path TEXT NOT NULL DEFAULT '',
+                subtitle_path TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT '',
+                error_message TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(series_slug, season, episode)
+            )
+            """
+        )
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS content_test_variants (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 test_id TEXT NOT NULL REFERENCES content_tests(id) ON DELETE CASCADE,
@@ -219,6 +241,9 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_publish_records_job ON publish_records(job_id)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_job ON llm_usage(job_id)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_series_downloads_status ON series_downloads(status)"
+        )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_content_test_variants_test "
             "ON content_test_variants(test_id)"
@@ -453,6 +478,154 @@ def prepare_retry(job_id: str) -> str:
             (failed_step, local_now(), job_id),
         )
     return failed_step
+
+
+def enqueue_series_download(
+    tmdb_id: int,
+    series_slug: str,
+    season: int,
+    episode: int,
+    *,
+    series_title: str = "",
+) -> str:
+    slug = series_slug.strip().lower()
+    if not slug:
+        raise ValueError("series_slug cannot be empty")
+    if season < 1 or episode < 1:
+        raise ValueError("season and episode must be positive")
+    now = local_now()
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT id, status FROM series_downloads
+            WHERE series_slug = ? AND season = ? AND episode = ?
+            """,
+            (slug, season, episode),
+        ).fetchone()
+        if row is not None:
+            if str(row["status"]) in {"COMPLETED", "RUNNING", "QUEUED"}:
+                return str(row["id"])
+            conn.execute(
+                """
+                UPDATE series_downloads
+                SET status = 'QUEUED', progress_step = '', error_message = '', updated_at = ?
+                WHERE id = ?
+                """,
+                (now, row["id"]),
+            )
+            return str(row["id"])
+        download_id = uuid.uuid4().hex[:12]
+        conn.execute(
+            """
+            INSERT INTO series_downloads (
+                id, tmdb_id, series_slug, series_title, season, episode, status,
+                progress_step, file_path, subtitle_path, source, error_message,
+                created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', '', '', '', '', '', ?, ?)
+            """,
+            (download_id, tmdb_id, slug, series_title.strip(), season, episode, now, now),
+        )
+        return download_id
+
+
+def list_series_downloads(limit: int = 100) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM series_downloads
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def require_series_download(download_id: str) -> dict[str, Any]:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM series_downloads WHERE id = ?", (download_id,)).fetchone()
+    if row is None:
+        raise KeyError(f"series download not found: {download_id}")
+    return dict(row)
+
+
+def update_series_download(download_id: str, **fields: object) -> None:
+    allowed = {
+        "status",
+        "progress_step",
+        "file_path",
+        "subtitle_path",
+        "source",
+        "error_message",
+    }
+    unknown = sorted(set(fields) - allowed)
+    if unknown:
+        raise ValueError(f"unknown series download fields: {', '.join(unknown)}")
+    if not fields:
+        return
+    status = fields.get("status")
+    if status is not None and str(status) not in SERIES_DOWNLOAD_STATUSES:
+        raise ValueError(f"invalid series download status: {status}")
+    now = local_now()
+    with connect() as conn:
+        for name, value in fields.items():
+            if name == "status":
+                conn.execute(
+                    "UPDATE series_downloads SET status = ?, updated_at = ? WHERE id = ?",
+                    (value, now, download_id),
+                )
+            elif name == "progress_step":
+                conn.execute(
+                    "UPDATE series_downloads SET progress_step = ?, updated_at = ? WHERE id = ?",
+                    (value, now, download_id),
+                )
+            elif name == "file_path":
+                conn.execute(
+                    "UPDATE series_downloads SET file_path = ?, updated_at = ? WHERE id = ?",
+                    (value, now, download_id),
+                )
+            elif name == "subtitle_path":
+                conn.execute(
+                    "UPDATE series_downloads SET subtitle_path = ?, updated_at = ? WHERE id = ?",
+                    (value, now, download_id),
+                )
+            elif name == "source":
+                conn.execute(
+                    "UPDATE series_downloads SET source = ?, updated_at = ? WHERE id = ?",
+                    (value, now, download_id),
+                )
+            elif name == "error_message":
+                conn.execute(
+                    "UPDATE series_downloads SET error_message = ?, updated_at = ? WHERE id = ?",
+                    (value, now, download_id),
+                )
+
+
+def next_queued_series_download() -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT * FROM series_downloads
+            WHERE status = 'QUEUED'
+            ORDER BY created_at ASC, id ASC
+            LIMIT 1
+            """
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def requeue_interrupted_series_downloads() -> int:
+    with connect() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE series_downloads
+            SET status = 'QUEUED', progress_step = '服务重启后继续排队', updated_at = ?
+            WHERE status = 'RUNNING'
+            """,
+            (local_now(),),
+        )
+    return int(cursor.rowcount or 0)
 
 
 def create_content_test(name: str, variants: list[dict[str, str]]) -> tuple[str, list[str]]:

@@ -1,0 +1,119 @@
+from pathlib import Path
+
+import pytest
+
+from clipforge.pipeline.series_download import (
+    EmbedSource,
+    EpisodeStreams,
+    choose_streams,
+    download_series_episode,
+    embed_sources,
+    episode_base_name,
+    parse_episode_ranges,
+)
+
+
+def test_embed_sources_include_episode_in_all_urls() -> None:
+    sources = embed_sources(111803, 3, 1)
+    assert [source.source for source in sources] == ["vidrift", "vidfast", "vidsrc"]
+    assert all("/111803/3/1" in source.url for source in sources)
+
+
+def test_choose_streams_prefers_master_and_english_subtitles() -> None:
+    source = EmbedSource(source="vidrift", url="https://embed.vidrift.net/embed/tv/1/1/1")
+    streams = choose_streams(
+        source,
+        [
+            "https://cdn.example/video/720p/index.m3u8",
+            "https://cdn.example/master.m3u8",
+            "https://cdn.example/subs/en-1/index.m3u8",
+        ],
+    )
+    assert streams.video_m3u8 == "https://cdn.example/master.m3u8"
+    assert streams.subtitle_m3u8 == "https://cdn.example/subs/en-1/index.m3u8"
+
+
+def test_parse_episode_ranges() -> None:
+    assert parse_episode_ranges("1,3-5, 8") == [1, 3, 4, 5, 8]
+    with pytest.raises(ValueError):
+        parse_episode_ranges("")
+
+
+def test_download_video_muxes_separate_audio(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> None:
+        commands.append(command)
+        if "-m" in command and "yt_dlp" in command:
+            output = Path(command[-2])
+            is_video = ".video." in output.name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.with_suffix(".mp4").write_bytes(b"video" if is_video else b"audio")
+            return None
+        if command[0] == "ffmpeg":
+            target = Path(command[-1])
+            target.write_bytes(b"merged")
+            return None
+        return None
+
+    def fake_stream(
+        command: list[str],
+        *,
+        timeout: int,
+        on_line: object = None,
+    ) -> str:
+        fake_run(command, timeout=timeout)
+        return ""
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.run_command", fake_run)
+    monkeypatch.setattr("clipforge.pipeline.series_download.run_command_stream", fake_stream)
+    streams = EpisodeStreams(
+        source="vidrift",
+        embed_url="https://embed.vidrift.net/embed/tv/111803/3/1",
+        video_m3u8="https://cdn.example/master.m3u8",
+        subtitle_m3u8=None,
+    )
+    from clipforge.pipeline.series_download import _download_video
+
+    target = _download_video(streams, tmp_path, episode_base_name("white-lotus", 3, 1))
+    assert target.name == "white-lotus.s03e01.mp4"
+    assert target.read_bytes() == b"merged"
+    yt_commands = [command for command in commands if "-m" in command]
+    assert any("bv*/bestvideo" in command for command in yt_commands)
+    assert any("ba[language=en]/bestaudio/ba" in command for command in yt_commands)
+
+
+def test_parse_embed_meta_and_direct_stream_selection() -> None:
+    from clipforge.pipeline.series_download import parse_embed_meta
+
+    html = """<script>var embedMeta = {\"bigbangUrl\":\"https://cdn.example/index.m3u8\",\"bigbangFallback\":\"\",\"bigbangLast\":\"\",\"bigbangSubtitles\":[{\"lang\":\"en\",\"url\":\"https://cdn.example/en.vtt\"}]};</script>"""
+    meta = parse_embed_meta(html)
+    assert meta["bigbangUrl"] == "https://cdn.example/index.m3u8"
+    assert meta["bigbangSubtitles"][0]["url"] == "https://cdn.example/en.vtt"
+
+
+def test_cached_download_without_audio_is_redownloaded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    out_dir = tmp_path / "white-lotus" / "S03"
+    out_dir.mkdir(parents=True)
+    cached = out_dir / "white-lotus.s03e01.mp4"
+    cached.write_bytes(b"x" * (101 * 1024 * 1024))
+    calls: list[tuple[int, str, int, int]] = []
+
+    monkeypatch.setattr(
+        "clipforge.pipeline.series_download.video_info",
+        lambda path: (60.0, 1920, 1080, False),
+    )
+
+    def fake_capture(tmdb_id: int, season: int, episode: int, *, proxy: str = "") -> EpisodeStreams:
+        calls.append((tmdb_id, proxy, season, episode))
+        raise RuntimeError("stop after cache validation")
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.capture_episode_streams", fake_capture)
+    with pytest.raises(RuntimeError, match="stop after cache validation"):
+        download_series_episode(111803, "white-lotus", 3, 1, root=tmp_path)
+    assert calls == [(111803, "", 3, 1)]
+    assert not cached.exists()
