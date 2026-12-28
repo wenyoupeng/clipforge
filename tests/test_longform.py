@@ -1,0 +1,128 @@
+from pathlib import Path
+
+from clipforge.pipeline.common import media_duration, run_command
+from clipforge.pipeline.longform import (
+    LongformPlan,
+    LongformSegment,
+    compact_transcript,
+    dump_longform_plan,
+    fallback_longform_plan,
+    original_cue_indexes,
+)
+from clipforge.pipeline.longform_render import render_longform_job
+from clipforge.pipeline.tts import synthesize_text
+
+
+def test_compact_transcript_groups_subtitle_cues() -> None:
+    entries = [
+        (0.0, 2.0, "Hello there."),
+        (2.0, 4.0, "How are you?"),
+        (50.0, 52.0, "A secret comes out."),
+    ]
+
+    compact = compact_transcript(entries, window_seconds=45)
+
+    assert "[00:00-00:45] Hello there. How are you?" in compact
+    assert "[00:45-01:30] A secret comes out." in compact
+
+
+def test_fallback_longform_plan_is_ordered_and_has_original_audio() -> None:
+    plan = fallback_longform_plan(1200, "测试剧")
+
+    assert any(segment.mode == "original" for segment in plan.segments)
+    starts = [(segment.start, segment.end) for segment in plan.segments]
+    assert starts == sorted(starts)
+    assert all(start < end for start, end in starts)
+
+
+def test_original_cue_indexes_only_include_kept_ranges() -> None:
+    entries = [
+        (0.0, 2.0, "skip"),
+        (10.0, 12.0, "keep"),
+        (100.0, 102.0, "skip later"),
+    ]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=8, end=15, mode="original"),
+        ],
+    )
+
+    assert original_cue_indexes(entries, plan) == [1]
+
+
+def test_render_longform_job_outputs_horizontal_video_and_cover(tmp_path: Path) -> None:
+    from clipforge.config import get_settings
+
+    job_id = "lfrender01"
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    audio_dir = job_dir / "audio"
+    audio_dir.mkdir()
+    source = tmp_path / "source.mp4"
+    run_command(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=12",
+            "-t",
+            "12",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(source),
+        ]
+    )
+    (job_dir / "raw.mp4").write_bytes(source.read_bytes())
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:05,000 --> 00:00:07,000\nThis is important.\n\n"
+        "2\n00:00:07,000 --> 00:00:10,000\nThe truth comes out.\n",
+        encoding="utf-8",
+    )
+    narration = "这一段先交代人物关系和冲突的起因\uff0c接下来的原声才是本期重点。"
+    audio_path = audio_dir / "LF01.mp3"
+    synthesize_text(narration, audio_path, 1)
+    plan = LongformPlan(
+        series_title="测试剧",
+        episode_title="S01E01",
+        cover_title="真相终于曝光",
+        segments=[
+            LongformSegment(
+                id="LF01",
+                start=0,
+                end=5,
+                mode="narration",
+                narration=narration,
+                audio_path="audio/LF01.mp3",
+                audio_duration=media_duration(audio_path),
+            ),
+            LongformSegment(id="LF02", start=5, end=12, mode="original"),
+        ],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+    (job_dir / "longform_translations.json").write_text(
+        '{"0":"这很重要。","1":"真相揭晓了。"}', encoding="utf-8"
+    )
+
+    result = render_longform_job(job_id)
+
+    video = Path(result["video"])
+    cover = Path(result["cover"])
+    assert video.exists()
+    assert cover.exists()
+    assert 9.0 < media_duration(video) < 12.0
+    assert (job_dir / "output" / "longform_render_meta.json").exists()

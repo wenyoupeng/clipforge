@@ -23,6 +23,12 @@ from clipforge.pipeline.analyze import analyze_job
 from clipforge.pipeline.discover import run_discovery_once
 from clipforge.pipeline.heal_agent import heal_job
 from clipforge.pipeline.ingest import ingest_job
+from clipforge.pipeline.longform import (
+    longform_plan_job,
+    longform_tts_job,
+    validate_longform_plan_ready,
+)
+from clipforge.pipeline.longform_render import render_longform_job
 from clipforge.pipeline.render import render_job
 from clipforge.pipeline.scene import scene_job
 from clipforge.pipeline.tts import tts_job
@@ -49,7 +55,39 @@ def process_job(job_id: str, only_platform: str | None = None) -> bool:
         return False
 
 
+def is_longform_job(job: dict[str, Any]) -> bool:
+    return str(job.get("pipeline_type") or "short") == "longform"
+
+
+def _run_longform_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
+    job_id = str(job["id"])
+    status = str(job["status"])
+    if status == "QUEUED":
+        ingest_job(job)
+        update_job_status(job_id, "INGESTED")
+    elif status == "INGESTED":
+        longform_plan_job(job_id)
+        update_job_status(job_id, "SCRIPT_READY")
+    elif status == "SCRIPT_READY":
+        plan = longform_tts_job(job_id)
+        validate_longform_plan_ready(plan)
+        update_job_status(job_id, "TTS_READY")
+    elif status == "TTS_READY":
+        if settings.auto_approve_green:
+            update_job_status(job_id, "RENDERING")
+        else:
+            update_job_status(job_id, "WAIT_REVIEW")
+            base_url = settings.public_base_url.rstrip("/")
+            notify_wait_review(job_id, f"{base_url}/jobs/{job_id}")
+            return True
+    else:
+        raise ValueError(f"长解说任务状态异常:{status}")
+    return False
+
+
 def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
+    if is_longform_job(job):
+        return _run_longform_pipeline_step(job, settings)
     job_id = str(job["id"])
     status = str(job["status"])
     if status == "QUEUED":
@@ -77,8 +115,13 @@ def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
 
 
 def _run_render_step(job_id: str, settings: Settings) -> bool:
-    render_job(job_id)
-    platforms = settings.enabled_publish_platforms
+    job = require_job(job_id)
+    longform = is_longform_job(job)
+    if longform:
+        render_longform_job(job_id)
+    else:
+        render_job(job_id)
+    platforms = [] if longform else settings.enabled_publish_platforms
     direct_publish_allowed = (
         settings.publish_mode == "draft" or settings.allow_unreviewed_direct_publish
     )
