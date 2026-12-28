@@ -31,6 +31,7 @@ from clipforge.db import (
     list_agent_logs,
     list_candidates,
     list_jobs,
+    list_jobs_by_status,
     list_publish_records,
     list_watch_sources,
     mark_publish_record_manual,
@@ -194,12 +195,6 @@ def index_page(request: Request) -> HTMLResponse:
         "TTS_READY",
         "RENDERING",
     }
-    workflow_counts = {
-        "making": sum(1 for job in jobs if str(job["status"]) in active_statuses),
-        "review": sum(1 for job in jobs if str(job["status"]) == "WAIT_REVIEW"),
-        "ready": sum(1 for job in jobs if str(job["status"]) in {"RENDERED", "PARTIAL_PUBLISHED"}),
-        "publishing": sum(1 for job in jobs if str(job["status"]) == "PUBLISHING"),
-    }
     priority = {
         "FAILED": 0,
         "WAIT_REVIEW": 1,
@@ -207,12 +202,29 @@ def index_page(request: Request) -> HTMLResponse:
         "PUBLISHING": 3,
         "PARTIAL_PUBLISHED": 4,
     }
+    tracked_statuses = active_statuses | set(priority)
+    tracked_jobs: list[dict[str, Any]] = []
+    for status in sorted(tracked_statuses):
+        tracked_jobs.extend(list_jobs_by_status(status))
+    workflow_counts = {
+        "making": sum(1 for job in tracked_jobs if str(job["status"]) in active_statuses),
+        "review": sum(1 for job in tracked_jobs if str(job["status"]) == "WAIT_REVIEW"),
+        "ready": sum(
+            1 for job in tracked_jobs if str(job["status"]) in {"RENDERED", "PARTIAL_PUBLISHED"}
+        ),
+        "publishing": sum(1 for job in tracked_jobs if str(job["status"]) == "PUBLISHING"),
+    }
+    attention_candidates = sorted(
+        (job for job in tracked_jobs if str(job["status"]) in priority),
+        key=lambda job: str(job["created_at"]),
+        reverse=True,
+    )
     attention_jobs = sorted(
-        [job for job in jobs if str(job["status"]) in priority],
+        attention_candidates,
         key=lambda job: priority[str(job["status"])],
     )[:5]
     action_by_job = {}
-    for job in jobs:
+    for job in [*jobs, *tracked_jobs]:
         status = str(job["status"])
         if status == "FAILED":
             action = "看失败原因"
