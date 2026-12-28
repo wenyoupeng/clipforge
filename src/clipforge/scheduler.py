@@ -16,7 +16,7 @@ from clipforge.db import (
     require_job,
     update_job_status,
 )
-from clipforge.notify import notify_failure, notify_wait_review
+from clipforge.notify import notify_failure, notify_render_completed, notify_wait_review
 from clipforge.pipeline.analyze import analyze_job
 from clipforge.pipeline.discover import run_discovery_once
 from clipforge.pipeline.heal_agent import heal_job
@@ -77,6 +77,8 @@ def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
 def _run_render_step(job_id: str, settings: Settings) -> bool:
     render_job(job_id)
     update_job_status(job_id, "RENDERED")
+    base_url = settings.public_base_url.rstrip("/")
+    notify_render_completed(job_id, f"{base_url}/jobs/{job_id}")
     platforms = settings.enabled_publish_platforms
     if not platforms:
         return True

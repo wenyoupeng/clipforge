@@ -1,0 +1,96 @@
+import json
+import stat
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from clipforge.config import Settings
+from clipforge.db import create_job
+from clipforge.web.app import create_app
+
+
+def test_integrations_and_xianyu_pages_render() -> None:
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        integrations = client.get("/integrations")
+        assert integrations.status_code == 200
+        assert "飞书群机器人 Webhook" in integrations.text
+        assert "成片渲染完成" in integrations.text
+        assert "发送测试消息" in integrations.text
+
+        xianyu = client.get("/xianyu")
+        assert xianyu.status_code == 200
+        assert "闲鱼自动回复" in xianyu.text
+        assert "采货助手" in xianyu.text
+        assert "规划中 · 未启用" in xianyu.text
+
+
+def test_feishu_webhook_web_save_test_and_clear(isolated_settings: Settings, monkeypatch) -> None:
+    captured: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_post(url: str, **kwargs: Any):
+        captured.append((url, kwargs["json"]))
+
+        class Response:
+            def raise_for_status(self) -> None:
+                return None
+
+        return Response()
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    webhook = "https://open.feishu.cn/open-apis/bot/v2/hook/test-secret-123456"
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        invalid = client.post(
+            "/integrations/feishu",
+            data={"feishu_webhook_url": "https://example.com/not-feishu"},
+            follow_redirects=False,
+        )
+        assert invalid.status_code == 303
+        assert "error=" in invalid.headers["location"]
+
+        saved = client.post(
+            "/integrations/feishu",
+            data={"feishu_webhook_url": webhook},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        path = isolated_settings.data_dir / "integration_settings.json"
+        assert json.loads(path.read_text(encoding="utf-8"))["feishu_webhook_url"] == webhook
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+        tested = client.post("/integrations/feishu/test", follow_redirects=False)
+        assert tested.status_code == 303
+        assert len(captured) == 1
+        assert captured[0][0] == webhook
+        assert captured[0][1]["card"]["header"]["title"]["content"] == "ClipForge 飞书连接测试"
+
+        page = client.get("/integrations")
+        assert "网页配置" in page.text
+        assert "test-secret-123456" not in page.text
+        assert "…123456" in page.text
+
+        cleared = client.post("/integrations/feishu/clear", follow_redirects=False)
+        assert cleared.status_code == 303
+        assert json.loads(path.read_text(encoding="utf-8")) == {}
+
+
+def test_render_completion_sends_feishu_notification(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    from clipforge import scheduler
+
+    isolated_settings.public_base_url = "https://clip.example.com"
+    job_id = create_job("url", "https://example.com/a", "通知测试")
+    sent: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(scheduler, "render_job", lambda _job_id: None)
+    monkeypatch.setattr(
+        scheduler,
+        "notify_render_completed",
+        lambda notify_job_id, url: sent.append((notify_job_id, url)) or True,
+    )
+
+    scheduler._run_render_step(job_id, isolated_settings)
+
+    assert sent == [(job_id, f"https://clip.example.com/jobs/{job_id}")]

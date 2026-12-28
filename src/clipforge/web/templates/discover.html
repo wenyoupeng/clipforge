@@ -1,95 +1,99 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ClipForge 自动抓候选池</title>
-  <style>
-    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif; }
-    body { margin: 0; background: #111318; color: #f4f5f7; }
-    main { max-width: 1240px; margin: 0 auto; padding: 28px; }
-    .card { background: #1b1e26; border: 1px solid #303643; border-radius: 14px; padding: 20px; margin-bottom: 20px; }
-    input, select { background: #111318; color: #fff; border: 1px solid #404755; border-radius: 8px; padding: 10px; margin: 4px; min-width: 190px; }
-    button, .button { background: #ffd23f; border: 0; color: #171717; border-radius: 8px; padding: 9px 14px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 10px; border-bottom: 1px solid #303643; text-align: left; vertical-align: top; }
-    .badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #343a46; font-size: 12px; }
-    .NEW { background: #275d38; } .FILTERED, .IGNORED { background: #4b3038; } .QUEUED { background: #245c86; }
-    .muted { color: #9aa3b2; } .score { font-size: 20px; color: #ffd23f; font-weight: 800; }
-    .ok { color: #70dc91; } .bad { color: #ff91a0; }
-    form.inline { display: inline; }
-    .status-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-    .status-item { background: #12141a; padding: 12px; border-radius: 10px; }
-    .preset { border: 1px solid #343b48; border-radius: 10px; padding: 10px; margin: 8px 0; }
-  </style>
-</head>
-<body>
-<main>
-  <p><a class="button" href="/">← 任务台</a> <a class="button" href="/phone">手机实时屏幕</a></p>
-  <h1>自动抓候选池</h1>
+{% extends "base.html" %}
+{% block title %}ClipForge 自动抓候选池{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>自动抓候选池</h1>
+    <p>监控海外素材源、筛选有新奇点的视频，一键送入剪辑流水线。</p>
+  </div>
+  <form method="post" action="/discover/run"><button>抓取全部启用源</button></form>
+</div>
 
-  <section class="card">
-    <h2>自动抓源运行状态</h2>
-    <div class="status-grid">
-      <div class="status-item"><strong>后台调度</strong><br><span class="{{ 'ok' if discovery_status.running else 'bad' }}">{{ '运行中' if discovery_status.running else '未运行' }}</span></div>
-      <div class="status-item"><strong>上次后台抓取</strong><br>{{ discovery_status.last_run_at or '尚未运行' }}</div>
-      <div class="status-item"><strong>下次抓取</strong><br>{% if discovery_status.countdown_seconds is not none %}约 {{ (discovery_status.countdown_seconds / 60)|round(1) }} 分钟后{% else %}等待调度{% endif %}<br><small class="muted">{{ discovery_status.next_run_at or '' }}</small></div>
-      <div class="status-item"><strong>今日自动入队</strong><br>{{ health.quota.auto_jobs }}/{{ health.quota.auto_job_limit }}<br><small class="muted">自动入队 {{ '开' if health.policy.discover_auto_enqueue else '关' }} · 全绿自动渲染 {{ '开' if health.policy.auto_approve_green else '关' }}</small></div>
+<section class="panel" aria-labelledby="discover-status-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="discover-status-title">自动抓源运行状态</h2>
+      <p>确认后台定时器是否在工作，以及今日自动入队额度。</p>
     </div>
-  </section>
+  </div>
+  <div class="grid-4">
+    <div class="stat"><strong>后台调度</strong><span class="value {{ 'ok' if discovery_status.running else 'bad' }}">{{ '运行中' if discovery_status.running else '未运行' }}</span></div>
+    <div class="stat"><strong>上次后台抓取</strong><span class="value" style="font-size:16px">{{ discovery_status.last_run_at or '尚未运行' }}</span></div>
+    <div class="stat"><strong>下次抓取</strong><span class="value" style="font-size:16px">{% if discovery_status.countdown_seconds is not none %}约 {{ (discovery_status.countdown_seconds / 60)|round(1) }} 分钟后{% else %}等待调度{% endif %}</span><br><small>{{ discovery_status.next_run_at or '' }}</small></div>
+    <div class="stat"><strong>今日自动入队</strong><span class="value">{{ health.quota.auto_jobs }}/{{ health.quota.auto_job_limit }}</span><br><small>自动入队 {{ '开' if health.policy.discover_auto_enqueue else '关' }} · 全绿自动渲染 {{ '开' if health.policy.auto_approve_green else '关' }}</small></div>
+  </div>
+</section>
 
-  <section class="card">
-    <h2>推荐源一键导入</h2>
-    <p class="muted">内置可直接下载的 Dailymotion 海外新发明/黑科技频道源；如有 YouTube Cookie，也可手动添加标准频道 RSS：<code>https://www.youtube.com/feeds/videos.xml?channel_id=频道ID</code>。</p>
-    {% for preset in recommended_sources %}
-    <div class="preset"><strong>{{ preset.name }}</strong> <span class="badge">{{ preset.category_tag }}</span><br><small class="muted">{{ preset.url }}</small></div>
-    {% endfor %}
+<section class="panel" aria-labelledby="preset-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="preset-title">推荐源一键导入</h2>
+      <p>内置可直接下载的 Dailymotion 海外新发明/黑科技频道源；如有 YouTube Cookie，也可手动添加标准频道 RSS：<code>https://www.youtube.com/feeds/videos.xml?channel_id=频道ID</code>。</p>
+    </div>
     <form method="post" action="/discover/presets/import"><button>一键导入推荐源</button></form>
-  </section>
+  </div>
+  <div class="grid-3">
+    {% for preset in recommended_sources %}
+    <div class="stat"><strong>{{ preset.name }}</strong><span class="badge">{{ preset.category_tag }}</span><br><small style="word-break:break-all">{{ preset.url }}</small></div>
+    {% endfor %}
+  </div>
+</section>
 
-  <section class="card">
-    <h2>监控源</h2>
-    <form method="post" action="/discover/sources">
-      <input name="name" placeholder="名称" required>
+<section class="panel" aria-labelledby="sources-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="sources-title">监控源</h2>
+      <p>添加、测试、启停和手动抓取都集中在这里。</p>
+    </div>
+  </div>
+  <form method="post" action="/discover/sources" class="form-grid" style="margin-bottom:18px">
+    <label class="span-3">名称<input name="name" placeholder="例如 海外黑科技" required></label>
+    <label class="span-3">类型
       <select name="source_type">
         <option value="dailymotion_api">Dailymotion API</option>
         <option value="youtube_rss">YouTube RSS</option>
         <option value="ytdlp_playlist">yt-dlp 播放列表</option>
         <option value="rss">通用 RSS</option>
       </select>
-      <input name="url" type="url" placeholder="源地址" required style="min-width:360px">
-      <input name="category_tag" placeholder="分类标签">
-      <button>添加监控源</button>
-    </form>
-    <form method="post" action="/discover/run" style="margin-top:12px"><button>抓取全部启用源</button></form>
+    </label>
+    <label class="span-4">源地址<input name="url" type="url" placeholder="https://…" required></label>
+    <label class="span-2">分类标签<input name="category_tag" placeholder="黑科技"></label>
+    <div class="span-12"><button>添加监控源</button></div>
+  </form>
+  {% if sources %}
+  <div class="table-wrap">
     <table>
       <thead><tr><th>名称</th><th>类型</th><th>地址</th><th>状态</th><th>最近抓取</th><th>操作</th></tr></thead>
       <tbody>
       {% for source in sources %}
         <tr>
-          <td>{{ source.name }}<br><small>{{ source.category_tag }}</small></td>
+          <td><strong>{{ source.name }}</strong><br><small class="muted">{{ source.category_tag }}</small></td>
           <td>{{ source.source_type }}</td>
-          <td style="max-width:360px;word-break:break-all">{{ source.url }}</td>
-          <td>{{ '启用' if source.enabled else '停用' }}{% if source.last_error %}<br><small class="bad">{{ source.last_error }}</small>{% endif %}</td>
+          <td style="max-width:360px;word-break:break-all"><small>{{ source.url }}</small></td>
+          <td><span class="badge {{ 'status-success' if source.enabled else '' }}">{{ '启用' if source.enabled else '停用' }}</span>{% if source.last_error %}<br><small class="bad">{{ source.last_error }}</small>{% endif %}</td>
           <td>{{ source.last_fetched_at or '从未' }}</td>
           <td>
-            <form class="inline" method="post" action="/discover/sources/{{ source.id }}/test"><button>测试连通性</button></form>
-            <form class="inline" method="post" action="/discover/sources/{{ source.id }}/run"><button>立即抓取</button></form>
-            <form class="inline" method="post" action="/discover/sources/{{ source.id }}/toggle"><button>{{ '停用' if source.enabled else '启用' }}</button></form>
-            <form class="inline" method="post" action="/discover/sources/{{ source.id }}/delete" onsubmit="return confirm('删除监控源会同时删除其候选记录,确定继续?')"><button>删除</button></form>
-            <details style="margin-top:8px">
+            <div class="actions">
+              <form class="inline" method="post" action="/discover/sources/{{ source.id }}/test"><button class="secondary">测试连通性</button></form>
+              <form class="inline" method="post" action="/discover/sources/{{ source.id }}/run"><button>立即抓取</button></form>
+              <form class="inline" method="post" action="/discover/sources/{{ source.id }}/toggle"><button class="secondary">{{ '停用' if source.enabled else '启用' }}</button></form>
+              <form class="inline" method="post" action="/discover/sources/{{ source.id }}/delete" onsubmit="return confirm('删除监控源会同时删除其候选记录,确定继续?')"><button class="danger">删除</button></form>
+            </div>
+            <details class="advanced">
               <summary>编辑</summary>
-              <form method="post" action="/discover/sources/{{ source.id }}/edit">
-                <input name="name" value="{{ source.name }}" required>
-                <select name="source_type">
-                  <option value="dailymotion_api" {% if source.source_type == 'dailymotion_api' %}selected{% endif %}>Dailymotion API</option>
-                  <option value="youtube_rss" {% if source.source_type == 'youtube_rss' %}selected{% endif %}>YouTube RSS</option>
-                  <option value="ytdlp_playlist" {% if source.source_type == 'ytdlp_playlist' %}selected{% endif %}>yt-dlp 播放列表</option>
-                  <option value="rss" {% if source.source_type == 'rss' %}selected{% endif %}>通用 RSS</option>
-                </select>
-                <input name="url" type="url" value="{{ source.url }}" required>
-                <input name="category_tag" value="{{ source.category_tag }}" placeholder="分类标签">
-                <button>保存</button>
+              <form method="post" action="/discover/sources/{{ source.id }}/edit" class="form-grid" style="margin-top:12px">
+                <label class="span-3">名称<input name="name" value="{{ source.name }}" required></label>
+                <label class="span-3">类型
+                  <select name="source_type">
+                    <option value="dailymotion_api" {% if source.source_type == 'dailymotion_api' %}selected{% endif %}>Dailymotion API</option>
+                    <option value="youtube_rss" {% if source.source_type == 'youtube_rss' %}selected{% endif %}>YouTube RSS</option>
+                    <option value="ytdlp_playlist" {% if source.source_type == 'ytdlp_playlist' %}selected{% endif %}>yt-dlp 播放列表</option>
+                    <option value="rss" {% if source.source_type == 'rss' %}selected{% endif %}>通用 RSS</option>
+                  </select>
+                </label>
+                <label class="span-4">源地址<input name="url" type="url" value="{{ source.url }}" required></label>
+                <label class="span-2">分类标签<input name="category_tag" value="{{ source.category_tag }}"></label>
+                <div class="span-12"><button>保存</button></div>
               </form>
             </details>
           </td>
@@ -97,32 +101,45 @@
       {% endfor %}
       </tbody>
     </table>
-  </section>
+  </div>
+  {% else %}
+  <div class="empty-state"><strong>还没有监控源</strong>先导入推荐源，之后再按你的赛道替换。</div>
+  {% endif %}
+</section>
 
-  <section class="card">
-    <h2>候选视频</h2>
+<section class="panel" aria-labelledby="candidates-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="candidates-title">候选视频</h2>
+      <p>AI 评分越高的视频越适合二创；“一键制作”会直接进入自动剪辑队列。</p>
+    </div>
+  </div>
+  {% if candidates %}
+  <div class="table-wrap">
     <table>
       <thead><tr><th>评分</th><th>候选</th><th>来源</th><th>状态</th><th>AI 理由</th><th>操作</th></tr></thead>
       <tbody>
       {% for item in candidates %}
         <tr>
-          <td>{% if item.ai_score is not none %}<span class="score">{{ '%.0f'|format(item.ai_score) }}</span>{% else %}<span class="muted">未评分</span>{% endif %}</td>
-          <td><strong>{{ item.title }}</strong><br><small style="word-break:break-all">{{ item.source_url }}</small><br>
+          <td>{% if item.ai_score is not none %}<span style="font-size:22px;color:#b77900;font-weight:850">{{ '%.0f'|format(item.ai_score) }}</span>{% else %}<span class="muted">未评分</span>{% endif %}</td>
+          <td><strong>{{ item.title }}</strong><br><small style="word-break:break-all"><a href="{{ item.source_url }}" target="_blank" rel="noopener">{{ item.source_url }}</a></small><br>
             <small class="muted">{% if item.duration_sec %}{{ '%.0f'|format(item.duration_sec) }}s{% else %}时长未知{% endif %} · {{ item.published_at or '' }}</small></td>
           <td>{{ item.source_name }}</td>
           <td><span class="badge {{ item.status }}">{{ item.status }}</span>{% if item.job_id %}<br><a href="/jobs/{{ item.job_id }}">{{ item.job_id }}</a>{% endif %}</td>
           <td>{{ item.ai_reason }}</td>
           <td>
             {% if item.status == 'NEW' %}
-              <form class="inline" method="post" action="/candidates/{{ item.id }}/enqueue"><button>一键制作</button></form>
-              <form class="inline" method="post" action="/candidates/{{ item.id }}/ignore"><button>忽略</button></form>
+              <div class="actions"><form class="inline" method="post" action="/candidates/{{ item.id }}/enqueue"><button>一键制作</button></form>
+              <form class="inline" method="post" action="/candidates/{{ item.id }}/ignore"><button class="secondary">忽略</button></form></div>
             {% endif %}
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
-  </section>
-</main>
-</body>
-</html>
+  </div>
+  {% else %}
+  <div class="empty-state"><strong>暂无候选视频</strong>点击“抓取全部启用源”或等待后台定时抓取。</div>
+  {% endif %}
+</section>
+{% endblock %}

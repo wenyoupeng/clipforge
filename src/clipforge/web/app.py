@@ -5,9 +5,10 @@ import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 import uvicorn
@@ -42,6 +43,13 @@ from clipforge.db import (
     update_job_status,
     update_watch_source,
 )
+from clipforge.integrations import (
+    FEISHU_WEBHOOK_KEY,
+    feishu_config_status,
+    validate_feishu_webhook_url,
+    write_integration_value,
+)
+from clipforge.notify import notify_feishu_test
 from clipforge.pipeline.discover import (
     RECOMMENDED_SOURCES,
     enqueue_candidate,
@@ -60,6 +68,20 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 REVIEW_EDIT_LOCK = threading.Lock()
 PLATFORM_NAMES = {"douyin": "抖音", "kuaishou": "快手", "xiaohongshu": "小红书"}
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def short_datetime(value: object) -> str:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    now = datetime.now().astimezone()
+    local = parsed.astimezone() if parsed.tzinfo else parsed.replace(tzinfo=now.tzinfo)
+    if local.date() == now.date():
+        return local.strftime("今天 %H:%M")
+    if local.year == now.year:
+        return local.strftime("%m-%d %H:%M")
+    return local.strftime("%Y-%m-%d %H:%M")
 
 
 def is_cross_site_write(request: Request) -> bool:
@@ -164,6 +186,47 @@ def index_page(request: Request) -> HTMLResponse:
         }
         for job in jobs
     }
+    active_statuses = {
+        "QUEUED",
+        "INGESTED",
+        "SHOTS_READY",
+        "SCRIPT_READY",
+        "TTS_READY",
+        "RENDERING",
+    }
+    workflow_counts = {
+        "making": sum(1 for job in jobs if str(job["status"]) in active_statuses),
+        "review": sum(1 for job in jobs if str(job["status"]) == "WAIT_REVIEW"),
+        "ready": sum(1 for job in jobs if str(job["status"]) in {"RENDERED", "PARTIAL_PUBLISHED"}),
+        "publishing": sum(1 for job in jobs if str(job["status"]) == "PUBLISHING"),
+    }
+    priority = {
+        "FAILED": 0,
+        "WAIT_REVIEW": 1,
+        "RENDERED": 2,
+        "PUBLISHING": 3,
+        "PARTIAL_PUBLISHED": 4,
+    }
+    attention_jobs = sorted(
+        [job for job in jobs if str(job["status"]) in priority],
+        key=lambda job: priority[str(job["status"])],
+    )[:5]
+    action_by_job = {}
+    for job in jobs:
+        status = str(job["status"])
+        if status == "FAILED":
+            action = "看失败原因"
+        elif status == "WAIT_REVIEW":
+            action = "去审片"
+        elif status in {"RENDERED", "PARTIAL_PUBLISHED"}:
+            action = "看成品/发布"
+        elif status == "PUBLISHING":
+            action = "看发布进度"
+        elif status == "COMPLETED":
+            action = "回看成品"
+        else:
+            action = "查看进度"
+        action_by_job[str(job["id"])] = action
     return _templates(request).TemplateResponse(
         request,
         "index.html",
@@ -173,6 +236,10 @@ def index_page(request: Request) -> HTMLResponse:
             "health": system_health(),
             "publish_by_job": publish_by_job,
             "platform_names": PLATFORM_NAMES,
+            "workflow_counts": workflow_counts,
+            "attention_jobs": attention_jobs,
+            "action_by_job": action_by_job,
+            "nav_active": "jobs",
         },
     )
 
@@ -241,6 +308,7 @@ def discover_page(request: Request) -> HTMLResponse:
             "discovery_status": _worker(request).discovery_status(),
             "recommended_sources": RECOMMENDED_SOURCES,
             "publish_mode": get_settings().publish_mode,
+            "nav_active": "discover",
         },
     )
 
@@ -371,6 +439,8 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
             "has_video": (job_dir / "output" / "video_9x16.mp4").exists(),
             "has_cover": (job_dir / "output" / "cover_3x4.jpg").exists(),
             "phone_screen_url": settings.effective_phone_screen_url,
+            "has_raw_video": (job_dir / "raw.mp4").exists(),
+            "nav_active": "jobs",
         },
     )
 
@@ -495,11 +565,65 @@ def update_publish_copy_endpoint(
     return _redirect(f"/jobs/{job_id}")
 
 
+def integrations_page(
+    request: Request,
+    notice: str = "",
+    error: str = "",
+) -> HTMLResponse:
+    return _templates(request).TemplateResponse(
+        request,
+        "integrations.html",
+        {
+            "feishu": feishu_config_status(),
+            "notice": notice,
+            "error": error,
+            "nav_active": "integrations",
+        },
+    )
+
+
+def save_feishu_webhook(feishu_webhook_url: Annotated[str, Form()] = "") -> RedirectResponse:
+    if not feishu_webhook_url.strip():
+        return _redirect(f"/integrations?notice={quote('未填写新地址,现有配置保持不变')}")
+    try:
+        url = validate_feishu_webhook_url(feishu_webhook_url)
+    except ValueError as exc:
+        return _redirect(f"/integrations?error={quote(str(exc))}")
+    write_integration_value(FEISHU_WEBHOOK_KEY, url)
+    return _redirect(f"/integrations?notice={quote('飞书 Webhook 已保存,可先发送测试消息验证')}")
+
+
+def clear_feishu_webhook() -> RedirectResponse:
+    write_integration_value(FEISHU_WEBHOOK_KEY, "")
+    return _redirect(
+        f"/integrations?notice={quote('网页保存的飞书 Webhook 已清除,环境变量配置不受影响')}"
+    )
+
+
+def test_feishu_webhook() -> RedirectResponse:
+    if notify_feishu_test():
+        return _redirect(f"/integrations?notice={quote('测试消息已发送,请到飞书群查看')}")
+    return _redirect(
+        f"/integrations?error={quote('测试消息未发出,请先保存有效 Webhook 或检查网络')}"
+    )
+
+
+def xianyu_page(request: Request) -> HTMLResponse:
+    return _templates(request).TemplateResponse(
+        request,
+        "xianyu.html",
+        {"nav_active": "xianyu"},
+    )
+
+
 def phone_page(request: Request) -> HTMLResponse:
     return _templates(request).TemplateResponse(
         request,
         "phone.html",
-        {"phone_screen_url": get_settings().effective_phone_screen_url},
+        {
+            "phone_screen_url": get_settings().effective_phone_screen_url,
+            "nav_active": "phone",
+        },
     )
 
 
@@ -619,7 +743,9 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
         worker.stop()
 
     app = FastAPI(title="ClipForge", lifespan=lifespan)
-    app.state.templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+    templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+    templates.env.filters["short_datetime"] = short_datetime
+    app.state.templates = templates
     settings.ensure_directories()
     app.mount("/files/jobs", StaticFiles(directory=settings.jobs_dir), name="files")
 
@@ -676,6 +802,13 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/jobs/{job_id}/publish-all", publish_all_endpoint, methods=["POST"])
     app.add_api_route("/jobs/{job_id}/publish-copy", update_publish_copy_endpoint, methods=["POST"])
     app.add_api_route("/api/jobs/{job_id}/publish-status", publish_status_api, methods=["GET"])
+    app.add_api_route(
+        "/integrations", integrations_page, methods=["GET"], response_class=HTMLResponse
+    )
+    app.add_api_route("/integrations/feishu", save_feishu_webhook, methods=["POST"])
+    app.add_api_route("/integrations/feishu/clear", clear_feishu_webhook, methods=["POST"])
+    app.add_api_route("/integrations/feishu/test", test_feishu_webhook, methods=["POST"])
+    app.add_api_route("/xianyu", xianyu_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/phone", phone_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/api/device/status", device_status_api, methods=["GET"])
     app.add_api_route("/api/device/wake", device_wake_api, methods=["POST"])

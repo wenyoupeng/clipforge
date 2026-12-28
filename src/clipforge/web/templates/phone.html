@@ -1,62 +1,61 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ClipForge 手机实时屏幕</title>
-  <style>
-    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif; }
-    body { margin: 0; background: #101216; color: #f4f5f7; }
-    header { display: flex; gap: 14px; align-items: center; padding: 14px 20px; background: #1b1e26; }
-    main { padding: 16px 20px; }
-    .button, button { background: #ffd23f; border: 0; color: #171717; border-radius: 8px; padding: 9px 14px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; }
-    .panel { background: #1b1e26; border: 1px solid #303643; border-radius: 14px; padding: 16px; }
-    iframe { width: 100%; height: calc(100vh - 145px); min-height: 560px; border: 0; border-radius: 12px; background: #000; }
-    .muted { color: #9aa3b2; }
-    #device-status { font-size: 14px; }
-  </style>
-</head>
-<body>
-<header>
-  <a class="button" href="/">← 任务台</a>
-  <h1>手机实时屏幕</h1>
-  <span id="device-status" class="muted">读取设备状态中…</span>
-  <button onclick="deviceAction('wake')">一键亮屏唤醒</button>
-  <button onclick="deviceAction('reconnect')">重连 ADB</button>
-  {% if phone_screen_url %}<a class="button" href="{{ phone_screen_url }}" target="_blank" rel="noopener">新窗口打开</a>{% endif %}
-</header>
-<main>
+{% extends "base.html" %}
+{% block title %}ClipForge 手机实时屏幕{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>手机实时屏幕</h1>
+    <p>在浏览器里查看并接管手机；发布卡住、出现验证码或登录失效时优先来这里处理。</p>
+  </div>
+  <div class="actions">
+    <button class="secondary" onclick="deviceAction('wake')">一键亮屏唤醒</button>
+    <button class="secondary" onclick="deviceAction('reconnect')">重连 ADB</button>
+    {% if phone_screen_url %}<a class="button" href="{{ phone_screen_url }}" target="_blank" rel="noopener">新窗口打开</a>{% endif %}
+  </div>
+</div>
+
+<section class="panel" aria-labelledby="device-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="device-title">设备状态</h2>
+      <p>页面会自动刷新状态；如果离线，先点“重连 ADB”。</p>
+    </div>
+  </div>
+  <div id="device-status" class="tabs-note">正在读取设备状态…</div>
+</section>
+
 {% if phone_screen_url %}
-  <iframe src="{{ phone_screen_url }}" allow="autoplay; clipboard-read; clipboard-write"></iframe>
+<iframe class="phone-frame" src="{{ phone_screen_url }}" title="手机实时屏幕" allow="autoplay; clipboard-read; clipboard-write"></iframe>
 {% else %}
-  <section class="panel">
-    <h2>尚未配置投屏地址</h2>
-    <p class="muted">请在 `.env` 中配置 `PHONE_SCREEN_URL`，例如本地 `http://127.0.0.1:8001` 或经 frpc/home-site 暴露的 HTTPS 地址。</p>
-  </section>
+<div class="empty-state"><strong>未配置 PHONE_SCREEN_URL</strong>配置后即可在这里嵌入 ws-scrcpy 实时画面。</div>
 {% endif %}
-</main>
+{% endblock %}
+
+{% block scripts %}
 <script>
 async function refreshDeviceStatus() {
+  const target = document.getElementById('device-status');
   try {
-    const response = await fetch('/api/device/status');
-    const data = await response.json();
-    const parts = [data.type === 'adb' ? (data.online ? 'ADB 在线' : 'ADB 离线') : 'Mock 模式'];
-    if (data.model) parts.push(data.model);
-    if (data.battery !== null && data.battery !== undefined) parts.push(`电量 ${data.battery}%`);
-    if (data.screen_on !== null && data.screen_on !== undefined) parts.push(data.screen_on ? '屏幕亮' : '屏幕灭');
-    if (data.error) parts.push(data.error);
-    document.getElementById('device-status').textContent = parts.join(' · ');
+    const res = await fetch('/api/device/status');
+    const data = await res.json();
+    if (data.online === null) {
+      target.textContent = `${data.type || 'unknown'} 模式,未启用真实设备`;
+    } else {
+      target.innerHTML = `<strong class="${data.online ? 'ok' : 'bad'}">${data.online ? '在线' : '离线'}</strong>` +
+        ` · ${data.model || '未知型号'} · 电量 ${data.battery ?? '未知'}% · 屏幕${data.screen_on ? '亮' : '灭'} · <span class="mono">${data.serial || ''}</span>`;
+    }
   } catch (error) {
-    document.getElementById('device-status').textContent = '设备状态读取失败';
+    target.textContent = '设备状态读取失败';
   }
 }
 async function deviceAction(action) {
-  document.getElementById('device-status').textContent = action === 'wake' ? '正在唤醒…' : '正在重连…';
-  await fetch(`/api/device/${action}`, {method: 'POST'});
-  setTimeout(refreshDeviceStatus, 800);
+  const target = document.getElementById('device-status');
+  target.textContent = action === 'wake' ? '正在唤醒设备…' : '正在重连 ADB…';
+  const res = await fetch(`/api/device/${action}`, {method: 'POST'});
+  const data = await res.json().catch(() => ({}));
+  target.textContent = data.detail || data.message || '操作完成';
+  setTimeout(refreshDeviceStatus, 1200);
 }
 refreshDeviceStatus();
 setInterval(refreshDeviceStatus, 5000);
 </script>
-</body>
-</html>
+{% endblock %}

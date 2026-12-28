@@ -3,11 +3,12 @@ from typing import Any
 import httpx
 
 from clipforge.config import get_settings
+from clipforge.integrations import effective_feishu_webhook_url
 
 
 def send_feishu_card(title: str, lines: list[str], *, color: str = "blue") -> bool:
-    settings = get_settings()
-    if not settings.feishu_webhook_url:
+    webhook_url = effective_feishu_webhook_url()
+    if not webhook_url:
         return False
     content = "\n".join(f"- {line}" for line in lines)
     payload: dict[str, Any] = {
@@ -22,9 +23,7 @@ def send_feishu_card(title: str, lines: list[str], *, color: str = "blue") -> bo
         },
     }
     try:
-        response = httpx.post(
-            settings.feishu_webhook_url, json=payload, timeout=10, trust_env=False
-        )
+        response = httpx.post(webhook_url, json=payload, timeout=10, trust_env=False)
         response.raise_for_status()
     except (httpx.HTTPError, ValueError):
         return False
@@ -36,6 +35,22 @@ def notify_wait_review(job_id: str, review_url: str) -> bool:
         "ClipForge 待人工审片",
         [f"任务:{job_id}", f"[打开审片台]({review_url})"],
         color="yellow",
+    )
+
+
+def notify_render_completed(job_id: str, job_url: str) -> bool:
+    return send_feishu_card(
+        "ClipForge 审核通过,成片已完成",
+        [f"任务:{job_id}", f"[打开成品与发布台]({job_url})"],
+        color="green",
+    )
+
+
+def notify_feishu_test() -> bool:
+    return send_feishu_card(
+        "ClipForge 飞书连接测试",
+        ["Webhook 配置成功,后续审片、成片、发布与风控消息会发到这里"],
+        color="blue",
     )
 
 
