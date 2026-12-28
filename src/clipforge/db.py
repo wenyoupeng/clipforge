@@ -516,6 +516,7 @@ def list_content_tests() -> list[dict[str, Any]]:
                 SELECT
                     v.*,
                     j.status AS job_status,
+                    j.title AS job_title,
                     j.error_message AS job_error_message,
                     j.updated_at AS job_updated_at
                 FROM content_test_variants v

@@ -75,6 +75,34 @@ def test_ab_test_page_creation_and_chinese_statuses() -> None:
         assert {job["content_direction"] for job in jobs} == {"drama", "satisfying"}
 
 
+def test_ab_page_prefers_ingested_source_title_for_blank_variant() -> None:
+    from clipforge.db import create_content_test, update_placeholder_job_title
+
+    _test_id, job_ids = create_content_test(
+        "标题回填",
+        [
+            {"direction": "drama", "title": "", "source_url": "https://example.com/drama"},
+            {
+                "direction": "satisfying",
+                "title": "",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+    update_placeholder_job_title(job_ids[0], "剧情源站标题")
+    update_placeholder_job_title(job_ids[1], "解压源站标题")
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        page = client.get("/ab")
+
+    assert page.status_code == 200
+    assert "剧情源站标题" in page.text
+    assert "解压源站标题" in page.text
+    assert "A 组测试素材" not in page.text
+    assert "B 组测试素材" not in page.text
+
+
 def test_expired_ab_sample_edit_preserves_existing_video() -> None:
     from clipforge.config import get_settings
     from clipforge.db import create_content_test

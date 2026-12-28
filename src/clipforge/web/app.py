@@ -724,6 +724,16 @@ def _content_test_views() -> list[dict[str, Any]]:
             storyboard_path = job_dir / "storyboard.json"
             variant["has_video"] = (job_dir / "output" / "video_9x16.mp4").exists()
             variant["has_cover"] = (job_dir / "output" / "cover_3x4.jpg").exists()
+            job_title = str(variant.get("job_title") or "").strip()
+            placeholder_title = f"{variant['variant']} 组测试素材"
+            if str(variant.get("title") or "").strip() in {
+                "",
+                placeholder_title,
+            } and job_title not in {
+                "",
+                "未命名任务",
+            }:
+                variant["title"] = job_title
             variant["hook_title"] = ""
             if storyboard_path.exists():
                 try:
