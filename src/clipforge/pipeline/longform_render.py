@@ -131,6 +131,8 @@ def _run_segment_ffmpeg(
         "error",
         "-ss",
         f"{segment.start:.3f}",
+        "-t",
+        f"{segment.duration:.3f}",
         "-i",
         str(raw_video),
     ]

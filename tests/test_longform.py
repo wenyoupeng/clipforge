@@ -207,6 +207,8 @@ def test_narration_censor_uses_mosaic_filter(tmp_path: Path, monkeypatch) -> Non
     render_narration_segment(raw, segment, subtitles, tmp_path / "segments" / "LF01.mp4")
 
     assert "scale=160:90" in commands[0][commands[0].index("-filter_complex") + 1]
+    input_index = commands[0].index(str(raw))
+    assert commands[0][input_index - 3 : input_index - 1] == ["-t", "30.000"]
 
 
 def test_cover_source_prefers_uncensored_original_segment() -> None:
@@ -245,3 +247,29 @@ def test_snap_plan_to_subtitles_reverts_when_boundaries_would_overlap() -> None:
     snapped = snap_plan_to_subtitles(plan, entries, tolerance=6)
 
     assert [(segment.start, segment.end) for segment in snapped.segments] == [(0, 15), (15, 22)]
+
+
+def test_validate_longform_rejects_narration_audio_overrun() -> None:
+    import pytest
+
+    from clipforge.pipeline.longform import validate_longform_plan_ready
+
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(
+                id="LF01",
+                start=0,
+                end=10,
+                mode="narration",
+                narration="过渡解说",
+                audio_path="audio/LF01.mp3",
+                audio_duration=11,
+            ),
+            LongformSegment(id="LF02", start=10, end=150, mode="original"),
+        ],
+    )
+
+    with pytest.raises(ValueError, match="超出对应原片范围"):
+        validate_longform_plan_ready(plan)
