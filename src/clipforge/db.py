@@ -89,6 +89,7 @@ def init_db() -> None:
                 error_message TEXT,
                 traceback TEXT,
                 content_direction TEXT NOT NULL DEFAULT 'court',
+                pipeline_type TEXT NOT NULL DEFAULT 'short',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -230,6 +231,7 @@ def init_db() -> None:
             """
         )
         _ensure_column(conn, "jobs", "content_direction", "TEXT NOT NULL DEFAULT 'court'")
+        _ensure_column(conn, "jobs", "pipeline_type", "TEXT NOT NULL DEFAULT 'short'")
         _ensure_column(conn, "publish_records", "request_source", "TEXT NOT NULL DEFAULT 'auto'")
         _ensure_column(conn, "publish_records", "progress_step", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "agent_logs", "screenshot_path", "TEXT")
@@ -326,9 +328,12 @@ def create_job(
     source_value: str,
     title: str = "",
     content_direction: str = "court",
+    pipeline_type: str = "short",
 ) -> str:
     if source_type not in {"url", "upload"}:
         raise ValueError("source_type must be 'url' or 'upload'")
+    if pipeline_type not in {"short", "longform"}:
+        raise ValueError("pipeline_type must be 'short' or 'longform'")
     job_id = uuid.uuid4().hex[:12]
     now = local_now()
     with connect() as conn:
@@ -336,9 +341,9 @@ def create_job(
             """
             INSERT INTO jobs (
                 id, title, source_type, source_value, status,
-                content_direction, created_at, updated_at
+                content_direction, pipeline_type, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?)
+            VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -346,6 +351,7 @@ def create_job(
                 source_type,
                 source_value,
                 normalize_content_direction(content_direction),
+                pipeline_type,
                 now,
                 now,
             ),

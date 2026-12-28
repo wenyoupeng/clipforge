@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -18,14 +19,20 @@ YTDLP_FORMAT_SELECTOR = "/".join(
 )
 
 
-def validate_video_file(path: Path, settings: Settings) -> dict[str, Any]:
+def validate_video_file(
+    path: Path,
+    settings: Settings,
+    *,
+    max_seconds: float | None = None,
+) -> dict[str, Any]:
     duration, width, height, has_audio = video_info(path)
     if duration <= 0:
         raise ValueError("视频时长无效")
-    if not settings.min_video_seconds <= duration <= settings.max_video_seconds:
+    limit = settings.max_video_seconds if max_seconds is None else max_seconds
+    if not settings.min_video_seconds <= duration <= limit:
         raise ValueError(
             f"视频时长 {duration:.2f}s 不在合法范围 "
-            f"{settings.min_video_seconds:.0f}-{settings.max_video_seconds:.0f}s"
+            f"{settings.min_video_seconds:.0f}-{limit:.0f}s"
         )
     return {
         "duration": duration,
@@ -68,6 +75,41 @@ def ingest_upload(source_path: Path, job_dir: Path, title: str) -> dict[str, Any
         raise
     if staged_upload:
         source_path.unlink(missing_ok=True)
+    return meta
+
+
+def ingest_series_episode(source_path: Path, job_dir: Path, title: str) -> dict[str, Any]:
+    target = job_dir / "raw.mp4"
+    if not source_path.exists() and not target.exists():
+        raise FileNotFoundError(f"剧集文件不存在: {source_path}")
+    if source_path.exists() and source_path.resolve() != target.resolve():
+        try:
+            os.link(source_path, target)
+        except FileExistsError:
+            pass
+        except OSError:
+            shutil.copyfile(source_path, target)
+    settings = get_settings()
+    meta = validate_video_file(
+        target, settings, max_seconds=float(settings.longform_max_video_seconds)
+    )
+    if meta["duration"] > settings.longform_max_video_seconds:
+        raise ValueError(
+            f"剧集时长 {meta['duration']:.2f}s 超过长视频上限 "
+            f"{settings.longform_max_video_seconds:.0f}s"
+        )
+    if not meta["has_audio"]:
+        raise ValueError("剧集文件没有音频轨\uff0c不能制作原声长解说")
+    subtitle_candidates = [
+        source_path.with_suffix(".en.srt"),
+        source_path.with_suffix(".srt"),
+    ]
+    for subtitle in subtitle_candidates:
+        if subtitle.exists():
+            shutil.copyfile(subtitle, job_dir / "raw.en.srt")
+            break
+    meta.update({"source_type": "series", "title": title})
+    write_meta(job_dir, meta)
     return meta
 
 
@@ -140,7 +182,9 @@ def ingest_job(job: dict[str, Any]) -> dict[str, Any]:
     source_value = str(job["source_value"])
     title = str(job.get("title") or "")
     ingest_title = "" if title == "未命名任务" else title
-    if source_type == "url":
+    if str(job.get("pipeline_type") or "short") == "longform":
+        meta = ingest_series_episode(Path(source_value), job_dir, ingest_title)
+    elif source_type == "url":
         meta = ingest_url(source_value, job_dir, ingest_title)
     else:
         meta = ingest_upload(Path(source_value), job_dir, ingest_title)
