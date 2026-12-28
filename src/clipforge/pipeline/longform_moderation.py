@@ -130,7 +130,7 @@ def _apply_assessments(plan: LongformPlan, assessments: dict[str, dict[str, str]
             continue
         moderated.append(segment.model_copy(update={"censor": action == "censor"}))
     if not any(segment.mode == "original" for segment in moderated):
-        return plan
+        raise ValueError("视觉安全审核删除了全部原声片段,需要重新规划编辑计划")
     return LongformPlan(
         series_title=plan.series_title,
         episode_title=plan.episode_title,

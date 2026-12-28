@@ -217,3 +217,18 @@ def test_cover_source_prefers_uncensored_original_segment() -> None:
     plan = LongformPlan(series_title="测试剧", cover_title="测试", segments=[censored, clean])
 
     assert _cover_source_segment(plan) == clean
+
+
+def test_moderation_does_not_restore_rejected_original_segments() -> None:
+    import pytest
+
+    from clipforge.pipeline.longform_moderation import _apply_assessments
+
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+
+    with pytest.raises(ValueError, match="重新规划"):
+        _apply_assessments(plan, {"LF01": {"action": "skip", "reason": "露骨画面"}})
