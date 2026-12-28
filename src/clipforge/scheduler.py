@@ -76,15 +76,17 @@ def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
 
 def _run_render_step(job_id: str, settings: Settings) -> bool:
     render_job(job_id)
-    update_job_status(job_id, "RENDERED")
+    platforms = settings.enabled_publish_platforms
+    if platforms:
+        ensure_publish_records(job_id, platforms, settings.publish_mode)
+        update_job_status(job_id, "PUBLISHING")
+        reached_stable_state = False
+    else:
+        update_job_status(job_id, "RENDERED")
+        reached_stable_state = True
     base_url = settings.public_base_url.rstrip("/")
     notify_render_completed(job_id, f"{base_url}/jobs/{job_id}")
-    platforms = settings.enabled_publish_platforms
-    if not platforms:
-        return True
-    ensure_publish_records(job_id, platforms, settings.publish_mode)
-    update_job_status(job_id, "PUBLISHING")
-    return False
+    return reached_stable_state
 
 
 def _process_job(job_id: str, only_platform: str | None = None) -> bool:

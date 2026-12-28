@@ -82,15 +82,18 @@ def test_render_completion_sends_feishu_notification(
 
     isolated_settings.public_base_url = "https://clip.example.com"
     job_id = create_job("url", "https://example.com/a", "通知测试")
-    sent: list[tuple[str, str]] = []
+    sent: list[tuple[str, str, str]] = []
+
+    def fake_notify(notify_job_id: str, url: str) -> bool:
+        from clipforge.db import get_job
+
+        job = get_job(notify_job_id)
+        sent.append((notify_job_id, url, str(job["status"])))
+        return True
 
     monkeypatch.setattr(scheduler, "render_job", lambda _job_id: None)
-    monkeypatch.setattr(
-        scheduler,
-        "notify_render_completed",
-        lambda notify_job_id, url: sent.append((notify_job_id, url)) or True,
-    )
+    monkeypatch.setattr(scheduler, "notify_render_completed", fake_notify)
 
     scheduler._run_render_step(job_id, isolated_settings)
 
-    assert sent == [(job_id, f"https://clip.example.com/jobs/{job_id}")]
+    assert sent == [(job_id, f"https://clip.example.com/jobs/{job_id}", "PUBLISHING")]
