@@ -126,3 +126,37 @@ def test_render_longform_job_outputs_horizontal_video_and_cover(tmp_path: Path) 
     assert cover.exists()
     assert 9.0 < media_duration(video) < 12.0
     assert (job_dir / "output" / "longform_render_meta.json").exists()
+
+
+def test_moderation_assessments_censor_or_skip_segments() -> None:
+    from clipforge.pipeline.longform_moderation import _apply_assessments
+
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=0, end=30, mode="original", censor=True),
+            LongformSegment(
+                id="LF02",
+                start=30,
+                end=60,
+                mode="narration",
+                narration="过渡解说",
+            ),
+            LongformSegment(id="LF03", start=60, end=90, mode="original"),
+        ],
+    )
+
+    moderated = _apply_assessments(
+        plan,
+        {
+            "LF01": {"action": "keep", "reason": "普通对白"},
+            "LF02": {"action": "skip", "reason": "露骨画面"},
+            "LF03": {"action": "censor", "reason": "血腥伤口"},
+        },
+    )
+
+    assert [segment.id for segment in moderated.segments] == ["LF01", "LF02"]
+    assert [segment.mode for segment in moderated.segments] == ["original", "original"]
+    assert moderated.segments[0].censor is False
+    assert moderated.segments[1].censor is True

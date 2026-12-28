@@ -169,7 +169,7 @@ def _plan_prompt(
 - original 片段保留原片真实音频,只选重要对白、冲突、反转、情绪高潮和结局;原声时长占成片约 40%-60%。
 - narration 片段只在不重要的过渡情节使用中文解说,解说要短、具体、口语化,每段 35-90 字,负责交代人物关系和因果,不要复述每一句台词。
 - 片段必须按原片时间升序、不能重叠;可以跳过拖沓情节;开头必须建立本集冲突,结尾必须收束本集结果。
-- 血腥暴力、性行为、裸露和露骨黄色内容尽量直接跳过;如果对主线不可跳过,把 censor 设为 true,不要描写刺激性细节。
+- 血腥暴力、性行为、裸露和露骨黄色内容尽量直接跳过;如果对主线不可跳过,把 censor 设为 true,不要描写刺激性细节。仅出现枪声、武器、争吵、拥抱或亲吻时不得标记 censor。
 - 不要使用“震惊”“离谱”“家人们”等短视频套话,不要编造字幕里没有的人物动机和事实。
 只返回一个 JSON 对象,不要 Markdown:
 {{
@@ -324,6 +324,9 @@ def longform_plan_job(job_id: str) -> LongformPlan:
         plan = fallback_longform_plan(duration, series_title)
     else:
         plan = generate_plan_with_llm(job_id, series_title, duration, entries)
+        from clipforge.pipeline.longform_moderation import moderate_longform_plan
+
+        plan = moderate_longform_plan(job_id, plan)
     dump_longform_plan(job_dir / "longform_plan.json", plan)
     translations = translate_original_cues(job_id, entries, plan)
     (job_dir / "longform_translations.json").write_text(
