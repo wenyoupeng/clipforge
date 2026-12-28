@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     dashscope_api_key: str = ""
 
     ingest_proxy: str = ""
+    stream_ingest_proxy: str = ""
+    tmdb_api_token: str = ""
+    series_download_dir: Path = Path("data/series")
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
     max_video_seconds: float = 1500.0
@@ -63,7 +66,7 @@ class Settings(BaseSettings):
     web_auth_user: str = ""
     web_auth_pass: str = ""
 
-    @field_validator("data_dir", "assets_dir", mode="after")
+    @field_validator("data_dir", "assets_dir", "series_download_dir", mode="after")
     @classmethod
     def expand_path(cls, value: Path) -> Path:
         return value.expanduser()
@@ -115,6 +118,7 @@ class Settings(BaseSettings):
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
         self.assets_dir.mkdir(parents=True, exist_ok=True)
+        self.series_download_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache

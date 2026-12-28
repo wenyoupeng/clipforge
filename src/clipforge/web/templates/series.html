@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}剧集下载 - ClipForge{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>剧集下载</h1>
+    <p>在云服务器解析海外剧集播放地址，下载完整单集视频、音频和英文字幕。下载过程在后台队列执行，页面会自动刷新。</p>
+  </div>
+</div>
+
+{% if notice %}<div class="panel status-success"><strong>{{ notice }}</strong></div>{% endif %}
+{% if error %}<div class="panel status-danger"><strong>{{ error }}</strong></div>{% endif %}
+
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2>查找剧集</h2>
+      <p>按中文或英文剧名搜索 TMDB，选择结果后会自动填入剧集信息。</p>
+    </div>
+  </div>
+  <form method="post" action="/series/search" class="form-grid">
+    <div class="span-8"><label>剧名<input name="q" value="{{ query }}" placeholder="白莲花度假村 / The White Lotus"></label></div>
+    <div class="span-4"><button type="submit">搜索剧集</button></div>
+  </form>
+  {% if search_error %}<p class="bad">{{ search_error }}</p>{% endif %}
+  {% if search_results %}
+  <div class="grid-3" style="margin-top:14px">
+    {% for result in search_results %}
+    <article class="stat">
+      {% if result.poster_url %}<img class="media" src="{{ result.poster_url }}" alt="{{ result.name }}" style="width:92px;float:right;margin-left:10px">{% endif %}
+      <strong>{{ result.name }}</strong>
+      <div class="muted">{{ result.original_name }} · {{ result.first_air_date[:4] or '年份未知' }}</div>
+      <small class="muted">TMDB {{ result.tmdb_id }}</small>
+      <p class="muted" style="max-height:4.6em;overflow:hidden">{{ result.overview }}</p>
+      <form method="post" action="/series/downloads" class="form-grid">
+        <input type="hidden" name="series_title" value="{{ result.name }}">
+        <input type="hidden" name="series_slug" value="{{ result.slug }}">
+        <input type="hidden" name="tmdb_id" value="{{ result.tmdb_id }}">
+        <div class="span-4"><label>季<input name="season" type="number" min="1" value="1" required></label></div>
+        <div class="span-5"><label>集数<input name="episodes" value="1" required></label></div>
+        <div class="span-3"><button type="submit">下载</button></div>
+      </form>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2>手动新增下载</h2>
+      <p>常用剧：白莲花度假村 TMDB 111803；人生切割术 95396；无耻之徒(美版) 34307。</p>
+    </div>
+  </div>
+  <form method="post" action="/series/downloads" class="form-grid">
+    <div class="span-4">
+      <label>剧集名称<input name="series_title" placeholder="白莲花度假村 第三季"></label>
+    </div>
+    <div class="span-4">
+      <label>英文 slug<input name="series_slug" required placeholder="white-lotus"></label>
+    </div>
+    <div class="span-4">
+      <label>TMDB ID<input name="tmdb_id" type="number" min="1" required placeholder="111803"></label>
+    </div>
+    <div class="span-3">
+      <label>季<input name="season" type="number" min="1" value="3" required></label>
+    </div>
+    <div class="span-5">
+      <label>集数<input name="episodes" required placeholder="1 或 1-8 或 1,2,5"></label>
+    </div>
+    <div class="span-4">
+      <button type="submit">加入云端下载队列</button>
+    </div>
+  </form>
+</section>
+
+<section class="panel flush">
+  <div class="panel-header" style="padding:20px 20px 14px;margin-bottom:0">
+    <div>
+      <h2>下载队列</h2>
+      <p>已验证会单独下载视频流和英文音轨再合并，避免无声文件。</p>
+    </div>
+    {% if active_count %}<span class="badge RUNNING"><span class="status-dot"></span>{{ active_count }} 个进行中/排队</span>{% endif %}
+  </div>
+  {% if downloads %}
+  <div class="table-wrap" style="border-left:0;border-right:0;border-bottom:0;border-radius:0">
+    <table>
+      <thead><tr><th>剧集</th><th>状态</th><th>文件</th><th>来源</th><th>更新时间</th></tr></thead>
+      <tbody>
+      {% for item in downloads %}
+        <tr>
+          <td>
+            <strong>{{ item.series_title or item.series_slug }}</strong><br>
+            <span class="muted mono">S{{ '%02d'|format(item.season) }}E{{ '%02d'|format(item.episode) }} · TMDB {{ item.tmdb_id }}</span>
+          </td>
+          <td>
+            <span class="status-pill {{ item.status }}"><span class="status-dot"></span>{{ item.status_label }}</span><br>
+            <small class="muted">{{ item.progress_step or '等待处理' }}</small>
+            {% if item.error_message %}<pre style="max-width:520px;max-height:150px;overflow:auto">{{ item.error_message }}</pre>{% endif %}
+          </td>
+          <td>
+            {% if item.file_url %}
+              <a href="{{ item.file_url }}" target="_blank">打开视频</a><br>
+              <small class="muted">{{ item.size_label }}</small>
+            {% else %}
+              <span class="muted">尚未生成</span>
+            {% endif %}
+            {% if item.subtitle_url %}<br><a href="{{ item.subtitle_url }}" target="_blank">英文字幕</a>{% endif %}
+          </td>
+          <td>{{ item.source or '-' }}</td>
+          <td><span class="muted">{{ item.updated_at|short_datetime }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state" style="margin:20px"><strong>还没有剧集下载任务</strong>先下载《白莲花度假村》第三季第一集验证云端链路。</div>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+{% if active_count %}<script>setTimeout(() => window.location.reload(), 15000);</script>{% endif %}
+{% endblock %}

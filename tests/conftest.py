@@ -11,6 +11,7 @@ from clipforge.schemas import Line, Shot, ShotAnnotation, Storyboard
 def isolated_settings(tmp_path, monkeypatch) -> Iterator[Settings]:
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("ASSETS_DIR", str(tmp_path / "assets"))
+    monkeypatch.setenv("SERIES_DOWNLOAD_DIR", str(tmp_path / "series"))
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setenv("TTS_PROVIDER", "mock")
     monkeypatch.setenv("MIN_VIDEO_SECONDS", "1")

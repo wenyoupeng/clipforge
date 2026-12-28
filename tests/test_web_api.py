@@ -908,3 +908,75 @@ def test_rendered_publish_copy_all_platforms_status_and_screen_takeover(
         assert "查看失败现场截图" in failed_page.text
         assert "打开手机屏幕接管" in failed_page.text
         assert "publish_screenshots/douyin_failure.png" in failed_page.text
+
+
+def test_series_download_page_enqueue_and_file_links() -> None:
+    from clipforge.config import get_settings
+    from clipforge.db import list_series_downloads, update_series_download
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get("/series")
+        assert response.status_code == 200
+        assert "新增下载" in response.text
+
+        created = client.post(
+            "/series/downloads",
+            data={
+                "series_title": "白莲花度假村 第三季",
+                "series_slug": "white-lotus",
+                "tmdb_id": "111803",
+                "season": "3",
+                "episodes": "1-2",
+            },
+            follow_redirects=False,
+        )
+        assert created.status_code == 303
+        rows = list_series_downloads()
+        assert len(rows) == 2
+        assert {row["episode"] for row in rows} == {1, 2}
+        assert {row["status"] for row in rows} == {"QUEUED"}
+
+        video = (
+            get_settings().series_download_dir / "white-lotus" / "S03" / "white-lotus.s03e01.mp4"
+        )
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"video")
+        first = next(row for row in rows if row["episode"] == 1)
+        update_series_download(
+            first["id"],
+            status="COMPLETED",
+            file_path=str(video),
+            progress_step="下载完成",
+        )
+        page = client.get("/series")
+        assert page.status_code == 200
+        assert "/files/series/white-lotus/S03/white-lotus.s03e01.mp4" in page.text
+        assert "已完成" in page.text
+
+
+def test_series_search_page_uses_tmdb_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clipforge.tmdb import SeriesSearchResult
+
+    monkeypatch.setattr(
+        "clipforge.web.app.search_tv_series",
+        lambda query, token: [
+            SeriesSearchResult(
+                tmdb_id=111803,
+                name="白莲花度假村",
+                original_name="The White Lotus",
+                first_air_date="2021-07-11",
+                overview="测试简介",
+                poster_url="",
+            )
+        ],
+    )
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        redirect = client.post("/series/search", data={"q": "白莲花"}, follow_redirects=False)
+        assert redirect.status_code == 303
+        page = client.get("/series?q=白莲花")
+        assert page.status_code == 200
+        assert "白莲花度假村" in page.text
+        assert "The White Lotus" in page.text
+        assert 'value="the-white-lotus"' in page.text
