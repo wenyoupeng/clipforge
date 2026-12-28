@@ -59,3 +59,10 @@ def test_static_fallback_uses_three_second_slots_for_short_hooks(monkeypatch) ->
 
     assert ranges[:2] == [(0.0, 3.0), (3.0, 6.0)]
     assert all(end - start <= 3.0 for start, end in ranges)
+
+
+def test_detected_long_static_range_is_split_into_hook_compatible_units() -> None:
+    split = split_long_ranges([(0.0, 10.0)])
+
+    assert len(split) == 4
+    assert all(end - start <= 3.0 for start, end in split)

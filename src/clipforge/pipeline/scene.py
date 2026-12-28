@@ -23,7 +23,7 @@ def _detect_with_pyscenedetect(video_path: Path) -> list[tuple[float, float]]:
 
 
 def split_long_ranges(
-    ranges: list[tuple[float, float]], max_seconds: float = 6.0
+    ranges: list[tuple[float, float]], max_seconds: float = 3.0
 ) -> list[tuple[float, float]]:
     split_ranges: list[tuple[float, float]] = []
     for start, end in ranges:
