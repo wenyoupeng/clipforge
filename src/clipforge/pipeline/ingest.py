@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from clipforge.config import Settings, get_settings
+from clipforge.db import update_placeholder_job_title
 from clipforge.pipeline.common import run_command, video_info
 
 YTDLP_FORMAT_SELECTOR = "/".join(
@@ -138,6 +139,10 @@ def ingest_job(job: dict[str, Any]) -> dict[str, Any]:
     source_type = str(job["source_type"])
     source_value = str(job["source_value"])
     title = str(job.get("title") or "")
+    ingest_title = "" if title == "未命名任务" else title
     if source_type == "url":
-        return ingest_url(source_value, job_dir, title)
-    return ingest_upload(Path(source_value), job_dir, title)
+        meta = ingest_url(source_value, job_dir, ingest_title)
+    else:
+        meta = ingest_upload(Path(source_value), job_dir, ingest_title)
+    update_placeholder_job_title(str(job["id"]), str(meta.get("title") or ""))
+    return meta

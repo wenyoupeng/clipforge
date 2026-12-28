@@ -374,6 +374,21 @@ def list_jobs_with_manual_pending_publish() -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def update_placeholder_job_title(job_id: str, title: str) -> None:
+    clean_title = title.strip()
+    if not clean_title:
+        return
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE jobs
+            SET title = ?, updated_at = ?
+            WHERE id = ? AND title IN ('', '未命名任务')
+            """,
+            (clean_title, local_now(), job_id),
+        )
+
+
 def update_job_status(
     job_id: str,
     status: str,

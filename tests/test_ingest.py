@@ -33,6 +33,28 @@ def test_ytdlp_selector_supports_split_audio_video_tracks() -> None:
     ]
 
 
+def test_ingest_job_updates_placeholder_title_from_source(monkeypatch) -> None:
+    from clipforge.db import create_job, get_job, require_job
+    from clipforge.pipeline import ingest
+
+    job_id = create_job("url", "https://example.com/video", "")
+    captured: list[str] = []
+
+    def fake_ingest_url(_url, _job_dir, title):
+        captured.append(title)
+        return {"title": "源站真实标题"}
+
+    monkeypatch.setattr(ingest, "ingest_url", fake_ingest_url)
+
+    meta = ingest.ingest_job(require_job(job_id))
+
+    assert meta["title"] == "源站真实标题"
+    assert captured == [""]
+    job = get_job(job_id)
+    assert job is not None
+    assert job["title"] == "源站真实标题"
+
+
 def test_ingest_url_uses_option_separator(monkeypatch, tmp_path) -> None:
     commands: list[list[str]] = []
 
