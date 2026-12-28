@@ -87,6 +87,13 @@ def test_deterministic_filters_duration_and_blacklist() -> None:
     assert passes_deterministic_filters(trailer) is False
 
 
+def test_duration_filter_uses_configured_maximum(isolated_settings) -> None:
+    isolated_settings.max_video_seconds = 1500
+
+    assert passes_deterministic_filters(item("https://example.com/a", duration=1200)) is True
+    assert passes_deterministic_filters(item("https://example.com/a", duration=1501)) is False
+
+
 def test_process_source_dedupes_scores_and_enqueues_with_daily_cap(
     monkeypatch, isolated_settings
 ) -> None:
@@ -506,6 +513,12 @@ def test_recommended_sources_import_is_idempotent() -> None:
     sources = list_watch_sources()
     assert len(sources) == len(RECOMMENDED_SOURCES)
     assert {source["source_type"] for source in sources} == {"dailymotion_api"}
+    assert {source["name"] for source in sources} >= {
+        "Courtroom Reality 庭审现场",
+        "CourtCaseUSA 法庭冲突",
+        "Policecam Justice 执法纪实",
+    }
+    assert all("owners=" in str(source["url"]) for source in sources)
 
 
 def test_source_connectivity_records_success_without_enqueue(monkeypatch) -> None:

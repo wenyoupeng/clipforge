@@ -31,34 +31,28 @@ logger = logging.getLogger(__name__)
 
 RECOMMENDED_SOURCES: list[dict[str, str]] = [
     {
-        "name": "TechPulse 新奇发明",
+        "name": "Courtroom Reality 庭审现场",
         "source_type": "dailymotion_api",
-        "url": "https://api.dailymotion.com/videos?owners=x4nyc5k&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
-        "category_tag": "新奇发明",
+        "url": "https://api.dailymotion.com/videos?owners=x6uzvte&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "法庭调解",
     },
     {
-        "name": "TechZone 黑科技合集",
+        "name": "CourtCaseUSA 法庭冲突",
         "source_type": "dailymotion_api",
-        "url": "https://api.dailymotion.com/videos?owners=x2rxrbn&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
-        "category_tag": "黑科技合集",
+        "url": "https://api.dailymotion.com/videos?owners=x31nm3c&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "法庭冲突",
     },
     {
-        "name": "TechJoint 海外新品合集",
+        "name": "Policecam Justice 执法纪实",
         "source_type": "dailymotion_api",
-        "url": "https://api.dailymotion.com/videos?owners=x2s466i&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
-        "category_tag": "海外新品",
+        "url": "https://api.dailymotion.com/videos?owners=x3l0ryg&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "执法纪实",
     },
     {
-        "name": "Innovate Tech Hub 创新产品",
+        "name": "Legal Oddities 法律奇闻",
         "source_type": "dailymotion_api",
-        "url": "https://api.dailymotion.com/videos?owners=x31w4a2&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
-        "category_tag": "创新产品",
-    },
-    {
-        "name": "Dailymotion 全球新品雷达",
-        "source_type": "dailymotion_api",
-        "url": "https://api.dailymotion.com/videos?search=gadget&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
-        "category_tag": "实时新品",
+        "url": "https://api.dailymotion.com/videos?owners=x6fscaq&sort=recent&limit=10&fields=id,title,description,url,duration,thumbnail_url,created_time",
+        "category_tag": "法律奇闻",
     },
 ]
 
@@ -335,7 +329,8 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
         or title_noise_pattern.search(title_text)
     ):
         return False
-    return item.duration_sec is None or 30 <= item.duration_sec <= 900
+    settings = get_settings()
+    return item.duration_sec is None or 30 <= item.duration_sec <= settings.max_video_seconds
 
 
 def _mock_score(item: DiscoveredItem) -> tuple[int, str]:
@@ -359,16 +354,17 @@ def score_candidates(items: list[DiscoveredItem]) -> list[tuple[int, str]]:
         return [_mock_score(item) for item in items]
 
     prompt = (
-        "你是服务国内短视频用户的海外新奇产品选品编辑。请给每个候选视频打 1-10 分并给出一句话理由。"
-        "最高优先级评估,标题和简介体现的产品是否具备做成前 3 秒视觉钩子的潜力,产品在国内短视频/电商中是否少见,"
-        "创新点是否不靠讲解就能看懂,是否有强烈前后反差,是否能落到租房、小户型、办公室、通勤、"
-        "宿舍、养猫、健身、露营、带娃等国内高频生活场景。"
-        "严格降分,普通手机电脑耳机评测、常见厨房小工具、常规露营用品、手办玩具、课程广告、"
-        "游戏/影视/新闻/剧情内容、大型工业设备、只有概念没有真实演示、无产品演示的普通开箱。"
-        "候选可以是多产品合集,合集本身不是缺点,系统后续会自动切镜二创;此时按其中最精彩的 1-3 个"
-        "产品片段评估素材价值,高密度且能围绕同一主题剪出清楚主线的合集可以加分。"
-        "只有国内罕见、创新性明确、视觉钩子强到能直接写成具体中文封面标题的候选才能给 8-10 分,"
-        "7 分仅用于勉强可观察项,常见产品或毫无产品演示的内容最多 6 分。"
+        "你是服务国内短视频用户的海外纪实内容选品编辑,主方向是法庭、执法、调解节目,"
+        "次要方向是自动化农业/工厂和国内少见的奇闻异物。请给每个候选视频打 1-10 分并给出一句话理由。"
+        "最高优先级评估:是否有真实的人际冲突、执法过程、庭审问答、调解反转或明确处罚结果;"
+        "标题是否提供足够事实锚点;画面是否能剪出 20-60 秒的完整小故事;国内观众是否会因为好奇、"
+        "争议、情绪或结果反差而停下来。法庭/执法/调解内容优先级明显高于普通产品、新闻和生活视频。"
+        "严格降分:电影、短剧、连续剧、游戏、体育、课程广告、普通新闻播报、无冲突闲聊、单纯产品介绍、"
+        "音乐/影视剪辑、内容标题无法判断具体事件的素材。包含血腥重伤、露骨伤亡、儿童受侵害细节或"
+        "过度暴力展示的素材也要严格降分,优先选择能看到冲突升级和结果、但不依赖血腥画面的内容。"
+        "合集不是缺点,可以按其中最有传播潜力的一个真实事件评估;标题里直接写出人物行为、法官/警察反应"
+        "或结果反转的候选应加分。只有能写出具体中文封面标题、并具备清楚冲突和结果的候选才能给 8-10 分,"
+        "7 分仅用于事实锚点较弱但仍可观察的内容,普通新闻或无法判断事件的视频最多 5 分。"
         '只返回 JSON:{"scores":[{"index":0,"score":8,"reason":"..."}]}。\n'
         + json.dumps(prompt_payload, ensure_ascii=False)
     )
