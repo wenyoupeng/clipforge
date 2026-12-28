@@ -100,6 +100,12 @@ def test_livestream_source_credit_does_not_filter_edited_court_clips() -> None:
     assert passes_deterministic_filters(live_archive) is False
 
 
+def test_uppercase_live_broadcast_label_is_replay_noise() -> None:
+    replay = item("https://example.com/live-hearing", title="LIVE Court Hearing: Bond Review")
+
+    assert passes_deterministic_filters(replay) is False
+
+
 def test_live_as_subject_word_in_title_is_not_replay_noise() -> None:
     edited_clip = item(
         "https://example.com/live-ammunition",
