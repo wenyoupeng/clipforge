@@ -100,6 +100,14 @@ def test_livestream_source_credit_does_not_filter_edited_court_clips() -> None:
     assert passes_deterministic_filters(live_archive) is False
 
 
+def test_description_cutoff_does_not_turn_lives_into_live_noise() -> None:
+    edge_case = item("https://example.com/edge", title="Judge reviews livescan evidence")
+    edge_case.description = "x" * 496 + "livescan evidence appears later in the hearing."
+    assert edge_case.description[:500].endswith("live")
+
+    assert passes_deterministic_filters(edge_case) is True
+
+
 def test_blacklist_terms_are_still_found_late_in_long_descriptions() -> None:
     long_description = item("https://example.com/long", title="Court hearing recap")
     long_description.description = "ordinary context. " * 60 + "This is the official trailer."

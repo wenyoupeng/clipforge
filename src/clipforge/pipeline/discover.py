@@ -327,7 +327,7 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
     if (
         "full stream" in noise_probe
         or "livestream" in noise_probe
-        or live_noise_pattern.search(noise_probe)
+        or live_noise_pattern.search(title_text)
         or strong_noise_pattern.search(text)
         or title_noise_pattern.search(title_text)
     ):
