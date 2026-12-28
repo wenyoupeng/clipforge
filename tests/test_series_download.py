@@ -44,6 +44,8 @@ def test_parse_episode_ranges() -> None:
     assert parse_episode_ranges("1,3-5, 8") == [1, 3, 4, 5, 8]
     with pytest.raises(ValueError):
         parse_episode_ranges("")
+    with pytest.raises(ValueError, match="最多下载"):
+        parse_episode_ranges("1-1000000")
 
 
 def test_download_video_muxes_separate_audio(

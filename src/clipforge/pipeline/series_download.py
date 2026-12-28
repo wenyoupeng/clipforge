@@ -19,6 +19,8 @@ from clipforge.pipeline.common import _run_coro_in_thread, run_command, video_in
 
 ProgressCallback = Callable[[str], None]
 
+MAX_EPISODES_PER_REQUEST = 200
+
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -560,11 +562,15 @@ def parse_episode_ranges(value: str) -> list[int]:
             end = int(end_text)
             if end < start:
                 raise ValueError(f"集数范围无效: {item}")
+            if end - start + 1 > MAX_EPISODES_PER_REQUEST:
+                raise ValueError(f"单次最多下载 {MAX_EPISODES_PER_REQUEST} 集")
             episodes.update(range(start, end + 1))
         else:
             episodes.add(int(item))
     if not episodes:
         raise ValueError("至少需要一个集数")
+    if len(episodes) > MAX_EPISODES_PER_REQUEST:
+        raise ValueError(f"单次最多下载 {MAX_EPISODES_PER_REQUEST} 集")
     return sorted(episodes)
 
 
