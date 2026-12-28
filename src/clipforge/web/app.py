@@ -30,6 +30,7 @@ from clipforge.db import (
     get_publish_record_for_platform,
     get_watch_source,
     init_db,
+    is_content_test_job,
     list_agent_logs,
     list_candidates,
     list_content_tests,
@@ -548,6 +549,7 @@ def request_render_endpoint(request: Request, job_id: str) -> RedirectResponse:
         can_retry_render = status == "FAILED" and job.get("failed_step") == "RENDERING"
         if status not in {"WAIT_REVIEW", "RENDERED"} and not can_retry_render:
             raise HTTPException(status_code=409, detail="任务尚未进入人工审片阶段")
+        require_available_ab_source(job_id)
         update_job_status(job_id, "RENDERING")
         _worker(request).submit(job_id)
         return _redirect(f"/jobs/{job_id}")
@@ -831,6 +833,18 @@ def require_editable_job(job_id: str) -> None:
     job = require_job(job_id)
     if str(job["status"]) not in {"WAIT_REVIEW", "RENDERED"}:
         raise HTTPException(status_code=409, detail="请等待任务进入人工审片阶段")
+    require_available_ab_source(job_id)
+
+
+def require_available_ab_source(job_id: str) -> None:
+    if not is_content_test_job(job_id):
+        return
+    job_dir = get_settings().jobs_dir / job_id
+    if not (job_dir / "raw.mp4").exists() or not (job_dir / "audio").is_dir():
+        raise HTTPException(
+            status_code=409,
+            detail="A/B 样片素材已过期清理\uff0c不能再编辑或重渲\uff1b当前成片仍可播放",
+        )
 
 
 def invalidate_render_output(job_id: str) -> None:

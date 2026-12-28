@@ -75,6 +75,47 @@ def test_ab_test_page_creation_and_chinese_statuses() -> None:
         assert {job["content_direction"] for job in jobs} == {"drama", "satisfying"}
 
 
+def test_expired_ab_sample_edit_preserves_existing_video() -> None:
+    from clipforge.config import get_settings
+    from clipforge.db import create_content_test
+    from clipforge.schemas import dump_shots, dump_storyboard
+    from tests.conftest import make_shots, make_storyboard
+
+    _test_id, job_ids = create_content_test(
+        "过期素材保护",
+        [
+            {"direction": "drama", "title": "", "source_url": "https://example.com/drama"},
+            {
+                "direction": "satisfying",
+                "title": "",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+    job_id = job_ids[0]
+    update_job_status(job_id, "RENDERED")
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True)
+    (output_dir / "video_9x16.mp4").write_bytes(b"finished")
+    dump_shots(job_dir / "shots.json", make_shots())
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        edited = client.post(
+            f"/jobs/{job_id}/lines/L01/shots",
+            data={"shot_ids": ["S01", "S02"]},
+            follow_redirects=False,
+        )
+        assert edited.status_code == 409
+        rendered = client.post(f"/jobs/{job_id}/render", follow_redirects=False)
+        assert rendered.status_code == 409
+
+    assert (output_dir / "video_9x16.mp4").read_bytes() == b"finished"
+    assert get_job(job_id)["status"] == "RENDERED"
+
+
 def test_attention_queue_includes_jobs_older_than_recent_list_limit() -> None:
     old_job_id = create_job("url", "https://example.com/old", "旧的待审任务")
     update_job_status(old_job_id, "WAIT_REVIEW")
