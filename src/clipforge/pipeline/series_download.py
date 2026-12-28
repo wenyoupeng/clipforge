@@ -2,15 +2,11 @@ import argparse
 import asyncio
 import ipaddress
 import json
-import os
 import re
-import shutil
 import socket
 import sys
-import time
 from collections import deque
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -142,17 +138,6 @@ def embed_sources(tmdb_id: int, season: int, episode: int) -> list[EmbedSource]:
                 "?title=true&hide=next%2Cepisodes%2Ccast"
             ),
         ),
-        EmbedSource(
-            source="vidfast",
-            url=(
-                f"https://vidfast.vc/tv/{tmdb_id}/{season}/{episode}"
-                "?autoPlay=true&poster=true&title=true&pip=hide"
-            ),
-        ),
-        EmbedSource(
-            source="vidsrc",
-            url=f"https://vsembed.su/embed/tv/{tmdb_id}/{season}/{episode}?autoplay=1",
-        ),
     ]
 
 
@@ -171,35 +156,6 @@ def episode_base_name(series_slug: str, season: int, episode: int) -> str:
 def episode_output_dir(root: Path, series_slug: str, season: int) -> Path:
     slug = validate_series_slug(series_slug)
     return root / slug / f"S{season:02d}"
-
-
-def _chromium_executable() -> str:
-    configured = os.environ.get("CHROMIUM_PATH", "").strip()
-    if configured:
-        return configured
-    for name in ("chromium", "chromium-browser", "google-chrome", "chrome"):
-        found = shutil.which(name)
-        if found:
-            return found
-    raise RuntimeError("未找到 Chromium/Chrome 可执行文件")
-
-
-def _close_popup(popup: Any) -> None:
-    with suppress(Exception):
-        popup.close()
-
-
-def _try_start_player(page: Any) -> None:
-    with suppress(Exception):
-        page.mouse.click(682, 384)
-    for frame in page.frames:
-        with suppress(Exception):
-            video = frame.query_selector("video")
-            if video is not None:
-                video.evaluate("v => { v.muted = true; v.play().catch(() => {}); }")
-            button = frame.query_selector("button,.play,.jw-icon-playback,.vjs-big-play-button")
-            if button is not None:
-                button.click(timeout=800)
 
 
 def parse_embed_meta(html: str) -> dict[str, Any]:
@@ -257,70 +213,6 @@ def sniff_vidrift_direct(embed: EmbedSource, *, proxy: str = "") -> EpisodeStrea
     )
 
 
-def sniff_embed_source(
-    embed: EmbedSource,
-    *,
-    timeout_ms: int = 35000,
-    proxy: str = "",
-) -> list[str]:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError as exc:
-        raise RuntimeError("缺少 playwright 依赖\uff0c无法解析剧集播放地址") from exc
-
-    found: list[str] = []
-    seen: set[str] = set()
-
-    def add(url: str) -> None:
-        if ".m3u8" in url and url not in seen:
-            seen.add(url)
-            found.append(url)
-
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            executable_path=_chromium_executable(),
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
-            proxy={"server": proxy} if proxy else None,
-        )
-        try:
-            context = browser.new_context(
-                user_agent=USER_AGENT,
-                viewport={"width": 1365, "height": 768},
-                locale="en-US",
-            )
-            context.on("request", lambda request: add(str(request.url)))
-            context.on("response", lambda response: add(str(response.url)))
-            page = context.new_page()
-            page.on("popup", _close_popup)
-            with suppress(Exception):
-                page.goto(embed.url, wait_until="domcontentloaded", timeout=30000)
-            deadline = time.monotonic() + timeout_ms / 1000
-            clicked = False
-            while time.monotonic() < deadline and not found:
-                if not clicked:
-                    clicked = True
-                    _try_start_player(page)
-                page.wait_for_timeout(1000)
-        finally:
-            browser.close()
-    return found
-
-
-def choose_streams(source: EmbedSource, urls: list[str]) -> EpisodeStreams:
-    if not urls:
-        raise ValueError(f"{source.source} 未捕获到 m3u8")
-    master = next((url for url in urls if "/master.m3u8" in url), None)
-    video = master or next((url for url in urls if "/subs/" not in url), urls[0])
-    subtitle = next((url for url in urls if "/subs/en" in url), None)
-    return EpisodeStreams(
-        source=source.source,
-        embed_url=source.url,
-        video_m3u8=video,
-        subtitle_m3u8=subtitle,
-    )
-
-
 def validate_public_https_url(url: str, *, label: str, allow_unresolved: bool = False) -> None:
     parsed = urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -363,7 +255,6 @@ def capture_episode_streams(
     *,
     proxy: str = "",
 ) -> EpisodeStreams:
-    errors: list[str] = []
     sources = embed_sources(tmdb_id, season, episode)
     vidrift = sources[0]
     try:
@@ -371,16 +262,7 @@ def capture_episode_streams(
             sniff_vidrift_direct(vidrift, proxy=proxy), allow_unresolved=bool(proxy)
         )
     except Exception as exc:
-        errors.append(f"vidrift-direct: {exc}")
-    for source in sources:
-        try:
-            urls = sniff_embed_source(source, proxy=proxy)
-            return validate_episode_streams(
-                choose_streams(source, urls), allow_unresolved=bool(proxy)
-            )
-        except Exception as exc:
-            errors.append(f"{source.source}: {exc}")
-    raise RuntimeError("所有剧集源都未解析出播放地址;" + ";".join(errors))
+        raise RuntimeError(f"vidrift 未解析出播放地址: {exc}") from exc
 
 
 def _download_video(

@@ -3,9 +3,7 @@ from pathlib import Path
 import pytest
 
 from clipforge.pipeline.series_download import (
-    EmbedSource,
     EpisodeStreams,
-    choose_streams,
     download_series_episode,
     embed_sources,
     episode_base_name,
@@ -15,22 +13,8 @@ from clipforge.pipeline.series_download import (
 
 def test_embed_sources_include_episode_in_all_urls() -> None:
     sources = embed_sources(111803, 3, 1)
-    assert [source.source for source in sources] == ["vidrift", "vidfast", "vidsrc"]
+    assert [source.source for source in sources] == ["vidrift"]
     assert all("/111803/3/1" in source.url for source in sources)
-
-
-def test_choose_streams_prefers_master_and_english_subtitles() -> None:
-    source = EmbedSource(source="vidrift", url="https://embed.vidrift.net/embed/tv/1/1/1")
-    streams = choose_streams(
-        source,
-        [
-            "https://cdn.example/video/720p/index.m3u8",
-            "https://cdn.example/master.m3u8",
-            "https://cdn.example/subs/en-1/index.m3u8",
-        ],
-    )
-    assert streams.video_m3u8 == "https://cdn.example/master.m3u8"
-    assert streams.subtitle_m3u8 == "https://cdn.example/subs/en-1/index.m3u8"
 
 
 def test_series_slug_rejects_path_traversal() -> None:
