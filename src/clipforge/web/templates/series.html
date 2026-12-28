@@ -107,6 +107,11 @@
               <span class="muted">尚未生成</span>
             {% endif %}
             {% if item.subtitle_url %}<br><a href="{{ item.subtitle_url }}" target="_blank">英文字幕</a>{% endif %}
+            {% if item.status == 'COMPLETED' %}
+            <form method="post" action="/series/downloads/{{ item.id }}/import" style="margin-top:8px">
+              <button type="submit" class="secondary">导入并精剪长解说</button>
+            </form>
+            {% endif %}
           </td>
           <td>{{ item.source or '-' }}</td>
           <td><span class="muted">{{ item.updated_at|short_datetime }}</span></td>

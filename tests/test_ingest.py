@@ -79,3 +79,47 @@ def test_ingest_url_uses_option_separator(monkeypatch, tmp_path) -> None:
 
     ingest_url("--help", job_dir, "x")
     assert commands[0][-2:] == ["--", "--help"]
+
+
+def test_create_job_accepts_longform_pipeline_type() -> None:
+    from clipforge.db import create_job, require_job
+
+    job_id = create_job(
+        "upload",
+        "data/series/white-lotus/S03/white-lotus.s03e01.mp4",
+        "白莲花度假村 S03E01",
+        pipeline_type="longform",
+    )
+
+    job = require_job(job_id)
+    assert job["pipeline_type"] == "longform"
+
+
+def test_ingest_series_episode_hardlinks_video_and_imports_subtitle(monkeypatch, tmp_path) -> None:
+    from clipforge.pipeline.ingest import ingest_series_episode
+
+    series_dir = tmp_path / "downloaded-series"
+    series_dir.mkdir()
+    source = series_dir / "show.s01e01.mp4"
+    source.write_bytes(b"video")
+    series_dir.joinpath("show.s01e01.en.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8"
+    )
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    monkeypatch.setattr(
+        "clipforge.pipeline.ingest.validate_video_file",
+        lambda *_args, **_kwargs: {
+            "duration": 1200.0,
+            "width": 1920,
+            "height": 1080,
+            "has_audio": True,
+        },
+    )
+
+    meta = ingest_series_episode(source, job_dir, "测试剧 S01E01")
+
+    assert meta["source_type"] == "series"
+    assert (job_dir / "raw.mp4").exists()
+    assert (job_dir / "raw.en.srt").exists()
+    assert source.exists()

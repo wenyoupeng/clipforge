@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
     max_video_seconds: float = 1500.0
+    longform_max_video_seconds: float = 3 * 3600.0
     max_scene_shots: int = 48
     max_upload_mb: int = 1024
 

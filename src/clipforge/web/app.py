@@ -44,6 +44,7 @@ from clipforge.db import (
     prepare_retry,
     require_candidate,
     require_job,
+    require_series_download,
     reset_publish_record,
     set_content_test_winner,
     set_watch_source_enabled,
@@ -66,6 +67,7 @@ from clipforge.pipeline.discover import (
     run_discovery_once,
     test_source_connectivity,
 )
+from clipforge.pipeline.longform import load_longform_plan
 from clipforge.pipeline.series_download import parse_episode_ranges
 from clipforge.pipeline.tts import regenerate_single_line_tts
 from clipforge.pipeline.validator import validate_storyboard_timing
@@ -528,6 +530,17 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
     validation = None
     if shots and storyboard is not None:
         validation = validate_storyboard_timing(storyboard, shots)
+    video_filename = (
+        "video_16x9.mp4" if (job_dir / "output" / "video_16x9.mp4").exists() else "video_9x16.mp4"
+    )
+    cover_filename = (
+        "cover_16x9.jpg" if (job_dir / "output" / "cover_16x9.jpg").exists() else "cover_3x4.jpg"
+    )
+    longform_plan = (
+        load_longform_plan(job_dir / "longform_plan.json")
+        if (job_dir / "longform_plan.json").exists()
+        else None
+    )
     return _templates(request).TemplateResponse(
         request,
         "review.html",
@@ -536,12 +549,16 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
             "job_id": job_id,
             "shots": shots,
             "storyboard": storyboard,
+            "longform_plan": longform_plan,
             "validation": validation,
             "agent_logs": list_agent_logs(job_id),
             "publish_records": list_publish_records(job_id),
             "platform_names": PLATFORM_NAMES,
-            "has_video": (job_dir / "output" / "video_9x16.mp4").exists(),
-            "has_cover": (job_dir / "output" / "cover_3x4.jpg").exists(),
+            "is_longform": str(job.get("pipeline_type") or "short") == "longform",
+            "video_filename": video_filename,
+            "cover_filename": cover_filename,
+            "has_video": (job_dir / "output" / video_filename).exists(),
+            "has_cover": (job_dir / "output" / cover_filename).exists(),
             "phone_screen_url": settings.effective_phone_screen_url,
             "has_raw_video": (job_dir / "raw.mp4").exists(),
             "nav_active": "jobs",
@@ -805,6 +822,31 @@ def enqueue_series_downloads_endpoint(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     notice = quote(f"已加入 {len(episode_numbers)} 个剧集下载任务")
     return _redirect(f"/series?notice={notice}")
+
+
+def import_series_download_endpoint(request: Request, download_id: str) -> RedirectResponse:
+    item = require_series_download(download_id)
+    if str(item["status"]) != "COMPLETED":
+        raise HTTPException(status_code=409, detail="剧集尚未下载完成")
+    file_path = str(item.get("file_path") or "")
+    if not file_path or not Path(file_path).exists():
+        raise HTTPException(status_code=404, detail="剧集文件不存在")
+    for job in list_jobs(limit=1000):
+        if (
+            str(job.get("pipeline_type") or "short") == "longform"
+            and str(job.get("source_value") or "") == file_path
+        ):
+            return _redirect(f"/jobs/{job['id']}")
+    title = str(item.get("series_title") or item.get("series_slug") or "海外剧集")
+    episode_label = f"S{int(item['season']):02d}E{int(item['episode']):02d}"
+    job_id = create_job(
+        "upload",
+        file_path,
+        f"{title} {episode_label}",
+        pipeline_type="longform",
+    )
+    _worker(request).submit(job_id)
+    return _redirect(f"/jobs/{job_id}")
 
 
 def xianyu_page(request: Request) -> HTMLResponse:
@@ -1114,6 +1156,9 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/series", series_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/series/downloads", enqueue_series_downloads_endpoint, methods=["POST"])
     app.add_api_route("/series/search", search_series_endpoint, methods=["POST"])
+    app.add_api_route(
+        "/series/downloads/{download_id}/import", import_series_download_endpoint, methods=["POST"]
+    )
     app.add_api_route("/xianyu", xianyu_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/ab", ab_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/ab/tests", create_ab_test_endpoint, methods=["POST"])

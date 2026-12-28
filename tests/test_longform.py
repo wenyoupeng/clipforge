@@ -1,0 +1,303 @@
+from pathlib import Path
+
+from clipforge.pipeline.common import media_duration, run_command
+from clipforge.pipeline.longform import (
+    LongformPlan,
+    LongformSegment,
+    compact_transcript,
+    dump_longform_plan,
+    fallback_longform_plan,
+    original_cue_indexes,
+)
+from clipforge.pipeline.longform_render import render_longform_job
+from clipforge.pipeline.tts import synthesize_text
+
+
+def test_compact_transcript_groups_subtitle_cues() -> None:
+    entries = [
+        (0.0, 2.0, "Hello there."),
+        (2.0, 4.0, "How are you?"),
+        (50.0, 52.0, "A secret comes out."),
+    ]
+
+    compact = compact_transcript(entries, window_seconds=45)
+
+    assert "[00:00-00:45] Hello there. How are you?" in compact
+    assert "[00:45-01:30] A secret comes out." in compact
+
+
+def test_fallback_longform_plan_is_ordered_and_has_original_audio() -> None:
+    plan = fallback_longform_plan(1200, "测试剧")
+
+    assert any(segment.mode == "original" for segment in plan.segments)
+    starts = [(segment.start, segment.end) for segment in plan.segments]
+    assert starts == sorted(starts)
+    assert all(start < end for start, end in starts)
+
+
+def test_original_cue_indexes_only_include_kept_ranges() -> None:
+    entries = [
+        (0.0, 2.0, "skip"),
+        (10.0, 12.0, "keep"),
+        (100.0, 102.0, "skip later"),
+    ]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=8, end=15, mode="original"),
+        ],
+    )
+
+    assert original_cue_indexes(entries, plan) == [1]
+
+
+def test_render_longform_job_outputs_horizontal_video_and_cover(tmp_path: Path) -> None:
+    from clipforge.config import get_settings
+
+    job_id = "lfrender01"
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    audio_dir = job_dir / "audio"
+    audio_dir.mkdir()
+    source = tmp_path / "source.mp4"
+    run_command(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=12",
+            "-t",
+            "12",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(source),
+        ]
+    )
+    (job_dir / "raw.mp4").write_bytes(source.read_bytes())
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:05,000 --> 00:00:07,000\nThis is important.\n\n"
+        "2\n00:00:07,000 --> 00:00:10,000\nThe truth comes out.\n",
+        encoding="utf-8",
+    )
+    narration = "这一段先交代人物关系和冲突的起因\uff0c接下来的原声才是本期重点。"
+    audio_path = audio_dir / "LF01.mp3"
+    synthesize_text(narration, audio_path, 1)
+    plan = LongformPlan(
+        series_title="测试剧",
+        episode_title="S01E01",
+        cover_title="真相终于曝光",
+        segments=[
+            LongformSegment(
+                id="LF01",
+                start=0,
+                end=5,
+                mode="narration",
+                narration=narration,
+                audio_path="audio/LF01.mp3",
+                audio_duration=media_duration(audio_path),
+            ),
+            LongformSegment(id="LF02", start=5, end=12, mode="original"),
+        ],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+    (job_dir / "longform_translations.json").write_text(
+        '{"0":"这很重要。","1":"真相揭晓了。"}', encoding="utf-8"
+    )
+
+    result = render_longform_job(job_id)
+
+    video = Path(result["video"])
+    cover = Path(result["cover"])
+    assert video.exists()
+    assert cover.exists()
+    assert 9.0 < media_duration(video) < 12.0
+    assert (job_dir / "output" / "longform_render_meta.json").exists()
+
+
+def test_moderation_assessments_censor_or_skip_segments() -> None:
+    from clipforge.pipeline.longform_moderation import _apply_assessments
+
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=0, end=30, mode="original", censor=True),
+            LongformSegment(
+                id="LF02",
+                start=30,
+                end=60,
+                mode="narration",
+                narration="过渡解说",
+            ),
+            LongformSegment(id="LF03", start=60, end=90, mode="original"),
+        ],
+    )
+
+    moderated = _apply_assessments(
+        plan,
+        {
+            "LF01": {"action": "keep", "reason": "普通对白"},
+            "LF02": {"action": "skip", "reason": "露骨画面"},
+            "LF03": {"action": "censor", "reason": "血腥伤口"},
+        },
+    )
+
+    assert [segment.id for segment in moderated.segments] == ["LF01", "LF02"]
+    assert [segment.mode for segment in moderated.segments] == ["original", "original"]
+    assert moderated.segments[0].censor is False
+    assert moderated.segments[1].censor is True
+
+
+def test_snap_plan_to_subtitles_moves_boundaries_to_cue_edges() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(10.0, 12.0, "one"), (12.0, 15.0, "two"), (30.0, 33.0, "three")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=9.0, end=14.0, mode="original")],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+
+    assert snapped.segments[0].start == 10.0
+    assert snapped.segments[0].end == 15.0
+
+
+def test_narration_censor_uses_mosaic_filter(tmp_path: Path, monkeypatch) -> None:
+    from clipforge.pipeline.longform_render import render_narration_segment
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        "clipforge.pipeline.longform_render.run_command",
+        lambda command, timeout=0: commands.append(command),
+    )
+    raw = tmp_path / "raw.mp4"
+    raw.write_bytes(b"fake")
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    (audio_dir / "LF01.mp3").write_bytes(b"fake")
+    segment = LongformSegment(
+        id="LF01",
+        start=0,
+        end=30,
+        mode="narration",
+        narration="过渡解说",
+        censor=True,
+        audio_path="audio/LF01.mp3",
+        audio_duration=5,
+    )
+    subtitles = tmp_path / "segment.ass"
+    subtitles.write_text("", encoding="utf-8")
+
+    render_narration_segment(raw, segment, subtitles, tmp_path / "segments" / "LF01.mp4")
+
+    assert "scale=160:90" in commands[0][commands[0].index("-filter_complex") + 1]
+    input_index = commands[0].index(str(raw))
+    assert commands[0][input_index - 3 : input_index - 1] == ["-t", "30.000"]
+
+
+def test_cover_source_prefers_uncensored_original_segment() -> None:
+    from clipforge.pipeline.longform_render import _cover_source_segment
+
+    censored = LongformSegment(id="LF01", start=0, end=10, mode="original", censor=True)
+    clean = LongformSegment(id="LF02", start=10, end=20, mode="original")
+    plan = LongformPlan(series_title="测试剧", cover_title="测试", segments=[censored, clean])
+
+    assert _cover_source_segment(plan) == clean
+
+
+def test_moderation_does_not_restore_rejected_original_segments() -> None:
+    import pytest
+
+    from clipforge.pipeline.longform_moderation import _apply_assessments
+
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+
+    with pytest.raises(ValueError, match="重新规划"):
+        _apply_assessments(plan, {"LF01": {"action": "skip", "reason": "露骨画面"}})
+
+
+def test_snap_plan_to_subtitles_reverts_when_boundaries_would_overlap() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(0.0, 20.0, "long"), (20.0, 22.0, "next")]
+    first = LongformSegment(id="LF01", start=0, end=15, mode="original")
+    second = LongformSegment(id="LF02", start=15, end=22, mode="original")
+    plan = LongformPlan(series_title="测试剧", cover_title="测试", segments=[first, second])
+
+    snapped = snap_plan_to_subtitles(plan, entries, tolerance=6)
+
+    assert [(segment.start, segment.end) for segment in snapped.segments] == [(0, 15), (15, 22)]
+
+
+def test_validate_longform_allows_padded_narration_overrun() -> None:
+    from clipforge.pipeline.longform import validate_longform_plan_ready
+
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(
+                id="LF01",
+                start=0,
+                end=10,
+                mode="narration",
+                narration="过渡解说",
+                audio_path="audio/LF01.mp3",
+                audio_duration=11,
+            ),
+            LongformSegment(id="LF02", start=10, end=150, mode="original"),
+        ],
+    )
+
+    validate_longform_plan_ready(plan)
+
+
+def test_narration_overrun_pads_video_inside_approved_range(tmp_path: Path, monkeypatch) -> None:
+    from clipforge.pipeline.longform_render import render_narration_segment
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        "clipforge.pipeline.longform_render.run_command",
+        lambda command, timeout=0: commands.append(command),
+    )
+    raw = tmp_path / "raw.mp4"
+    raw.write_bytes(b"fake")
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    (audio_dir / "LF01.mp3").write_bytes(b"fake")
+    segment = LongformSegment(
+        id="LF01",
+        start=0,
+        end=30,
+        mode="narration",
+        narration="过渡解说",
+        audio_path="audio/LF01.mp3",
+        audio_duration=35,
+    )
+    subtitles = tmp_path / "segment.ass"
+    subtitles.write_text("", encoding="utf-8")
+
+    render_narration_segment(raw, segment, subtitles, tmp_path / "segments" / "LF01.mp4")
+
+    filter_complex = commands[0][commands[0].index("-filter_complex") + 1]
+    assert "tpad=stop_mode=clone:stop_duration=5.000" in filter_complex
