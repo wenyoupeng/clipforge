@@ -40,8 +40,9 @@ async function refreshDeviceStatus() {
     if (data.online === null) {
       target.textContent = `${data.type || 'unknown'} 模式,未启用真实设备`;
     } else {
-      target.innerHTML = `<strong class="${data.online ? 'ok' : 'bad'}">${data.online ? '在线' : '离线'}</strong>` +
-        ` · ${data.model || '未知型号'} · 电量 ${data.battery ?? '未知'}% · 屏幕${data.screen_on ? '亮' : '灭'} · <span class="mono">${data.serial || ''}</span>`;
+      target.textContent = `${data.online ? '在线' : '离线'} · ${data.model || '未知型号'} · 电量 ${data.battery ?? '未知'}% · 屏幕${data.screen_on ? '亮' : '灭'} · ${data.serial || ''}`;
+      target.classList.toggle('ok', Boolean(data.online));
+      target.classList.toggle('bad', !data.online);
     }
   } catch (error) {
     target.textContent = '设备状态读取失败';
