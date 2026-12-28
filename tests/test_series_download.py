@@ -33,6 +33,13 @@ def test_choose_streams_prefers_master_and_english_subtitles() -> None:
     assert streams.subtitle_m3u8 == "https://cdn.example/subs/en-1/index.m3u8"
 
 
+def test_series_slug_rejects_path_traversal() -> None:
+    with pytest.raises(ValueError):
+        episode_base_name("../escape", 3, 1)
+    with pytest.raises(ValueError):
+        episode_base_name("white_lotus", 3, 1)
+
+
 def test_parse_episode_ranges() -> None:
     assert parse_episode_ranges("1,3-5, 8") == [1, 3, 4, 5, 8]
     with pytest.raises(ValueError):

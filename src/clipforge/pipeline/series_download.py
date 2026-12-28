@@ -151,12 +151,21 @@ def embed_sources(tmdb_id: int, season: int, episode: int) -> list[EmbedSource]:
     ]
 
 
+def validate_series_slug(series_slug: str) -> str:
+    slug = series_slug.strip().lower()
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
+        raise ValueError("series_slug 只能包含小写字母、数字和连字符")
+    return slug
+
+
 def episode_base_name(series_slug: str, season: int, episode: int) -> str:
-    return f"{series_slug}.s{season:02d}e{episode:02d}"
+    slug = validate_series_slug(series_slug)
+    return f"{slug}.s{season:02d}e{episode:02d}"
 
 
 def episode_output_dir(root: Path, series_slug: str, season: int) -> Path:
-    return root / series_slug / f"S{season:02d}"
+    slug = validate_series_slug(series_slug)
+    return root / slug / f"S{season:02d}"
 
 
 def _chromium_executable() -> str:
