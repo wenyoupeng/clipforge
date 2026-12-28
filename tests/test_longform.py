@@ -232,3 +232,16 @@ def test_moderation_does_not_restore_rejected_original_segments() -> None:
 
     with pytest.raises(ValueError, match="重新规划"):
         _apply_assessments(plan, {"LF01": {"action": "skip", "reason": "露骨画面"}})
+
+
+def test_snap_plan_to_subtitles_reverts_when_boundaries_would_overlap() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(0.0, 20.0, "long"), (20.0, 22.0, "next")]
+    first = LongformSegment(id="LF01", start=0, end=15, mode="original")
+    second = LongformSegment(id="LF02", start=15, end=22, mode="original")
+    plan = LongformPlan(series_title="测试剧", cover_title="测试", segments=[first, second])
+
+    snapped = snap_plan_to_subtitles(plan, entries, tolerance=6)
+
+    assert [(segment.start, segment.end) for segment in snapped.segments] == [(0, 15), (15, 22)]

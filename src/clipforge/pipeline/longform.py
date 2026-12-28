@@ -206,15 +206,18 @@ def snap_plan_to_subtitles(
     starts = [start for start, _end, _text in entries]
     ends = [end for _start, end, _text in entries]
     snapped: list[LongformSegment] = []
-    previous_end = -1.0
     for segment in plan.segments:
         start = _nearest_boundary(starts, segment.start, tolerance=tolerance)
         end = _nearest_boundary(ends, segment.end, tolerance=tolerance)
-        if end <= start + 2 or start < previous_end - 0.05:
+        if end <= start + 2:
             start = segment.start
             end = segment.end
-        previous_end = end
         snapped.append(segment.model_copy(update={"start": round(start, 3), "end": round(end, 3)}))
+    previous_end = -1.0
+    for segment in snapped:
+        if segment.start < previous_end - 0.01:
+            return plan
+        previous_end = segment.end
     return plan.model_copy(update={"segments": snapped})
 
 
