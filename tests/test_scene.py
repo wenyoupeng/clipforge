@@ -1,4 +1,7 @@
-from clipforge.pipeline.scene import cap_shot_ranges, split_long_ranges
+from pathlib import Path
+
+import clipforge.pipeline.scene as scene
+from clipforge.pipeline.scene import build_shot_ranges, cap_shot_ranges, split_long_ranges
 
 
 def test_cap_shot_ranges_uniformly_samples_long_compilations() -> None:
@@ -46,3 +49,13 @@ def test_split_long_ranges_makes_static_courtroom_footage_editable() -> None:
     assert split[0][0] == 0.0
     assert split[-1][1] == 30.0
     assert all(split[index][1] == split[index + 1][0] for index in range(len(split) - 1))
+
+
+def test_static_fallback_uses_three_second_slots_for_short_hooks(monkeypatch) -> None:
+    monkeypatch.setattr(scene, "video_info", lambda _path: (12.0, 1920, 1080, True))
+    monkeypatch.setattr(scene, "_detect_with_pyscenedetect", lambda _path: [])
+
+    ranges = build_shot_ranges(Path("static.mp4"))
+
+    assert ranges[:2] == [(0.0, 3.0), (3.0, 6.0)]
+    assert all(end - start <= 3.0 for start, end in ranges)
