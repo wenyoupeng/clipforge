@@ -91,7 +91,7 @@ def test_livestream_source_credit_does_not_filter_edited_court_clips() -> None:
     court_clip = item("https://example.com/court", title="Judge Perkins caught him lying")
     court_clip.description = (
         "Edited courtroom hearing with timestamped key moments. " * 20
-        + "Footage: 36th District Court official livestream."
+        + "Footage: 36th District Court official live stream."
     )
     live_archive = item("https://example.com/live", title="Court hearing archive")
     live_archive.description = "Full livestream replay of the complete hearing."

@@ -319,13 +319,15 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
     noise_probe = f"{item.title} {item.description[:500]}".casefold()
     strong_noise_pattern = re.compile(
         r"courses2day|\bfull\s+(?:movie|series|drama)\b|\bshort\s+drama\b"
-        r"|\bcomplete\s+series\b|\bofficial\s+trailer\b|\b(?:podcast|live)\b"
+        r"|\bcomplete\s+series\b|\bofficial\s+trailer\b|\bpodcast\b"
     )
     title_noise_pattern = re.compile(r"\bgameplay\b|\btrailer\b")
+    live_noise_pattern = re.compile(r"\blive\b")
     title_text = item.title.casefold()
     if (
         "full stream" in noise_probe
         or "livestream" in noise_probe
+        or live_noise_pattern.search(noise_probe)
         or strong_noise_pattern.search(text)
         or title_noise_pattern.search(title_text)
     ):
