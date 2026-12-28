@@ -124,7 +124,11 @@ def cleanup_old_job_files(retention_days: int | None = None) -> int:
     cutoff = datetime.now(UTC) - timedelta(days=days)
     cleaned = 0
     for job in list_jobs(limit=1000):
-        if str(job["status"]) not in {"COMPLETED", "PARTIAL_PUBLISHED"}:
+        status = str(job["status"])
+        cleanup_allowed = status in {"COMPLETED", "PARTIAL_PUBLISHED"} or (
+            status == "RENDERED" and is_content_test_job(str(job["id"]))
+        )
+        if not cleanup_allowed:
             continue
         try:
             updated = datetime.fromisoformat(str(job["updated_at"]))

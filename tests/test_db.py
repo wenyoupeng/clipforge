@@ -178,6 +178,42 @@ def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None
     assert (job_dir / "storyboard.json").exists()
 
 
+def test_cleanup_removes_intermediates_for_old_rendered_ab_samples() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from clipforge.config import get_settings
+    from clipforge.db import create_content_test
+    from clipforge.scheduler import cleanup_old_job_files
+
+    _test_id, job_ids = create_content_test(
+        "清理 AB 样片",
+        [
+            {"direction": "drama", "title": "", "source_url": "https://example.com/drama"},
+            {
+                "direction": "satisfying",
+                "title": "",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+    job_id = job_ids[0]
+    update_job_status(job_id, "RENDERED")
+    old_time = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    with connect() as conn:
+        conn.execute("UPDATE jobs SET updated_at = ? WHERE id = ?", (old_time, job_id))
+    job_dir = get_settings().jobs_dir / job_id
+    (job_dir / "audio").mkdir(parents=True)
+    (job_dir / "output").mkdir()
+    (job_dir / "raw.mp4").write_bytes(b"raw")
+    (job_dir / "audio" / "L01.mp3").write_bytes(b"audio")
+    (job_dir / "output" / "video_9x16.mp4").write_bytes(b"output")
+
+    assert cleanup_old_job_files(retention_days=7) == 1
+    assert not (job_dir / "raw.mp4").exists()
+    assert not (job_dir / "audio").exists()
+    assert (job_dir / "output" / "video_9x16.mp4").exists()
+
+
 def test_pending_publish_mode_follows_current_env_switch() -> None:
     from clipforge.db import ensure_publish_records, get_publish_record_for_platform
 
