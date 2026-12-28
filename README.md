@@ -96,7 +96,7 @@ PUBLISH_MODE=draft
 PHONE_SCREEN_URL=http://127.0.0.1:8001
 ```
 
-建议冷启动先用 `draft`：自动选片、填文案/标签/封面，最后只点「存草稿」。稳定后再切换 `direct`。`direct` 受作息窗口、平台随机冷却和每平台每日上限保护。发布前必须先在手机上人工登录抖音/快手/小红书；抖音登录缺失时任务会以明确错误中止，可通过「手机实时屏幕」网页远控完成登录和验证码。
+建议冷启动先用 `draft`：自动选片、填文案/标签/封面，最后只点「存草稿」。稳定后再切换 `direct`。为防止未审内容被公开发布，`direct` 渲染后默认停在“成片可发布”，需要人工检查后手动点击发布；只有明确设置 `ALLOW_UNREVIEWED_DIRECT_PUBLISH=true` 才会恢复渲染后自动公开发布。`direct` 受作息窗口、平台随机冷却和每平台每日上限保护。发布前必须先在手机上人工登录抖音/快手/小红书；抖音登录缺失时任务会以明确错误中止，可通过「手机实时屏幕」网页远控完成登录和验证码。
 
 USB 设备可在 `docker-compose.yml` 中按服务器实际情况补充 `/dev/bus/usb` 设备挂载；无线 ADB 不需要 USB 挂载。
 
@@ -107,7 +107,8 @@ USB 设备可在 `docker-compose.yml` 中按服务器实际情况补充 `/dev/bu
 ```env
 DISCOVER_AUTO_ENQUEUE=false  # true 后高分候选自动制作,仍受 DAILY_AUTO_JOB_LIMIT 限制
 AUTO_APPROVE_GREEN=false     # true 后自愈全绿灯免审,红灯仍强制人工审片
-PUBLISH_MODE=draft           # draft 存草稿;direct 自动发布
+PUBLISH_MODE=draft           # draft 存草稿;direct 公开发布(默认仍需人工点发布)
+ALLOW_UNREVIEWED_DIRECT_PUBLISH=false # true 才允许未人工审阅直接公开发布
 PUBLISH_DRAFT_IGNORE_WINDOW=true  # false 后 draft 也严格受作息窗口限制
 PUBLISH_COOLDOWN_MIN_SEC=900
 PUBLISH_COOLDOWN_MAX_SEC=1800

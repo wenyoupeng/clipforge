@@ -116,3 +116,23 @@ def test_render_completion_sends_feishu_notification(
     scheduler._run_render_step(job_id, isolated_settings)
 
     assert sent == [(job_id, f"https://clip.example.com/jobs/{job_id}", "PUBLISHING")]
+
+
+def test_direct_render_requires_manual_publish_unless_explicitly_allowed(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    from clipforge import scheduler
+    from clipforge.db import get_job
+
+    monkeypatch.setattr(scheduler, "render_job", lambda _job_id: None)
+    monkeypatch.setattr(scheduler, "notify_render_completed", lambda *_args: False)
+    isolated_settings.publish_mode = "direct"
+
+    manual_job_id = create_job("url", "https://example.com/direct", "人工终审")
+    scheduler._run_render_step(manual_job_id, isolated_settings)
+    assert get_job(manual_job_id)["status"] == "RENDERED"
+
+    isolated_settings.allow_unreviewed_direct_publish = True
+    automatic_job_id = create_job("url", "https://example.com/direct-auto", "显式自动")
+    scheduler._run_render_step(automatic_job_id, isolated_settings)
+    assert get_job(automatic_job_id)["status"] == "PUBLISHING"
