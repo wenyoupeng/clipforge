@@ -499,6 +499,14 @@ def list_content_tests() -> list[dict[str, Any]]:
     return tests
 
 
+def is_content_test_job(job_id: str) -> bool:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM content_test_variants WHERE job_id = ?", (job_id,)
+        ).fetchone()
+    return row is not None
+
+
 def set_content_test_winner(test_id: str, variant: str) -> None:
     variant = variant.strip().upper()
     with connect() as conn:

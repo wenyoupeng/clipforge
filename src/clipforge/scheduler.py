@@ -10,6 +10,7 @@ from typing import Any
 from clipforge.config import Settings, get_settings
 from clipforge.db import (
     ensure_publish_records,
+    is_content_test_job,
     list_jobs,
     list_jobs_by_status,
     mark_failed,
@@ -80,7 +81,7 @@ def _run_render_step(job_id: str, settings: Settings) -> bool:
     direct_publish_allowed = (
         settings.publish_mode == "draft" or settings.allow_unreviewed_direct_publish
     )
-    if platforms and direct_publish_allowed:
+    if platforms and direct_publish_allowed and not is_content_test_job(job_id):
         ensure_publish_records(job_id, platforms, settings.publish_mode)
         update_job_status(job_id, "PUBLISHING")
         reached_stable_state = False

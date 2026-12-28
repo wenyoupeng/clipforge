@@ -118,6 +118,36 @@ def test_render_completion_sends_feishu_notification(
     assert sent == [(job_id, f"https://clip.example.com/jobs/{job_id}", "PUBLISHING")]
 
 
+def test_ab_samples_render_without_automatic_publish(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    from clipforge import scheduler
+    from clipforge.db import create_content_test, get_job, list_publish_records
+
+    monkeypatch.setattr(scheduler, "render_job", lambda _job_id: None)
+    monkeypatch.setattr(scheduler, "notify_render_completed", lambda *_args: False)
+    _test_id, job_ids = create_content_test(
+        "样片测试",
+        [
+            {
+                "direction": "drama",
+                "title": "剧情样片",
+                "source_url": "https://example.com/drama",
+            },
+            {
+                "direction": "satisfying",
+                "title": "解压样片",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+
+    scheduler._run_render_step(job_ids[0], isolated_settings)
+
+    assert get_job(job_ids[0])["status"] == "RENDERED"
+    assert list_publish_records(job_ids[0]) == []
+
+
 def test_automation_pause_skips_scheduled_discovery(
     isolated_settings: Settings, monkeypatch
 ) -> None:
