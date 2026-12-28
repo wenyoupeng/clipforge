@@ -44,7 +44,7 @@
       {% if job.status == 'FAILED' and job.failed_step != 'PUBLISHING' %}
       <form class="inline" method="post" action="/jobs/{{ job_id }}/retry"><button class="warning">从失败步重试</button></form>
       {% endif %}
-      {% if has_video %}
+      {% if has_video and not is_longform %}
       <form class="inline" method="post" action="/jobs/{{ job_id }}/publish-all"><button>一键三平台真机发布</button></form>
       {% endif %}
     </div>
@@ -71,9 +71,9 @@
       {% if has_video %}
       <div class="grid-2">
         <div>
-          <h3>9:16 成片</h3>
-          <video controls src="/files/jobs/{{ job_id }}/output/video_9x16.mp4" style="width:100%;max-width:320px;max-height:570px"></video>
-          <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/video_9x16.mp4" download>下载成片</a></p>
+          <h3>{{ "16:9 横屏成片" if is_longform else "9:16 成片" }}</h3>
+          <video controls src="/files/jobs/{{ job_id }}/output/{{ video_filename }}" style="width:100%;{% if is_longform %}max-width:760px{% else %}max-width:320px;max-height:570px{% endif %}"></video>
+          <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/{{ video_filename }}" download>下载成片</a></p>
         </div>
         <div>
           {% if has_raw_video %}
@@ -82,9 +82,9 @@
           <p><a href="/files/jobs/{{ job_id }}/raw.mp4" target="_blank" rel="noopener">新窗口打开原始素材</a></p>
           {% endif %}
           {% if has_cover %}
-          <h3>3:4 小红书封面</h3>
-          <img class="media" src="/files/jobs/{{ job_id }}/output/cover_3x4.jpg" alt="封面" style="max-height:300px;object-fit:cover">
-          <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/cover_3x4.jpg" download>下载封面</a></p>
+          <h3>{{ "16:9 连续剧封面" if is_longform else "3:4 小红书封面" }}</h3>
+          <img class="media" src="/files/jobs/{{ job_id }}/output/{{ cover_filename }}" alt="封面" style="max-height:300px;object-fit:cover">
+          <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/{{ cover_filename }}" download>下载封面</a></p>
           {% endif %}
         </div>
       </div>
@@ -93,7 +93,7 @@
       {% endif %}
     </section>
 
-    {% if has_video %}
+    {% if has_video and not is_longform %}
     <section class="panel" aria-labelledby="publish-title">
       <div class="panel-header">
         <div>
@@ -144,6 +144,29 @@
         <label class="span-12">小红书正文<textarea name="xhs_body" rows="5">{{ storyboard.xhs_body }}</textarea></label>
         <div class="span-12"><button>保存发布文案</button></div>
       </form>
+    </section>
+    {% endif %}
+
+
+    {% if longform_plan %}
+    <section class="panel" aria-labelledby="longform-plan-title">
+      <div class="panel-header">
+        <div>
+          <h2 id="longform-plan-title">长解说编辑计划</h2>
+          <p>original 保留原片真实音频；narration 使用云希解说压缩过渡情节。</p>
+        </div>
+        <span class="badge RENDERING">{{ longform_plan.segments|length }} 段</span>
+      </div>
+      {% for segment in longform_plan.segments %}
+      <article class="line-item">
+        <strong>{{ segment.id }}</strong>
+        <span class="badge {{ 'status-success' if segment.mode == 'original' else 'RUNNING' }}">{{ '原声高光' if segment.mode == 'original' else '解说压缩' }}</span>
+        {% if segment.censor %}<span class="badge status-danger">遮挡/马赛克</span>{% endif %}
+        <p class="muted">{{ '%.1f'|format(segment.start) }}s - {{ '%.1f'|format(segment.end) }}s · {{ segment.reason }}</p>
+        {% if segment.narration %}<p style="font-size:16px;margin:8px 0">{{ segment.narration }}</p>{% endif %}
+        {% if segment.audio_path %}<audio controls preload="none" src="/files/jobs/{{ job_id }}/{{ segment.audio_path }}" style="width:100%"></audio>{% endif %}
+      </article>
+      {% endfor %}
     </section>
     {% endif %}
 

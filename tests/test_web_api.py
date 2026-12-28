@@ -980,3 +980,24 @@ def test_series_search_page_uses_tmdb_results(monkeypatch: pytest.MonkeyPatch) -
         assert "白莲花度假村" in page.text
         assert "The White Lotus" in page.text
         assert 'value="the-white-lotus"' in page.text
+
+
+def test_completed_series_download_imports_as_longform_job() -> None:
+    from clipforge.config import get_settings
+    from clipforge.db import enqueue_series_download, require_job, update_series_download
+
+    video = get_settings().series_download_dir / "white-lotus" / "S03" / "white-lotus.s03e01.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"video")
+    download_id = enqueue_series_download(111803, "white-lotus", 3, 1, series_title="白莲花度假村")
+    update_series_download(download_id, status="COMPLETED", file_path=str(video))
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(f"/series/downloads/{download_id}/import", follow_redirects=False)
+
+        assert response.status_code == 303
+        job_id = str(response.headers["location"]).rsplit("/", 1)[-1]
+        job = require_job(job_id)
+        assert job["pipeline_type"] == "longform"
+        assert job["source_value"] == str(video)
+        assert "S03E01" in job["title"]
