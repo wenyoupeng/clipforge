@@ -220,7 +220,7 @@ def render_narration_segment(
         )
         labels.append(f"[{label}]")
     filters.append("".join(labels) + f"concat=n={chunk_count}:v=1:a=0[cat]")
-    filters.append(f"[cat]{_base_video_filter(subtitle_path)}[vout]")
+    filters.append(f"[cat]{_base_video_filter(subtitle_path, censor=segment.censor)}[vout]")
     _run_segment_ffmpeg(
         raw_video,
         segment,

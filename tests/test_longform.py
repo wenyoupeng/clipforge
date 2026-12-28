@@ -176,3 +176,34 @@ def test_snap_plan_to_subtitles_moves_boundaries_to_cue_edges() -> None:
 
     assert snapped.segments[0].start == 10.0
     assert snapped.segments[0].end == 15.0
+
+
+def test_narration_censor_uses_mosaic_filter(tmp_path: Path, monkeypatch) -> None:
+    from clipforge.pipeline.longform_render import render_narration_segment
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        "clipforge.pipeline.longform_render.run_command",
+        lambda command, timeout=0: commands.append(command),
+    )
+    raw = tmp_path / "raw.mp4"
+    raw.write_bytes(b"fake")
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    (audio_dir / "LF01.mp3").write_bytes(b"fake")
+    segment = LongformSegment(
+        id="LF01",
+        start=0,
+        end=30,
+        mode="narration",
+        narration="过渡解说",
+        censor=True,
+        audio_path="audio/LF01.mp3",
+        audio_duration=5,
+    )
+    subtitles = tmp_path / "segment.ass"
+    subtitles.write_text("", encoding="utf-8")
+
+    render_narration_segment(raw, segment, subtitles, tmp_path / "segments" / "LF01.mp4")
+
+    assert "scale=160:90" in commands[0][commands[0].index("-filter_complex") + 1]
