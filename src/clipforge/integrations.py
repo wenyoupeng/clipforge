@@ -39,8 +39,10 @@ def write_integration_value(key: str, value: str) -> None:
             payload[key] = value
         else:
             payload.pop(key, None)
-        temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.chmod(temp_path, 0o600)
+        descriptor = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            json.dump(payload, file, ensure_ascii=False, indent=2)
         temp_path.replace(path)
 
 
