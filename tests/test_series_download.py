@@ -225,16 +225,46 @@ def test_corrupt_cached_episode_is_removed_and_retried(
     assert not target.exists()
 
 
-def test_validate_public_https_url_allows_proxy_only_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_validate_public_https_url_uses_doh_when_local_dns_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from clipforge.pipeline.series_download import validate_public_https_url
 
     def fail_dns(*args: object, **kwargs: object) -> list[object]:
         raise OSError("temporary failure")
 
+    class FakeDohResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"Answer": [{"type": 1, "data": "93.184.216.34"}]}
+
     monkeypatch.setattr("clipforge.pipeline.series_download.socket.getaddrinfo", fail_dns)
-    validate_public_https_url(
-        "https://cdn.example/video.m3u8", label="视频流地址", allow_unresolved=True
+    monkeypatch.setattr(
+        "clipforge.pipeline.series_download.httpx.get",
+        lambda *args, **kwargs: FakeDohResponse(),
     )
+    validate_public_https_url(
+        "https://cdn.example/video.m3u8", label="视频流地址", proxy="http://squid:3128"
+    )
+
+
+def test_validate_public_https_url_rejects_when_no_dns_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from clipforge.pipeline.series_download import validate_public_https_url
+
+    def fail_dns(*args: object, **kwargs: object) -> list[object]:
+        raise OSError("temporary failure")
+
+    def fail_http(*args: object, **kwargs: object) -> object:
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.socket.getaddrinfo", fail_dns)
+    monkeypatch.setattr("clipforge.pipeline.series_download.httpx.get", fail_http)
+    with pytest.raises(ValueError, match="无法解析"):
+        validate_public_https_url("https://cdn.example/video.m3u8", label="视频流地址")
 
 
 def test_invalid_subtitle_url_is_dropped_not_fatal(monkeypatch: pytest.MonkeyPatch) -> None:

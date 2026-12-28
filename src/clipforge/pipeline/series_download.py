@@ -7,6 +7,7 @@ import socket
 import sys
 from collections import deque
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -213,17 +214,42 @@ def sniff_vidrift_direct(embed: EmbedSource, *, proxy: str = "") -> EpisodeStrea
     )
 
 
-def validate_public_https_url(url: str, *, label: str, allow_unresolved: bool = False) -> None:
+def _doh_addresses(hostname: str, *, proxy: str = "") -> set[str]:
+    addresses: set[str] = set()
+    for query_type in ("A", "AAAA"):
+        try:
+            request_kwargs: dict[str, Any] = {
+                "params": {"name": hostname, "type": query_type},
+                "headers": {"accept": "application/dns-json"},
+                "timeout": 10,
+                "trust_env": False,
+            }
+            if proxy:
+                request_kwargs["proxy"] = proxy
+            response = httpx.get("https://cloudflare-dns.com/dns-query", **request_kwargs)
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError, OSError):
+            continue
+        answers = payload.get("Answer", []) if isinstance(payload, dict) else []
+        for answer in answers:
+            if isinstance(answer, dict) and answer.get("type") in {1, 28}:
+                with suppress(ValueError):
+                    addresses.add(str(ipaddress.ip_address(str(answer.get("data") or ""))))
+    return addresses
+
+
+def validate_public_https_url(url: str, *, label: str, proxy: str = "") -> None:
     parsed = urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError(f"{label} 必须是无凭据的 HTTPS 地址")
     try:
         infos = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+        addresses = {str(info[4][0]) for info in infos}
     except OSError as exc:
-        if allow_unresolved:
-            return
-        raise ValueError(f"{label} 域名无法解析") from exc
-    addresses = {info[4][0] for info in infos}
+        addresses = _doh_addresses(parsed.hostname, proxy=proxy)
+        if not addresses:
+            raise ValueError(f"{label} 域名无法解析") from exc
     if not addresses:
         raise ValueError(f"{label} 域名无法解析")
     for address in addresses:
@@ -232,17 +258,11 @@ def validate_public_https_url(url: str, *, label: str, allow_unresolved: bool = 
             raise ValueError(f"{label} 不能指向内网或保留地址")
 
 
-def validate_episode_streams(
-    streams: EpisodeStreams, *, allow_unresolved: bool = False
-) -> EpisodeStreams:
-    validate_public_https_url(
-        streams.video_m3u8, label="视频流地址", allow_unresolved=allow_unresolved
-    )
+def validate_episode_streams(streams: EpisodeStreams, *, proxy: str = "") -> EpisodeStreams:
+    validate_public_https_url(streams.video_m3u8, label="视频流地址", proxy=proxy)
     if streams.subtitle_m3u8:
         try:
-            validate_public_https_url(
-                streams.subtitle_m3u8, label="字幕地址", allow_unresolved=allow_unresolved
-            )
+            validate_public_https_url(streams.subtitle_m3u8, label="字幕地址", proxy=proxy)
         except ValueError:
             return replace(streams, subtitle_m3u8=None)
     return streams
@@ -258,9 +278,7 @@ def capture_episode_streams(
     sources = embed_sources(tmdb_id, season, episode)
     vidrift = sources[0]
     try:
-        return validate_episode_streams(
-            sniff_vidrift_direct(vidrift, proxy=proxy), allow_unresolved=bool(proxy)
-        )
+        return validate_episode_streams(sniff_vidrift_direct(vidrift, proxy=proxy), proxy=proxy)
     except Exception as exc:
         raise RuntimeError(f"vidrift 未解析出播放地址: {exc}") from exc
 
