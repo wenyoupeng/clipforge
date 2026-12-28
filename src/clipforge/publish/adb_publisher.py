@@ -295,9 +295,16 @@ class PublishCoordinator:
 
     def publish_job(self, job_id: str, only_platform: str | None = None) -> str:
         platforms = self.settings.enabled_publish_platforms
+        existing_records = list_publish_records(job_id)
         if only_platform is not None:
             platforms = [only_platform]
-        ensure_publish_records(job_id, platforms, self.settings.publish_mode)
+            ensure_publish_records(job_id, platforms, self.settings.publish_mode)
+        else:
+            has_automatic_batch = any(
+                str(record.get("request_source", "auto")) == "auto" for record in existing_records
+            )
+            if not existing_records or has_automatic_batch:
+                ensure_publish_records(job_id, platforms, self.settings.publish_mode)
         if only_platform is None:
             for record in list_publish_records(job_id):
                 platform = str(record["platform"])
