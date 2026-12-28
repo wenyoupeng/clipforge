@@ -1,9 +1,11 @@
 import argparse
 import asyncio
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import sys
 import time
 from collections import deque
@@ -12,6 +14,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -318,6 +321,30 @@ def choose_streams(source: EmbedSource, urls: list[str]) -> EpisodeStreams:
     )
 
 
+def validate_public_https_url(url: str, *, label: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError(f"{label} 必须是无凭据的 HTTPS 地址")
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"{label} 域名无法解析") from exc
+    addresses = {info[4][0] for info in infos}
+    if not addresses:
+        raise ValueError(f"{label} 域名无法解析")
+    for address in addresses:
+        ip = ipaddress.ip_address(address)
+        if not ip.is_global:
+            raise ValueError(f"{label} 不能指向内网或保留地址")
+
+
+def validate_episode_streams(streams: EpisodeStreams) -> EpisodeStreams:
+    validate_public_https_url(streams.video_m3u8, label="视频流地址")
+    if streams.subtitle_m3u8:
+        validate_public_https_url(streams.subtitle_m3u8, label="字幕地址")
+    return streams
+
+
 def capture_episode_streams(
     tmdb_id: int,
     season: int,
@@ -329,13 +356,13 @@ def capture_episode_streams(
     sources = embed_sources(tmdb_id, season, episode)
     vidrift = sources[0]
     try:
-        return sniff_vidrift_direct(vidrift, proxy=proxy)
+        return validate_episode_streams(sniff_vidrift_direct(vidrift, proxy=proxy))
     except Exception as exc:
         errors.append(f"vidrift-direct: {exc}")
     for source in sources:
         try:
             urls = sniff_embed_source(source, proxy=proxy)
-            return choose_streams(source, urls)
+            return validate_episode_streams(choose_streams(source, urls))
         except Exception as exc:
             errors.append(f"{source.source}: {exc}")
     raise RuntimeError("所有剧集源都未解析出播放地址;" + ";".join(errors))

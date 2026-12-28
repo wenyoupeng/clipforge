@@ -103,6 +103,24 @@ def test_parse_embed_meta_and_direct_stream_selection() -> None:
     assert meta["bigbangSubtitles"][0]["url"] == "https://cdn.example/en.vtt"
 
 
+def test_validate_public_https_url_rejects_embedded_credentials() -> None:
+    from clipforge.pipeline.series_download import validate_public_https_url
+
+    with pytest.raises(ValueError, match="无凭据"):
+        validate_public_https_url("https://user:pass@example.com/video.m3u8", label="视频流地址")
+
+
+def test_validate_public_https_url_rejects_private_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clipforge.pipeline.series_download import validate_public_https_url
+
+    monkeypatch.setattr(
+        "clipforge.pipeline.series_download.socket.getaddrinfo",
+        lambda *args, **kwargs: [(None, None, None, None, ("192.168.1.10", 443))],
+    )
+    with pytest.raises(ValueError, match="内网"):
+        validate_public_https_url("https://cdn.example/video.m3u8", label="视频流地址")
+
+
 def test_cached_download_without_audio_is_redownloaded(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
