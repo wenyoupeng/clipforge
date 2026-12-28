@@ -316,17 +316,15 @@ def passes_deterministic_filters(item: DiscoveredItem) -> bool:
     if urlsplit(item.source_url).scheme not in {"http", "https"}:
         return False
     text = f"{item.title} {item.description}".casefold()
-    noise_probe = f"{item.title} {item.description[:500]}".casefold()
     strong_noise_pattern = re.compile(
         r"courses2day|\bfull\s+(?:movie|series|drama)\b|\bshort\s+drama\b"
         r"|\bcomplete\s+series\b|\bofficial\s+trailer\b|\bpodcast\b"
     )
     title_noise_pattern = re.compile(r"\bgameplay\b|\btrailer\b")
+    live_title_pattern = re.compile(r"^live\b|\blivestream\b|\blive\s+stream\b|\bfull\s+stream\b")
     title_text = item.title.casefold()
     if (
-        "full stream" in noise_probe
-        or "livestream" in noise_probe
-        or "live stream" in noise_probe
+        live_title_pattern.search(title_text)
         or strong_noise_pattern.search(text)
         or title_noise_pattern.search(title_text)
     ):
