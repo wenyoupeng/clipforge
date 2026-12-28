@@ -209,7 +209,7 @@ def init_db() -> None:
                 error_message TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                UNIQUE(series_slug, season, episode)
+                UNIQUE(tmdb_id, season, episode)
             )
             """
         )
@@ -498,9 +498,9 @@ def enqueue_series_download(
         row = conn.execute(
             """
             SELECT id, status FROM series_downloads
-            WHERE series_slug = ? AND season = ? AND episode = ?
+            WHERE tmdb_id = ? AND season = ? AND episode = ?
             """,
-            (slug, season, episode),
+            (tmdb_id, season, episode),
         ).fetchone()
         if row is not None:
             if str(row["status"]) in {"COMPLETED", "RUNNING", "QUEUED"}:
@@ -514,6 +514,21 @@ def enqueue_series_download(
                 (now, row["id"]),
             )
             return str(row["id"])
+        base_slug = slug
+        suffix = 0
+        while True:
+            collision = conn.execute(
+                "SELECT id FROM series_downloads WHERE series_slug = ? AND tmdb_id != ? LIMIT 1",
+                (slug, tmdb_id),
+            ).fetchone()
+            if collision is None:
+                break
+            suffix += 1
+            slug = (
+                f"{base_slug}-tmdb{tmdb_id}"
+                if suffix == 1
+                else f"{base_slug}-tmdb{tmdb_id}-{suffix}"
+            )
         download_id = uuid.uuid4().hex[:12]
         conn.execute(
             """

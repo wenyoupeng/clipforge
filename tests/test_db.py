@@ -348,3 +348,18 @@ def test_content_test_blank_title_lets_ingest_use_source_title() -> None:
 
     assert get_job(job_ids[0])["title"] == ""
     assert list_content_tests()[0]["variants"][0]["title"] == "A 组测试素材"
+
+
+def test_series_download_identity_uses_tmdb_id_for_duplicate_slugs() -> None:
+    from clipforge.db import enqueue_series_download, list_series_downloads
+
+    first = enqueue_series_download(111803, "same-name", 1, 1)
+    second = enqueue_series_download(222222, "same-name", 1, 1)
+    first_again = enqueue_series_download(111803, "same-name", 1, 1)
+
+    assert first != second
+    assert first_again == first
+    rows = list_series_downloads()
+    slugs = {row["tmdb_id"]: row["series_slug"] for row in rows}
+    assert slugs[111803] == "same-name"
+    assert slugs[222222] != "same-name"
