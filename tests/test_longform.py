@@ -207,3 +207,13 @@ def test_narration_censor_uses_mosaic_filter(tmp_path: Path, monkeypatch) -> Non
     render_narration_segment(raw, segment, subtitles, tmp_path / "segments" / "LF01.mp4")
 
     assert "scale=160:90" in commands[0][commands[0].index("-filter_complex") + 1]
+
+
+def test_cover_source_prefers_uncensored_original_segment() -> None:
+    from clipforge.pipeline.longform_render import _cover_source_segment
+
+    censored = LongformSegment(id="LF01", start=0, end=10, mode="original", censor=True)
+    clean = LongformSegment(id="LF02", start=10, end=20, mode="original")
+    plan = LongformPlan(series_title="测试剧", cover_title="测试", segments=[censored, clean])
+
+    assert _cover_source_segment(plan) == clean

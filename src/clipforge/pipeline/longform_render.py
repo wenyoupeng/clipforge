@@ -278,6 +278,16 @@ def _cover_text_lines(text: str, width: int = 13, limit: int = 2) -> list[str]:
     return [text[index : index + width] for index in range(0, len(text), width)][:limit]
 
 
+def _cover_source_segment(plan: LongformPlan) -> LongformSegment:
+    originals = [segment for segment in plan.segments if segment.mode == "original"]
+    return next((segment for segment in originals if not segment.censor), originals[0])
+
+
+def _pixelate_cover_image(image: Image.Image) -> Image.Image:
+    small = image.resize((160, 90), Image.Resampling.BILINEAR)
+    return small.resize(image.size, Image.Resampling.NEAREST)
+
+
 def make_longform_cover(
     raw_video: Path,
     plan: LongformPlan,
@@ -286,10 +296,8 @@ def make_longform_cover(
     episode_label: str = "",
 ) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    first_original = next(
-        (segment for segment in plan.segments if segment.mode == "original"), plan.segments[0]
-    )
-    at = first_original.start + first_original.duration / 2
+    cover_segment = _cover_source_segment(plan)
+    at = cover_segment.start + cover_segment.duration / 2
     frame_path = target.parent / "longform_cover_source.jpg"
     run_command(
         [
@@ -311,6 +319,8 @@ def make_longform_cover(
     )
     with Image.open(frame_path) as source_image:
         source = source_image.convert("RGB")
+    if cover_segment.censor:
+        source = _pixelate_cover_image(source)
     scale = max(OUTPUT_WIDTH / source.width, OUTPUT_HEIGHT / source.height)
     resized = source.resize((round(source.width * scale), round(source.height * scale)))
     left = max(0, (resized.width - OUTPUT_WIDTH) // 2)
