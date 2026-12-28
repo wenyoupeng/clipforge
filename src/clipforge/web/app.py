@@ -172,6 +172,54 @@ def system_health() -> dict[str, Any]:
     }
 
 
+ACTIVE_WORKFLOW_STATUSES = {
+    "QUEUED",
+    "INGESTED",
+    "SHOTS_READY",
+    "SCRIPT_READY",
+    "TTS_READY",
+    "RENDERING",
+}
+ATTENTION_PRIORITY = {
+    "FAILED": 0,
+    "WAIT_REVIEW": 1,
+    "RENDERED": 2,
+    "PUBLISHING": 3,
+    "PARTIAL_PUBLISHED": 4,
+}
+
+
+def _tracked_workflow_jobs() -> list[dict[str, Any]]:
+    tracked_jobs: list[dict[str, Any]] = []
+    for status in sorted(ACTIVE_WORKFLOW_STATUSES | set(ATTENTION_PRIORITY)):
+        tracked_jobs.extend(list_jobs_by_status(status))
+    return tracked_jobs
+
+
+def _attention_jobs(tracked_jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    candidates = sorted(
+        (job for job in tracked_jobs if str(job["status"]) in ATTENTION_PRIORITY),
+        key=lambda job: str(job["created_at"]),
+        reverse=True,
+    )
+    priority_ordered = sorted(candidates, key=lambda job: ATTENTION_PRIORITY[str(job["status"])])
+    by_status: dict[str, list[dict[str, Any]]] = {}
+    for job in priority_ordered:
+        by_status.setdefault(str(job["status"]), []).append(job)
+    selected = []
+    for status in sorted(ATTENTION_PRIORITY, key=lambda item: ATTENTION_PRIORITY[item]):
+        if by_status.get(status):
+            selected.append(by_status[status][0])
+    selected_ids = {str(job["id"]) for job in selected}
+    for job in priority_ordered:
+        if len(selected) >= 5:
+            break
+        if str(job["id"]) not in selected_ids:
+            selected.append(job)
+            selected_ids.add(str(job["id"]))
+    return selected
+
+
 def index_page(request: Request) -> HTMLResponse:
     settings = get_settings()
     publish_by_job: dict[str, list[dict[str, Any]]] = {}
@@ -187,42 +235,16 @@ def index_page(request: Request) -> HTMLResponse:
         }
         for job in jobs
     }
-    active_statuses = {
-        "QUEUED",
-        "INGESTED",
-        "SHOTS_READY",
-        "SCRIPT_READY",
-        "TTS_READY",
-        "RENDERING",
-    }
-    priority = {
-        "FAILED": 0,
-        "WAIT_REVIEW": 1,
-        "RENDERED": 2,
-        "PUBLISHING": 3,
-        "PARTIAL_PUBLISHED": 4,
-    }
-    tracked_statuses = active_statuses | set(priority)
-    tracked_jobs: list[dict[str, Any]] = []
-    for status in sorted(tracked_statuses):
-        tracked_jobs.extend(list_jobs_by_status(status))
+    tracked_jobs = _tracked_workflow_jobs()
     workflow_counts = {
-        "making": sum(1 for job in tracked_jobs if str(job["status"]) in active_statuses),
+        "making": sum(1 for job in tracked_jobs if str(job["status"]) in ACTIVE_WORKFLOW_STATUSES),
         "review": sum(1 for job in tracked_jobs if str(job["status"]) == "WAIT_REVIEW"),
         "ready": sum(
             1 for job in tracked_jobs if str(job["status"]) in {"RENDERED", "PARTIAL_PUBLISHED"}
         ),
         "publishing": sum(1 for job in tracked_jobs if str(job["status"]) == "PUBLISHING"),
     }
-    attention_candidates = sorted(
-        (job for job in tracked_jobs if str(job["status"]) in priority),
-        key=lambda job: str(job["created_at"]),
-        reverse=True,
-    )
-    attention_jobs = sorted(
-        attention_candidates,
-        key=lambda job: priority[str(job["status"])],
-    )[:5]
+    attention_jobs = _attention_jobs(tracked_jobs)
     action_by_job = {}
     for job in [*jobs, *tracked_jobs]:
         status = str(job["status"])

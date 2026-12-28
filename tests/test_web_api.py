@@ -43,6 +43,23 @@ def test_attention_queue_includes_jobs_older_than_recent_list_limit() -> None:
         assert "去审片" in response.text
 
 
+def test_attention_queue_keeps_new_review_visible_behind_old_failures() -> None:
+    for index in range(5):
+        failed_id = create_job("url", f"https://example.com/failed-{index}", f"旧失败{index}")
+        update_job_status(failed_id, "FAILED")
+    review_id = create_job("url", "https://example.com/review", "新的待审任务")
+    update_job_status(review_id, "WAIT_REVIEW")
+    for index in range(100):
+        create_job("url", f"https://example.com/queued-{index}", f"排队任务{index}")
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "旧失败4" in response.text
+        assert "新的待审任务" in response.text
+
+
 def test_cross_site_write_requests_are_rejected() -> None:
     app = create_app(autostart_worker=False)
     with TestClient(app) as client:
