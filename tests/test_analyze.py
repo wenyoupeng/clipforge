@@ -1,9 +1,11 @@
+import json
 from pathlib import Path
 
 from clipforge.db import create_job
 from clipforge.pipeline.analyze import (
     _prompt,
     analyze_job,
+    load_source_description,
     mock_storyboard,
     parse_srt_entries,
     transcript_context_for_shots,
@@ -77,3 +79,17 @@ The body camera says otherwise.
     assert "S01" in context
     assert "body camera says otherwise" in context
     assert "body camera says otherwise" in _prompt("Court test", context)
+
+
+def test_source_description_is_loaded_and_included_in_prompt(tmp_path: Path) -> None:
+    description = "Judge gave her one choice. 00:03:20 The shower cap moment happens here."
+    (tmp_path / "raw.info.json").write_text(
+        json.dumps({"description": description}), encoding="utf-8"
+    )
+
+    loaded = load_source_description(tmp_path)
+    prompt = _prompt("Court test", source_description=loaded)
+
+    assert loaded == description
+    assert description in prompt
+    assert "素材描述" in prompt
