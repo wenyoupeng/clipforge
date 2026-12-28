@@ -488,23 +488,25 @@ def _download_subtitle(
         except (httpx.HTTPError, OSError):
             return None
     try:
-        run_command(
+        command = [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+        ]
+        if subtitle_input.startswith(("http://", "https://")):
+            command.extend(["-headers", f"Referer: {origin}\r\n"])
+        command.extend(
             [
-                "ffmpeg",
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-headers",
-                f"Referer: {origin}\r\n",
                 "-i",
                 subtitle_input,
                 "-c:s",
                 "srt",
                 str(target),
-            ],
-            timeout=900,
+            ]
         )
+        run_command(command, timeout=900)
     except RuntimeError:
         return None
     finally:

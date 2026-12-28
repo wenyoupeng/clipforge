@@ -144,3 +144,40 @@ def test_cached_download_without_audio_is_redownloaded(
         download_series_episode(111803, "white-lotus", 3, 1, root=tmp_path)
     assert calls == [(111803, "", 3, 1)]
     assert not cached.exists()
+
+
+def test_local_vtt_subtitle_command_omits_http_headers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from clipforge.pipeline.series_download import _download_subtitle
+
+    commands: list[list[str]] = []
+
+    class FakeResponse:
+        content = b"WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n"
+
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_httpx_get(url: str, **kwargs: object) -> FakeResponse:
+        return FakeResponse()
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> None:
+        commands.append(command)
+        Path(command[-1]).write_text(
+            "1\n00:00:00,000 --> 00:00:01,000\n" + "hello\n" * 30, encoding="utf-8"
+        )
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.httpx.get", fake_httpx_get)
+    monkeypatch.setattr("clipforge.pipeline.series_download.run_command", fake_run)
+    streams = EpisodeStreams(
+        source="vidrift-direct",
+        embed_url="https://embed.vidrift.net/embed/tv/111803/3/1",
+        video_m3u8="https://cdn.example/master.m3u8",
+        subtitle_m3u8="https://cdn.example/en.vtt",
+    )
+
+    result = _download_subtitle(streams, tmp_path, "white-lotus.s03e01")
+
+    assert result is not None
+    assert "-headers" not in commands[0]
