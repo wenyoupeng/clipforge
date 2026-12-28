@@ -443,7 +443,8 @@ def create_content_test(name: str, variants: list[dict[str, str]]) -> tuple[str,
             source_url = str(item.get("source_url", "")).strip()
             if not source_url.startswith(("http://", "https://")):
                 raise ValueError(f"{variant} 组素材链接无效")
-            title = str(item.get("title", "")).strip() or f"{variant} 组测试素材"
+            operator_title = str(item.get("title", "")).strip()
+            display_title = operator_title or f"{variant} 组测试素材"
             job_id = uuid.uuid4().hex[:12]
             conn.execute(
                 """
@@ -453,7 +454,7 @@ def create_content_test(name: str, variants: list[dict[str, str]]) -> tuple[str,
                 )
                 VALUES (?, ?, 'url', ?, 'QUEUED', ?, ?, ?)
                 """,
-                (job_id, title, source_url, direction, now, now),
+                (job_id, operator_title, source_url, direction, now, now),
             )
             conn.execute(
                 """
@@ -462,7 +463,7 @@ def create_content_test(name: str, variants: list[dict[str, str]]) -> tuple[str,
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (test_id, variant, direction, title, source_url, job_id, now),
+                (test_id, variant, direction, display_title, source_url, job_id, now),
             )
             job_ids.append(job_id)
     return test_id, job_ids

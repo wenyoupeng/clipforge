@@ -269,3 +269,22 @@ def test_content_test_creation_and_winner() -> None:
 
     set_content_test_winner(test_id, "B")
     assert list_content_tests()[0]["winner_variant"] == "B"
+
+
+def test_content_test_blank_title_lets_ingest_use_source_title() -> None:
+    from clipforge.db import create_content_test, list_content_tests
+
+    _test_id, job_ids = create_content_test(
+        "空标题测试",
+        [
+            {"direction": "drama", "title": "", "source_url": "https://example.com/drama"},
+            {
+                "direction": "satisfying",
+                "title": "解压样片",
+                "source_url": "https://example.com/satisfying",
+            },
+        ],
+    )
+
+    assert get_job(job_ids[0])["title"] == ""
+    assert list_content_tests()[0]["variants"][0]["title"] == "A 组测试素材"
