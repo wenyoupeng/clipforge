@@ -152,7 +152,6 @@ def test_automation_pause_skips_scheduled_discovery(
     isolated_settings: Settings, monkeypatch
 ) -> None:
     import threading
-    import time
 
     from clipforge import scheduler
 
@@ -161,16 +160,33 @@ def test_automation_pause_skips_scheduled_discovery(
     calls: list[str] = []
     monkeypatch.setattr(scheduler, "run_discovery_once", lambda: calls.append("discover"))
     monkeypatch.setattr(scheduler, "cleanup_old_job_files", lambda: 0)
+    monkeypatch.setattr(
+        scheduler,
+        "list_jobs_with_manual_pending_publish",
+        lambda: [{"id": "manual-job", "manual_platforms": "douyin"}],
+    )
+    submissions: list[tuple[str, str | None]] = []
+    manual_submitted = threading.Event()
+
+    def fake_submit(
+        self: scheduler.ClipForgeScheduler, job_id: str, only_platform: str | None = None
+    ) -> None:
+        submissions.append((job_id, only_platform))
+        if (job_id, only_platform) == ("manual-job", "douyin"):
+            manual_submitted.set()
+
+    monkeypatch.setattr(scheduler.ClipForgeScheduler, "submit", fake_submit)
 
     worker = scheduler.ClipForgeScheduler()
     thread = threading.Thread(target=worker._run_periodic, daemon=True)
     worker._periodic_thread = thread
     thread.start()
-    time.sleep(0.14)
+    assert manual_submitted.wait(timeout=1)
     worker.stop()
     thread.join(timeout=1)
 
     assert calls == []
+    assert ("manual-job", "douyin") in submissions
     assert worker.discovery_status()["next_run_at"] is None
 
 

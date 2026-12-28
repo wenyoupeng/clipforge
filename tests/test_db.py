@@ -271,6 +271,30 @@ def test_content_test_creation_and_winner() -> None:
     assert list_content_tests()[0]["winner_variant"] == "B"
 
 
+def test_manual_pending_publish_jobs_exclude_automatic_only_records() -> None:
+    from clipforge.db import (
+        ensure_publish_records,
+        get_publish_record_for_platform,
+        list_jobs_with_manual_pending_publish,
+        mark_publish_record_manual,
+    )
+
+    automatic_job_id = create_job("upload", "dummy.mp4", "自动发布")
+    ensure_publish_records(automatic_job_id, ["douyin"], "draft")
+    update_job_status(automatic_job_id, "PUBLISHING")
+    manual_job_id = create_job("upload", "dummy.mp4", "手动发布")
+    ensure_publish_records(manual_job_id, ["kuaishou"], "draft")
+    record = get_publish_record_for_platform(manual_job_id, "kuaishou")
+    assert record is not None
+    mark_publish_record_manual(int(record["id"]))
+    update_job_status(manual_job_id, "PUBLISHING")
+
+    rows = list_jobs_with_manual_pending_publish()
+
+    assert [row["id"] for row in rows] == [manual_job_id]
+    assert rows[0]["manual_platforms"] == "kuaishou"
+
+
 def test_content_test_blank_title_lets_ingest_use_source_title() -> None:
     from clipforge.db import create_content_test, list_content_tests
 

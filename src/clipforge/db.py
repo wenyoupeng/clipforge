@@ -357,6 +357,23 @@ def list_jobs_by_status(status: str) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def list_jobs_with_manual_pending_publish() -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT j.*, GROUP_CONCAT(p.platform) AS manual_platforms
+            FROM jobs j
+            JOIN publish_records p ON p.job_id = j.id
+            WHERE j.status = 'PUBLISHING'
+              AND p.request_source = 'manual'
+              AND p.status IN ('PENDING', 'RUNNING')
+            GROUP BY j.id
+            ORDER BY j.updated_at ASC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def update_job_status(
     job_id: str,
     status: str,

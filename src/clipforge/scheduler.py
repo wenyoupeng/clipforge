@@ -13,6 +13,7 @@ from clipforge.db import (
     is_content_test_job,
     list_jobs,
     list_jobs_by_status,
+    list_jobs_with_manual_pending_publish,
     mark_failed,
     require_job,
     update_job_status,
@@ -216,6 +217,24 @@ class ClipForgeScheduler:
                     self._active.discard(key)
                 self._queue.task_done()
 
+    def _scan_publish_jobs(self, settings: Settings) -> None:
+        publishing_jobs: list[dict[str, Any]] = []
+        try:
+            if settings.automation_paused:
+                publishing_jobs = list_jobs_with_manual_pending_publish()
+            else:
+                publishing_jobs = list_jobs_by_status("PUBLISHING")
+        except Exception:
+            logger.exception("scheduled publish scan failed")
+        for job in publishing_jobs:
+            job_id = str(job["id"])
+            manual_platforms = str(job.get("manual_platforms") or "")
+            if settings.automation_paused and manual_platforms:
+                for platform in manual_platforms.split(","):
+                    self.submit(job_id, only_platform=platform)
+            else:
+                self.submit(job_id)
+
     def _run_periodic(self) -> None:
         settings = get_settings()
         last_discover = -float("inf")
@@ -242,14 +261,7 @@ class ClipForgeScheduler:
                     cleanup_old_job_files()
                 except Exception:
                     logger.exception("scheduled cleanup failed")
-            publishing_jobs: list[dict[str, Any]] = []
-            if not settings.automation_paused:
-                try:
-                    publishing_jobs = list_jobs_by_status("PUBLISHING")
-                except Exception:
-                    logger.exception("scheduled publish scan failed")
-            for job in publishing_jobs:
-                self.submit(str(job["id"]))
+            self._scan_publish_jobs(settings)
             if self._stop_event.wait(tick_seconds):
                 break
 
