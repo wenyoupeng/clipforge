@@ -215,3 +215,27 @@ def test_download_video_accepts_combined_stream(
 
     assert result == tmp_path / f"{base}.mp4"
     assert result.exists()
+
+
+def test_corrupt_cached_episode_is_removed_and_retried(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    out_dir = tmp_path / "show" / "S01"
+    out_dir.mkdir(parents=True)
+    target = out_dir / "show.s01e01.mp4"
+    target.write_bytes(b"x" * (100 * 1024 * 1024 + 1))
+
+    def fake_video_info(path: Path) -> tuple[float, int, int, bool]:
+        if path == target:
+            raise RuntimeError("invalid mp4")
+        return (10.0, 1920, 1080, True)
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.video_info", fake_video_info)
+    monkeypatch.setattr(
+        "clipforge.pipeline.series_download.capture_episode_streams",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("stop before download")),
+    )
+
+    with pytest.raises(RuntimeError, match="stop before download"):
+        download_series_episode(1, "show", 1, 1, root=tmp_path)
+    assert not target.exists()

@@ -563,22 +563,26 @@ def download_series_episode(
     base = episode_base_name(series_slug, season, episode)
     target = out_dir / f"{base}.mp4"
     if target.exists() and target.stat().st_size > 100 * 1024 * 1024:
-        duration, width, height, has_audio = video_info(target)
-        if has_audio:
-            subtitle = out_dir / f"{base}.en.srt"
-            return EpisodeDownloadResult(
-                series_slug=series_slug,
-                season=season,
-                episode=episode,
-                file_path=str(target),
-                subtitle_path=str(subtitle) if subtitle.exists() else None,
-                duration=duration,
-                width=width,
-                height=height,
-                has_audio=True,
-                source="cached",
-            )
-        target.unlink()
+        try:
+            duration, width, height, has_audio = video_info(target)
+        except (RuntimeError, OSError, ValueError):
+            target.unlink()
+        else:
+            if has_audio:
+                subtitle = out_dir / f"{base}.en.srt"
+                return EpisodeDownloadResult(
+                    series_slug=series_slug,
+                    season=season,
+                    episode=episode,
+                    file_path=str(target),
+                    subtitle_path=str(subtitle) if subtitle.exists() else None,
+                    duration=duration,
+                    width=width,
+                    height=height,
+                    has_audio=True,
+                    source="cached",
+                )
+            target.unlink()
 
     if progress_callback is not None:
         progress_callback("解析播放地址")
