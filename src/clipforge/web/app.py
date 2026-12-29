@@ -58,6 +58,14 @@ from clipforge.integrations import (
     validate_feishu_webhook_url,
     write_integration_value,
 )
+from clipforge.model_config import (
+    ACCEPTANCE_MODEL_KEY,
+    FALLBACK_MODEL_KEY,
+    TEXT_MODEL_KEY,
+    VISION_MODEL_KEY,
+    model_config_status,
+    validate_model_name,
+)
 from clipforge.notify import notify_feishu_test
 from clipforge.pipeline.discover import (
     RECOMMENDED_SOURCES,
@@ -68,6 +76,12 @@ from clipforge.pipeline.discover import (
     test_source_connectivity,
 )
 from clipforge.pipeline.longform import load_longform_plan
+from clipforge.pipeline.longform_acceptance import (
+    LongformAcceptance,
+    accept_longform_plan,
+    dump_longform_acceptance,
+    load_longform_acceptance,
+)
 from clipforge.pipeline.series_download import parse_episode_ranges
 from clipforge.pipeline.tts import regenerate_single_line_tts
 from clipforge.pipeline.validator import validate_storyboard_timing
@@ -517,6 +531,24 @@ def ignore_candidate(candidate_id: int) -> RedirectResponse:
     return _redirect("/discover")
 
 
+def optional_longform_acceptance(job_dir: Path) -> LongformAcceptance | None:
+    path = job_dir / "longform_acceptance.json"
+    if not path.exists():
+        return None
+    try:
+        return load_longform_acceptance(path)
+    except ValueError:
+        return None
+
+
+def require_publishable_longform(job_id: str, job: dict[str, Any]) -> None:
+    if str(job.get("pipeline_type") or "short") != "longform":
+        return
+    report = optional_longform_acceptance(get_settings().jobs_dir / job_id)
+    if report is not None and not report.green:
+        raise HTTPException(status_code=409, detail="剧情独立验收未通过,请先重新生成或重新验收")
+
+
 def review_page(request: Request, job_id: str) -> HTMLResponse:
     settings = get_settings()
     job = require_job(job_id)
@@ -548,6 +580,7 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
         if (job_dir / "longform_plan.json").exists()
         else None
     )
+    longform_acceptance = optional_longform_acceptance(job_dir)
     return _templates(request).TemplateResponse(
         request,
         "review.html",
@@ -557,6 +590,7 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
             "shots": shots,
             "storyboard": storyboard,
             "longform_plan": longform_plan,
+            "longform_acceptance": longform_acceptance,
             "validation": validation,
             "agent_logs": list_agent_logs(job_id),
             "publish_records": list_publish_records(job_id),
@@ -612,6 +646,7 @@ def request_publish_endpoint(request: Request, job_id: str, platform: str) -> Re
     )
     if not (job_dir / "output" / video_name).exists():
         raise HTTPException(status_code=409, detail="成片不存在")
+    require_publishable_longform(job_id, job)
     ensure_publish_records(job_id, [platform], settings.publish_mode)
     record = get_publish_record_for_platform(job_id, platform)
     if record is None:
@@ -656,6 +691,7 @@ def publish_all_endpoint(request: Request, job_id: str) -> RedirectResponse:
     )
     if not (settings.jobs_dir / job_id / "output" / video_name).exists():
         raise HTTPException(status_code=409, detail="成片不存在")
+    require_publishable_longform(job_id, job)
     platforms = settings.enabled_publish_platforms
     if not platforms:
         raise HTTPException(status_code=400, detail="未配置发布平台")
@@ -667,6 +703,46 @@ def publish_all_endpoint(request: Request, job_id: str) -> RedirectResponse:
         mark_publish_record_manual(int(record["id"]))
         reset_publish_record(int(record["id"]))
     update_job_status(job_id, "PUBLISHING")
+    _worker(request).submit(job_id)
+    return _redirect(f"/jobs/{job_id}")
+
+
+def rerun_longform_acceptance_endpoint(request: Request, job_id: str) -> RedirectResponse:
+    job = require_job(job_id)
+    if str(job.get("pipeline_type") or "short") != "longform":
+        raise HTTPException(status_code=404, detail="不是长解说任务")
+    job_dir = get_settings().jobs_dir / job_id
+    plan_path = job_dir / "longform_plan.json"
+    subtitle_path = job_dir / "raw.en.srt"
+    meta_path = job_dir / "meta.json"
+    if not plan_path.exists() or not subtitle_path.exists() or not meta_path.exists():
+        raise HTTPException(status_code=409, detail="缺少验收所需的计划、字幕或素材元数据")
+    import json
+
+    from clipforge.pipeline.analyze import parse_srt_entries
+
+    plan = load_longform_plan(plan_path)
+    entries = parse_srt_entries(subtitle_path.read_text(encoding="utf-8", errors="replace"))
+    duration = float(json.loads(meta_path.read_text(encoding="utf-8")).get("duration") or 0)
+    report = accept_longform_plan(job_id, plan, duration, entries)
+    dump_longform_acceptance(job_dir / "longform_acceptance.json", report)
+    return _redirect(f"/jobs/{job_id}")
+
+
+def regenerate_longform_plan_endpoint(request: Request, job_id: str) -> RedirectResponse:
+    job = require_job(job_id)
+    if str(job.get("pipeline_type") or "short") != "longform":
+        raise HTTPException(status_code=404, detail="不是长解说任务")
+    if str(job["status"]) not in {"WAIT_REVIEW", "FAILED"}:
+        raise HTTPException(status_code=409, detail="只有等待审片或失败的长解说任务可以重新规划")
+    job_dir = get_settings().jobs_dir / job_id
+    for dirname in ("audio", "moderation_frames", "longform_segments", "output"):
+        target = job_dir / dirname
+        if target.exists():
+            shutil.rmtree(target)
+    for filename in ("moderation_sheet.jpg", "longform_translations.json"):
+        (job_dir / filename).unlink(missing_ok=True)
+    update_job_status(job_id, "INGESTED", failed_step=None, error_message=None)
     _worker(request).submit(job_id)
     return _redirect(f"/jobs/{job_id}")
 
@@ -714,6 +790,29 @@ def update_publish_copy_endpoint(
     return _redirect(f"/jobs/{job_id}")
 
 
+def available_gateway_models() -> list[str]:
+    settings = get_settings()
+    if settings.llm_provider != "openai_compat" or not settings.llm_api_key:
+        return []
+    try:
+        response = httpx.get(
+            f"{settings.llm_base_url.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+            timeout=3,
+            trust_env=False,
+        )
+        if response.status_code >= 400:
+            return []
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return []
+    values = payload.get("data", [])
+    if not isinstance(values, list):
+        return []
+    models = [str(item.get("id") or "") for item in values if isinstance(item, dict)]
+    return sorted(model for model in models if model)
+
+
 def integrations_page(
     request: Request,
     notice: str = "",
@@ -724,10 +823,35 @@ def integrations_page(
         "integrations.html",
         {
             "feishu": feishu_config_status(),
+            "models": model_config_status(),
+            "available_models": available_gateway_models(),
             "notice": notice,
             "error": error,
             "nav_active": "integrations",
         },
+    )
+
+
+def save_model_config(
+    llm_text_model: Annotated[str, Form()] = "",
+    llm_vision_model: Annotated[str, Form()] = "",
+    llm_acceptance_model: Annotated[str, Form()] = "",
+    llm_fallback_model: Annotated[str, Form()] = "",
+) -> RedirectResponse:
+    values = {
+        TEXT_MODEL_KEY: llm_text_model,
+        VISION_MODEL_KEY: llm_vision_model,
+        ACCEPTANCE_MODEL_KEY: llm_acceptance_model,
+        FALLBACK_MODEL_KEY: llm_fallback_model,
+    }
+    try:
+        cleaned = {key: validate_model_name(value) for key, value in values.items()}
+    except ValueError as exc:
+        return _redirect(f"/integrations?error={quote(str(exc))}")
+    for key, value in cleaned.items():
+        write_integration_value(key, value)
+    return _redirect(
+        f"/integrations?notice={quote('模型配置已保存;留空会回退到环境变量,兜底默认 devin/swe-2-1')}"
     )
 
 
@@ -1172,6 +1296,12 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/jobs/{job_id}/retry", retry_job_endpoint, methods=["POST"])
     app.add_api_route("/jobs/{job_id}/render", request_render_endpoint, methods=["POST"])
     app.add_api_route(
+        "/jobs/{job_id}/longform/acceptance", rerun_longform_acceptance_endpoint, methods=["POST"]
+    )
+    app.add_api_route(
+        "/jobs/{job_id}/longform/replan", regenerate_longform_plan_endpoint, methods=["POST"]
+    )
+    app.add_api_route(
         "/jobs/{job_id}/publish/{platform}", request_publish_endpoint, methods=["POST"]
     )
     app.add_api_route("/jobs/{job_id}/publish-all", publish_all_endpoint, methods=["POST"])
@@ -1180,6 +1310,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route(
         "/integrations", integrations_page, methods=["GET"], response_class=HTMLResponse
     )
+    app.add_api_route("/integrations/models", save_model_config, methods=["POST"])
     app.add_api_route("/integrations/feishu", save_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/clear", clear_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/test", test_feishu_webhook, methods=["POST"])

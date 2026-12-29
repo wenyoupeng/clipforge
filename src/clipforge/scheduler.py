@@ -28,6 +28,7 @@ from clipforge.pipeline.longform import (
     longform_tts_job,
     validate_longform_plan_ready,
 )
+from clipforge.pipeline.longform_acceptance import load_longform_acceptance
 from clipforge.pipeline.longform_render import render_longform_job
 from clipforge.pipeline.render import render_job
 from clipforge.pipeline.scene import scene_job
@@ -70,6 +71,14 @@ def _run_longform_pipeline_step(job: dict[str, Any], settings: Settings) -> bool
         longform_plan_job(job_id)
         update_job_status(job_id, "SCRIPT_READY")
     elif status == "SCRIPT_READY":
+        acceptance_path = settings.jobs_dir / job_id / "longform_acceptance.json"
+        if acceptance_path.exists():
+            report = load_longform_acceptance(acceptance_path)
+            if not report.green:
+                update_job_status(job_id, "WAIT_REVIEW")
+                base_url = settings.public_base_url.rstrip("/")
+                notify_wait_review(job_id, f"{base_url}/jobs/{job_id}")
+                return True
         plan = longform_tts_job(job_id)
         validate_longform_plan_ready(plan)
         update_job_status(job_id, "TTS_READY")

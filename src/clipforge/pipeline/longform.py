@@ -237,8 +237,10 @@ def generate_plan_with_llm(
     series_title: str,
     duration: float,
     entries: list[tuple[float, float, str]],
+    acceptance_feedback: str = "",
 ) -> LongformPlan:
-    transcript = compact_transcript(entries)
+    window_seconds = 60 if duration > 1800 else 30
+    transcript = compact_transcript(entries, window_seconds=window_seconds, budget=30000)
     client = LLMClient(job_id)
     error_feedback = ""
     last_error: Exception | None = None
@@ -248,7 +250,14 @@ def generate_plan_with_llm(
                 [
                     {
                         "role": "user",
-                        "content": _plan_prompt(series_title, duration, transcript, error_feedback),
+                        "content": _plan_prompt(
+                            series_title,
+                            duration,
+                            transcript,
+                            "\n".join(
+                                item for item in (error_feedback, acceptance_feedback) if item
+                            ),
+                        ),
                     }
                 ],
                 stage="longform_plan",
@@ -353,10 +362,40 @@ def longform_plan_job(job_id: str) -> LongformPlan:
     if settings.llm_provider == "mock":
         plan = fallback_longform_plan(duration, series_title)
     else:
-        plan = generate_plan_with_llm(job_id, series_title, duration, entries)
+        from clipforge.pipeline.longform_acceptance import (
+            accept_longform_plan,
+            acceptance_feedback,
+            dump_longform_acceptance,
+            load_longform_acceptance,
+        )
         from clipforge.pipeline.longform_moderation import moderate_longform_plan
 
-        plan = moderate_longform_plan(job_id, plan)
+        feedback = ""
+        acceptance_path = job_dir / "longform_acceptance.json"
+        if acceptance_path.exists():
+            try:
+                feedback = acceptance_feedback(load_longform_acceptance(acceptance_path))
+            except ValueError:
+                feedback = ""
+        report = None
+        plan = fallback_longform_plan(duration, series_title)
+        for attempt in range(2):
+            plan = generate_plan_with_llm(
+                job_id,
+                series_title,
+                duration,
+                entries,
+                acceptance_feedback=feedback,
+            )
+            plan = moderate_longform_plan(job_id, plan)
+            report = accept_longform_plan(job_id, plan, duration, entries)
+            if report.green:
+                break
+            feedback = acceptance_feedback(report)
+            if attempt == 1:
+                break
+        if report is not None:
+            dump_longform_acceptance(acceptance_path, report)
     dump_longform_plan(job_dir / "longform_plan.json", plan)
     translations = translate_original_cues(job_id, entries, plan)
     (job_dir / "longform_translations.json").write_text(

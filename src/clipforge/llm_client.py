@@ -1,12 +1,16 @@
 import json
+import logging
 import time
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import httpx
 from openai import OpenAI
 
 from clipforge.config import get_settings
 from clipforge.db import count_llm_calls, record_llm_usage
+from clipforge.model_config import ModelKind, model_chain
+
+logger = logging.getLogger(__name__)
 
 
 class LLMBudgetExceeded(RuntimeError):
@@ -25,17 +29,15 @@ class LLMClient:
                 f"单任务 LLM 调用上限 {settings.max_llm_calls_per_job}"
             )
 
-    def chat_text(
+    def _chat_once(
         self,
         messages: list[dict[str, Any]],
         *,
         stage: str,
-        model_kind: Literal["text", "vision"] = "text",
-        json_response: bool = False,
+        model: str,
+        json_response: bool,
     ) -> str:
         settings = get_settings()
-        self._check_budget()
-        model = settings.vision_model if model_kind == "vision" else settings.text_model
         started = time.perf_counter()
         success = False
         prompt_tokens = 0
@@ -82,6 +84,41 @@ class LLMClient:
                 success=success,
             )
 
+    def chat_text(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        stage: str,
+        model_kind: ModelKind = "text",
+        json_response: bool = False,
+    ) -> str:
+        settings = get_settings()
+        self._check_budget()
+        chain = model_chain(model_kind)
+        last_error: Exception | None = None
+        for index, model in enumerate(chain):
+            try:
+                return self._chat_once(
+                    messages,
+                    stage=stage,
+                    model=model,
+                    json_response=json_response,
+                )
+            except Exception as exc:
+                last_error = exc
+                if settings.llm_provider == "mock" or index == len(chain) - 1:
+                    raise
+                logger.warning(
+                    "llm model failed, falling back from %s to %s for stage %s: %s",
+                    model,
+                    chain[index + 1],
+                    stage,
+                    exc,
+                )
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("未配置可用 LLM 模型")
+
     @staticmethod
     def _mock_response(stage: str) -> str:
         if stage == "popup_rescue":
@@ -100,4 +137,9 @@ class LLMClient:
             )
         if stage == "heal":
             return json.dumps({"tool_calls": []}, ensure_ascii=False)
+        if stage == "longform_acceptance":
+            return json.dumps(
+                {"green": True, "score": 88, "summary": "mock 剧情连贯", "issues": []},
+                ensure_ascii=False,
+            )
         return "{}"
