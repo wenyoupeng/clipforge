@@ -607,3 +607,25 @@ def test_cold_open_exact_decimal_boundaries_are_valid() -> None:
             ],
         )
         assert plan.segments[0].kind == "cold_open"
+
+
+def test_cold_open_snap_preserves_precision_at_duration_boundary() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(100.0, 110.0096, "boundary cue")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(
+                id="LF01", start=100.0, end=110.0096, mode="original", kind="cold_open"
+            ),
+            LongformSegment(id="LF02", start=0.0, end=30.0, mode="original"),
+        ],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+    encoded = snapped.model_copy(deep=True)
+    reloaded = LongformPlan.model_validate(encoded.model_dump())
+
+    assert reloaded.segments[0].end == 110.0096
