@@ -106,3 +106,89 @@ def test_red_acceptance_blocks_auto_tts_and_waits_for_review(isolated_settings: 
     assert stopped is True
     assert get_job(job_id)["status"] == "WAIT_REVIEW"
     assert not (job_dir / "audio").exists()
+
+
+def write_red_report(settings: Settings, job_id: str) -> None:
+    report = LongformAcceptance(
+        green=False,
+        score=40,
+        summary="剧情不完整",
+        issues=[
+            AcceptanceIssue(
+                severity="red",
+                check="ending",
+                segment_id="LF01",
+                message="缺少结局",
+                suggestion="补充结尾",
+            )
+        ],
+    )
+    job_dir = settings.jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dump_longform_acceptance(job_dir / "longform_acceptance.json", report)
+
+
+def test_red_acceptance_blocks_manual_render_and_publish(isolated_settings: Settings) -> None:
+    from fastapi.testclient import TestClient
+
+    from clipforge.web.app import create_app
+
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    update_job_status(job_id, "WAIT_REVIEW")
+    write_red_report(isolated_settings, job_id)
+    output_dir = isolated_settings.jobs_dir / job_id / "output"
+    output_dir.mkdir(parents=True)
+    (output_dir / "video_16x9.mp4").write_bytes(b"video")
+
+    with TestClient(create_app(autostart_worker=False)) as client:
+        render_response = client.post(f"/jobs/{job_id}/render", follow_redirects=False)
+        publish_response = client.post(f"/jobs/{job_id}/publish/douyin", follow_redirects=False)
+        page = client.get("/acceptance")
+
+    assert render_response.status_code == 409
+    assert publish_response.status_code == 409
+    assert page.status_code == 200
+    assert "剧情不完整" in page.text
+    assert "验收红灯" in page.text
+
+
+def test_replan_clears_generated_longform_assets(isolated_settings: Settings) -> None:
+    from fastapi.testclient import TestClient
+
+    from clipforge.web.app import create_app
+
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    update_job_status(job_id, "WAIT_REVIEW")
+    write_red_report(isolated_settings, job_id)
+    job_dir = isolated_settings.jobs_dir / job_id
+    for dirname in ("audio", "moderation_frames", "longform_segments", "output"):
+        target = job_dir / dirname
+        target.mkdir(parents=True)
+        (target / "stale.bin").write_bytes(b"stale")
+    (job_dir / "moderation_sheet.jpg").write_bytes(b"sheet")
+    (job_dir / "longform_translations.json").write_text("{}", encoding="utf-8")
+
+    with TestClient(create_app(autostart_worker=False)) as client:
+        response = client.post(f"/jobs/{job_id}/longform/replan", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert get_job(job_id)["status"] == "INGESTED"
+    for dirname in ("audio", "moderation_frames", "longform_segments", "output"):
+        assert not (job_dir / dirname).exists()
+    assert (job_dir / "longform_acceptance.json").exists()
+
+
+def test_large_internal_time_hole_is_red() -> None:
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=0, end=300, mode="original"),
+            LongformSegment(id="LF02", start=2400, end=3400, mode="original"),
+        ],
+    )
+
+    report = accept_longform_plan("job", plan, 3600, [], use_llm=False)
+
+    assert not report.green
+    assert any(issue.check == "continuity_hole" for issue in report.issues)

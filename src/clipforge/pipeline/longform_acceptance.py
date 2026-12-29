@@ -132,6 +132,15 @@ def structural_acceptance(plan: LongformPlan, duration: float) -> list[Acceptanc
                 suggestion="重新导入并检查视频元数据",
             )
         ]
+    if not plan.segments:
+        return [
+            AcceptanceIssue(
+                severity="red",
+                check="segments",
+                message="编辑计划没有任何分段,无法形成连续故事",
+                suggestion="重新生成完整编辑计划",
+            )
+        ]
     first = plan.segments[0]
     last = plan.segments[-1]
     if first.start > duration * 0.12:
@@ -154,6 +163,30 @@ def structural_acceptance(plan: LongformPlan, duration: float) -> list[Acceptanc
                 suggestion="补充结尾冲突、反转或结果收束片段",
             )
         )
+    previous_end = first.end
+    for segment in plan.segments[1:]:
+        gap = max(0.0, segment.start - previous_end)
+        if gap >= duration * 0.2:
+            issues.append(
+                AcceptanceIssue(
+                    severity="red",
+                    check="continuity_hole",
+                    segment_id=segment.id,
+                    message=f"第 {previous_end/60:.1f} 到 {segment.start/60:.1f} 分钟完全跳过,前后剧情可能断裂",
+                    suggestion="用原声片段或具体解说补齐这段因果变化,不要直接硬跳",
+                )
+            )
+        elif gap >= duration * 0.08:
+            issues.append(
+                AcceptanceIssue(
+                    severity="yellow",
+                    check="continuity_gap",
+                    segment_id=segment.id,
+                    message=f"第 {previous_end/60:.1f} 到 {segment.start/60:.1f} 分钟存在较大跳过,需要确认解说承接",
+                    suggestion="如果这段有人物关系或冲突变化,补一句具体因果解说",
+                )
+            )
+        previous_end = max(previous_end, segment.end)
     issues.extend(_coverage_issues(plan, duration))
     issues.extend(_narration_issues(plan))
     return issues
@@ -241,7 +274,10 @@ def request_llm_acceptance(
     )
     payload = _extract_json(response)
     issues = _issues_from_llm_payload(payload)
-    score = int(str(payload.get("score") or 0))
+    try:
+        score = int(float(str(payload.get("score") or 0)))
+    except (TypeError, ValueError):
+        score = 0
     return LongformAcceptance(
         green=bool(payload.get("green")),
         score=max(0, min(100, score)),

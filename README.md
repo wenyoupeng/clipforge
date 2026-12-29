@@ -58,7 +58,7 @@ LLM_MODEL=codex/gpt-6.1-sol
 LLM_TEXT_MODEL=codex/gpt-6.1-sol
 ```
 
-临时使用 `https://api.aipilot.wiki/v1` 联调时，`.env.example` 默认选用该网关已验证支持图片输入和 JSON 输出的 `codex/gpt-6.1-sol`。如需更换模型，只改 `.env` 的 `LLM_MODEL` / `LLM_VISION_MODEL` / `LLM_TEXT_MODEL` 后重启 Compose，不需要改代码。
+临时使用 `https://api.aipilot.wiki/v1` 联调时，`.env.example` 默认选用该网关已验证支持图片输入和 JSON 输出的 `codex/gpt-6.1-sol`。如需更换模型，可在管理台「集成中心 → 模型平台配置」直接保存文本、视觉、验收和兜底模型；网页配置优先于 `.env`，留空则回退到 `LLM_MODEL` / `LLM_VISION_MODEL` / `LLM_TEXT_MODEL`。所有 OpenAI 兼容调用失败时会自动重试兜底模型，默认 `devin/swe-2-1`。
 
 云端验收和无 Key 本地开发使用：
 
@@ -158,7 +158,8 @@ PUBLISH_PLATFORMS=
 - 文本模型根据精确剧情时间线生成连续编辑计划，`original` 片段保留原片真实音频，`narration` 片段用 `TTS_VOICE=zh-CN-YunxiNeural` 压缩过渡情节。
 - 切点会自动吸附到邻近字幕起止边界，避免原声从半句中间开始或结束。
 - 视觉模型对分段抽样画面做 `keep/censor/skip` 安全审核；可见血腥、裸露或露骨性内容会删除或马赛克，普通争吵、武器或枪声不会被过度遮挡。
-- 输出 `output/video_16x9.mp4`、横屏母版 `output/cover_16x9.jpg`，以及平台竖版封面 `output/cover_9x16.jpg`（抖音/快手）和 `output/cover_3x4.jpg`（小红书）；审片页可查看每段原声/解说计划、下载各尺寸封面并直接播放横屏成片。
+- 编辑计划生成后会先经过「剧情独立验收」：确定性规则检查全片时间覆盖、结尾缺失、连续解说过长和空泛解说，再由独立验收模型核对因果链、跳脱感和解说承接。长剧集按 60 秒窗口压缩完整字幕时间线，避免只验收前半集。红灯会阻止自动配音渲染、手动渲染和发布，可在审片页重新验收或按验收意见重新规划。
+- 输出 `output/video_16x9.mp4`、横屏母版 `output/cover_16x9.jpg`，以及平台竖版封面 `output/cover_9x16.jpg`（抖音/快手）和 `output/cover_3x4.jpg`（小红书）；「验收中心」汇总所有长解说红灯/绿灯，审片页可查看每段原声/解说计划、下载各尺寸封面并直接播放横屏成片。
 - 长视频任务可在审片页手动触发真机发布：系统使用 `video_16x9.mp4`，抖音/快手优先使用 `cover_9x16.jpg`，小红书使用 `cover_3x4.jpg`；抖音长视频发布会自动上传竖版封面、填写标题/正文并补充 AI 生成声明。快手、小红书和微信视频号仍依赖对应 App 已安装登录及平台长视频权限。
 
 ## 剧集云端下载

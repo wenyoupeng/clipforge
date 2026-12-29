@@ -311,7 +311,7 @@ def translate_original_cues(
         return {}
     client = LLMClient(job_id)
     translations: dict[int, str] = {}
-    chunk_size = 60
+    chunk_size = 180
     for offset in range(0, len(indexes), chunk_size):
         chunk_indexes = indexes[offset : offset + chunk_size]
         items = [{"index": index, "text": entries[index][2]} for index in chunk_indexes]

@@ -312,15 +312,19 @@ def index_page(request: Request) -> HTMLResponse:
     for record in list_publish_records():
         publish_by_job.setdefault(str(record["job_id"]), []).append(record)
     jobs = list_jobs()
-    media_by_job = {
-        str(job["id"]): {
-            "has_video": (
-                settings.jobs_dir / str(job["id"]) / "output" / "video_9x16.mp4"
-            ).exists(),
-            "has_cover": (settings.jobs_dir / str(job["id"]) / "output" / "cover_3x4.jpg").exists(),
+    media_by_job = {}
+    for job in jobs:
+        job_dir = settings.jobs_dir / str(job["id"])
+        is_longform = str(job.get("pipeline_type") or "short") == "longform"
+        video_name = "video_16x9.mp4" if is_longform else "video_9x16.mp4"
+        cover_name = "cover_16x9.jpg" if is_longform else "cover_3x4.jpg"
+        media_by_job[str(job["id"])] = {
+            "is_longform": is_longform,
+            "video_name": video_name,
+            "cover_name": cover_name,
+            "has_video": (job_dir / "output" / video_name).exists(),
+            "has_cover": (job_dir / "output" / cover_name).exists(),
         }
-        for job in jobs
-    }
     tracked_jobs = _tracked_workflow_jobs()
     workflow_counts = {
         "making": sum(1 for job in tracked_jobs if str(job["status"]) in ACTIVE_WORKFLOW_STATUSES),
@@ -338,6 +342,10 @@ def index_page(request: Request) -> HTMLResponse:
             action = "看失败原因"
         elif status == "WAIT_REVIEW":
             action = "去审片"
+            if str(job.get("pipeline_type") or "short") == "longform":
+                report = optional_longform_acceptance(settings.jobs_dir / str(job["id"]))
+                if report is not None and not report.green:
+                    action = "处理验收红灯"
         elif status in {"RENDERED", "PARTIAL_PUBLISHED"}:
             action = "看成品/发布"
         elif status == "PUBLISHING":
@@ -624,6 +632,7 @@ def request_render_endpoint(request: Request, job_id: str) -> RedirectResponse:
         can_retry_render = status == "FAILED" and job.get("failed_step") == "RENDERING"
         if status not in {"WAIT_REVIEW", "RENDERED"} and not can_retry_render:
             raise HTTPException(status_code=409, detail="任务尚未进入人工审片阶段")
+        require_publishable_longform(job_id, job)
         require_available_ab_source(job_id)
         update_job_status(job_id, "RENDERING")
         _worker(request).submit(job_id)
@@ -788,6 +797,34 @@ def update_publish_copy_endpoint(
     updated = Storyboard.model_validate(payload)
     dump_storyboard(storyboard_path, updated)
     return _redirect(f"/jobs/{job_id}")
+
+
+def acceptance_page(request: Request) -> HTMLResponse:
+    settings = get_settings()
+    rows: list[dict[str, Any]] = []
+    for job in list_jobs():
+        if str(job.get("pipeline_type") or "short") != "longform":
+            continue
+        job_dir = settings.jobs_dir / str(job["id"])
+        report = optional_longform_acceptance(job_dir)
+        rows.append(
+            {
+                "job": job,
+                "report": report,
+                "has_plan": (job_dir / "longform_plan.json").exists(),
+                "has_video": (job_dir / "output" / "video_16x9.mp4").exists(),
+            }
+        )
+    counts = {
+        "green": sum(1 for row in rows if row["report"] is not None and row["report"].green),
+        "red": sum(1 for row in rows if row["report"] is not None and not row["report"].green),
+        "missing": sum(1 for row in rows if row["report"] is None),
+    }
+    return _templates(request).TemplateResponse(
+        request,
+        "acceptance.html",
+        {"rows": rows, "counts": counts, "nav_active": "acceptance"},
+    )
 
 
 def available_gateway_models() -> list[str]:
@@ -1307,6 +1344,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/jobs/{job_id}/publish-all", publish_all_endpoint, methods=["POST"])
     app.add_api_route("/jobs/{job_id}/publish-copy", update_publish_copy_endpoint, methods=["POST"])
     app.add_api_route("/api/jobs/{job_id}/publish-status", publish_status_api, methods=["GET"])
+    app.add_api_route("/acceptance", acceptance_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route(
         "/integrations", integrations_page, methods=["GET"], response_class=HTMLResponse
     )
