@@ -291,6 +291,11 @@ def snap_plan_to_subtitles(
         if end <= start + 2 or (segment.kind == "cold_open" and not 4 <= end - start <= 10):
             start = segment.start
             end = segment.end
+        if segment.kind == "cold_open" and (start, end) != (segment.start, segment.end):
+            overlap = min(end, segment.end) - max(start, segment.start)
+            if overlap < segment.duration * 0.5:
+                start = segment.start
+                end = segment.end
         snapped.append(segment.model_copy(update={"start": round(start, 3), "end": round(end, 3)}))
     previous_end = -1.0
     for segment in snapped:

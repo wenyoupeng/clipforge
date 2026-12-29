@@ -575,3 +575,22 @@ def test_series_slug_named_series_can_store_aliases(isolated_settings: Settings)
     save_series_character_aliases(job_id, {"Timothy": "落魄老爸"})
 
     assert load_series_character_aliases(job_id) == {"Timothy": "落魄老爸"}
+
+
+def test_cold_open_snap_does_not_replace_selected_hook() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(30.0, 38.0, "different cue")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=35.0, end=43.0, mode="original", kind="cold_open"),
+            LongformSegment(id="LF02", start=0.0, end=30.0, mode="original"),
+        ],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+
+    assert snapped.segments[0].start == 35.0
+    assert snapped.segments[0].end == 43.0
