@@ -409,15 +409,19 @@ def translate_original_cues(
     job_id: str,
     entries: list[tuple[float, float, str]],
     plan: LongformPlan,
+    required_indexes: list[int] | None = None,
 ) -> dict[int, str]:
     if get_settings().llm_provider == "mock":
         return {}
-    indexes = original_cue_indexes(entries, plan)
+    indexes = (
+        required_indexes if required_indexes is not None else original_cue_indexes(entries, plan)
+    )
     if not indexes:
         return {}
+    index_set = set(indexes)
     client = LLMClient(job_id)
     translations: dict[int, str] = {}
-    chunk_size = 180
+    chunk_size = 80
     for offset in range(0, len(indexes), chunk_size):
         chunk_indexes = indexes[offset : offset + chunk_size]
         items = [{"index": index, "text": entries[index][2]} for index in chunk_indexes]
@@ -428,8 +432,9 @@ def translate_original_cues(
                 json_response=True,
             )
             payload = _extract_json(response)
+        except LLMBudgetExceeded:
+            break
         except (
-            LLMBudgetExceeded,
             OpenAIError,
             httpx.HTTPError,
             RuntimeError,
@@ -438,7 +443,7 @@ def translate_original_cues(
             TypeError,
             json.JSONDecodeError,
         ):
-            break
+            continue
         values = payload.get("translations", [])
         if not isinstance(values, list):
             continue
@@ -450,7 +455,7 @@ def translate_original_cues(
                 text = str(item.get("text") or "").strip()
             except (TypeError, ValueError):
                 continue
-            if index in indexes and text:
+            if index in index_set and text:
                 translations[index] = text
     return translations
 
@@ -566,9 +571,10 @@ def ensure_longform_translations(
                 if text:
                     existing[index] = text
     required_indexes = set(original_cue_indexes(entries, plan))
-    if existing and required_indexes.issubset(existing):
+    missing_indexes = sorted(required_indexes - set(existing))
+    if not missing_indexes:
         return
-    recovered = translate_original_cues(job_id, entries, plan)
+    recovered = translate_original_cues(job_id, entries, plan, missing_indexes)
     merged = {**existing, **recovered}
     if merged or not translations_path.exists():
         translations_path.write_text(

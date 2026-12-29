@@ -81,7 +81,7 @@ class FakeDevice:
         existing_texts: set[str] | None = None,
     ) -> None:
         self.fail_click_texts = fail_click_texts or set()
-        self.existing_texts = existing_texts or set()
+        self.existing_texts = {"发布"} if existing_texts is None else set(existing_texts)
         self.failed_once: set[str] = set()
         self.clicks: list[dict[str, Any]] = []
         self.inputs: list[tuple[dict[str, Any], str]] = []
@@ -119,9 +119,14 @@ class FakeDevice:
             self.failed_once.add(text)
             raise ElementNotFoundError(f"missing {text}")
         self.clicks.append(selector)
+        if selector.get("resourceId") == "com.smile.gifmaker:id/publish_button":
+            self.existing_texts.discard("发布")
 
     def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
         self.inputs.append((selector, text))
+
+    def press_back(self) -> None:
+        self.taps.append((-1.0, -1.0))
 
     def text_exists(self, text: str, timeout: float = 1.0) -> bool:
         return text in self.existing_texts
@@ -193,6 +198,29 @@ def test_failed_platform_can_be_retried_independently() -> None:
     assert douyin["attempts"] == 2
     others = [record for record in list_publish_records(job_id) if record["platform"] != "douyin"]
     assert all(record["attempts"] == 1 for record in others)
+
+
+def test_existing_direct_record_mode_is_preserved_for_platform_scan(isolated_settings) -> None:
+    isolated_settings.publish_mode = "draft"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["douyin"], "direct")
+
+    final = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: datetime(2025, 1, 1, 10, 0, tzinfo=UTC),
+    ).publish_job(job_id, only_platform="douyin")
+
+    assert final == "COMPLETED"
+    evidence = json.loads(
+        (get_settings().jobs_dir / job_id / "output" / "publish_mock" / "douyin.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert evidence["mode"] == "direct"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["mode"] == "direct"
+    assert record["status"] == "PUBLISHED"
 
 
 def test_publish_window_quota_and_cooldown(isolated_settings) -> None:
@@ -294,6 +322,28 @@ def test_push_media_refreshes_timestamp_and_requires_target_to_be_newest(
     assert any("content://media/external/images/media" in args for args in calls)
 
 
+def test_push_media_reuses_same_size_remote_file(monkeypatch, tmp_path) -> None:
+    device = ADBDevice("serial-1")
+    calls: list[list[str]] = []
+    source = tmp_path / "video.mp4"
+    source.write_bytes(b"video")
+
+    def fake_adb(args: list[str], timeout: int = 30) -> str:
+        calls.append(args)
+        if args[:2] == ["shell", "stat"]:
+            return str(source.stat().st_size)
+        if "query" in args:
+            return "Row: 0 _display_name=clipforge_job.mp4, date_added=20, date_modified=200\n"
+        return "ok"
+
+    monkeypatch.setattr(device, "adb", fake_adb)
+    monkeypatch.setattr("clipforge.publish.device.time.sleep", lambda _seconds: None)
+
+    device.push_media(source, "clipforge_job.mp4")
+
+    assert not any(args and args[0] == "push" for args in calls)
+
+
 def test_push_media_fails_closed_when_newer_media_exists(monkeypatch) -> None:
     device = ADBDevice("serial-1")
 
@@ -347,7 +397,8 @@ def test_input_text_uses_named_paste_keyevent(monkeypatch) -> None:
     assert u2.keyevents == ["KEYCODE_PASTE"]
 
 
-def test_platform_flows_use_uiautomator_text_entry() -> None:
+def test_platform_flows_use_uiautomator_text_entry(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.kuaishou.time.sleep", lambda _seconds: None)
     job_id = make_rendered_job()
     payload = payload_for(job_id)
     douyin_device = FakeDevice()
@@ -363,7 +414,7 @@ def test_platform_flows_use_uiautomator_text_entry() -> None:
     publish_kuaishou(direct_payload, kuaishou_device)
     assert kuaishou_device.packages == ["com.smile.gifmaker"]
     assert "快手测试文案" in kuaishou_device.inputs[0][1]
-    assert kuaishou_device.clicks[-1].get("text") == "发布"
+    assert kuaishou_device.clicks[-1].get("resourceId") == "com.smile.gifmaker:id/publish_button"
 
     xhs_device = FakeDevice()
     publish_xiaohongshu(payload, xhs_device)

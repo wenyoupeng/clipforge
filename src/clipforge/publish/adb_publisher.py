@@ -11,6 +11,7 @@ from clipforge.db import (
     SUCCESSFUL_PUBLISH_STATUSES,
     count_publish_success_today,
     ensure_publish_records,
+    get_publish_record_for_platform,
     latest_publish_activity,
     list_publish_records,
     require_job,
@@ -162,6 +163,14 @@ class PublishCoordinator:
         self.now_func = now_func or (lambda: datetime.now().astimezone())
         self.sleep_func = sleep_func
 
+    def _automatic_platforms(self) -> list[str]:
+        platforms = list(self.settings.enabled_publish_platforms)
+        if self.settings.series_hourly_publish_episode_count > 0:
+            for platform in self.settings.enabled_series_hourly_publish_platforms:
+                if platform not in platforms:
+                    platforms.append(platform)
+        return platforms
+
     def _window_allows(self, record: dict[str, object], now: datetime) -> bool:
         mode = str(record["mode"])
         strict = mode == "direct" or not self.settings.publish_draft_ignore_window
@@ -306,11 +315,12 @@ class PublishCoordinator:
             notify_failure(job_id, f"publish_{platform}", result.message)
 
     def publish_job(self, job_id: str, only_platform: str | None = None) -> str:
-        platforms = self.settings.enabled_publish_platforms
+        platforms = self._automatic_platforms()
         existing_records = list_publish_records(job_id)
         if only_platform is not None:
             platforms = [only_platform]
-            ensure_publish_records(job_id, platforms, self.settings.publish_mode)
+            if get_publish_record_for_platform(job_id, only_platform) is None:
+                ensure_publish_records(job_id, platforms, self.settings.publish_mode)
         else:
             has_automatic_batch = any(
                 str(record.get("request_source", "auto")) == "auto" for record in existing_records
@@ -321,7 +331,7 @@ class PublishCoordinator:
             for record in list_publish_records(job_id):
                 platform = str(record["platform"])
                 if (
-                    str(record.get("request_source", "auto")) == "manual"
+                    str(record.get("request_source", "auto")) in {"manual", "series"}
                     and platform not in platforms
                 ):
                     platforms.append(platform)
@@ -333,12 +343,12 @@ class PublishCoordinator:
         return self._finalize_if_complete(job_id)
 
     def _active_records(self, job_id: str) -> list[dict[str, Any]]:
-        automatic = set(self.settings.enabled_publish_platforms)
+        automatic = set(self._automatic_platforms())
         return [
             record
             for record in list_publish_records(job_id)
             if str(record["platform"]) in automatic
-            or str(record.get("request_source", "auto")) == "manual"
+            or str(record.get("request_source", "auto")) in {"manual", "series"}
             or str(record["status"]) in SUCCESSFUL_PUBLISH_STATUSES
         ]
 

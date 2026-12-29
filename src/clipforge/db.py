@@ -396,7 +396,7 @@ def list_jobs_with_manual_pending_publish() -> list[dict[str, Any]]:
             FROM jobs j
             JOIN publish_records p ON p.job_id = j.id
             WHERE j.status = 'PUBLISHING'
-              AND p.request_source = 'manual'
+              AND p.request_source IN ('manual', 'series')
               AND p.status IN ('PENDING', 'RUNNING')
             GROUP BY j.id
             ORDER BY j.updated_at ASC
@@ -1034,6 +1034,14 @@ def mark_publish_record_manual(record_id: int) -> None:
         )
 
 
+def mark_publish_record_series(record_id: int) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE publish_records SET request_source = 'series', updated_at = ? WHERE id = ?",
+            (local_now(), record_id),
+        )
+
+
 def get_publish_record_for_platform(job_id: str, platform: str) -> dict[str, Any] | None:
     with connect() as conn:
         row = conn.execute(
@@ -1155,13 +1163,16 @@ def record_llm_usage(
         )
 
 
-def count_llm_calls(job_id: str | None) -> int:
+def count_llm_calls(job_id: str | None, stage: str | None = None) -> int:
     if job_id is None:
         return 0
+    sql = "SELECT COUNT(*) AS count FROM llm_usage WHERE job_id = ?"
+    args: list[Any] = [job_id]
+    if stage is not None:
+        sql += " AND stage = ?"
+        args.append(stage)
     with connect() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS count FROM llm_usage WHERE job_id = ?", (job_id,)
-        ).fetchone()
+        row = conn.execute(sql, args).fetchone()
     return int(row["count"])
 
 

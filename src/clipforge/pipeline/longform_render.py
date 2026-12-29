@@ -15,7 +15,12 @@ from clipforge.pipeline.common import (
     media_duration,
     run_command,
 )
-from clipforge.pipeline.longform import LongformPlan, LongformSegment, load_longform_plan
+from clipforge.pipeline.longform import (
+    LongformPlan,
+    LongformSegment,
+    load_longform_plan,
+    original_cue_indexes,
+)
 from clipforge.tmdb import ensure_series_poster
 
 OUTPUT_WIDTH = 1920
@@ -681,6 +686,14 @@ def render_longform_job(job_id: str) -> dict[str, str]:
         else []
     )
     translations = load_translations(job_dir)
+    if entries and settings.llm_provider != "mock":
+        missing_indexes = [
+            index for index in original_cue_indexes(entries, plan) if index not in translations
+        ]
+        if missing_indexes:
+            raise RuntimeError(
+                "原声字幕中文翻译缺失 " f"{len(missing_indexes)} 条,已停止渲染避免成片出现英文字幕"
+            )
     segments_dir = job_dir / "longform_segments"
     output_dir = job_dir / "output"
     segments_dir.mkdir(parents=True, exist_ok=True)

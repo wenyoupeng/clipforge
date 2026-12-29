@@ -21,12 +21,21 @@ class LLMClient:
     def __init__(self, job_id: str | None = None) -> None:
         self.job_id = job_id
 
-    def _check_budget(self) -> None:
+    def _check_budget(self, stage: str) -> None:
         settings = get_settings()
-        if count_llm_calls(self.job_id) >= settings.max_llm_calls_per_job:
+        if stage == "longform_translate":
+            used = count_llm_calls(self.job_id, stage=stage)
+            limit = settings.max_llm_translation_calls_per_job
+            setting_name = "MAX_LLM_TRANSLATION_CALLS_PER_JOB"
+        else:
+            used = count_llm_calls(self.job_id) - count_llm_calls(
+                self.job_id, stage="longform_translate"
+            )
+            limit = settings.max_llm_calls_per_job
+            setting_name = "MAX_LLM_CALLS_PER_JOB"
+        if used >= limit:
             raise LLMBudgetExceeded(
-                f"任务 {self.job_id or '-'} 已达到 MAX_LLM_CALLS_PER_JOB "
-                f"单任务 LLM 调用上限 {settings.max_llm_calls_per_job}"
+                f"任务 {self.job_id or '-'} 已达到 {setting_name} " f"单任务 LLM 调用上限 {limit}"
             )
 
     def _chat_once(
@@ -93,12 +102,12 @@ class LLMClient:
         json_response: bool = False,
     ) -> str:
         settings = get_settings()
-        self._check_budget()
+        self._check_budget(stage)
         chain = model_chain(model_kind)
         last_error: Exception | None = None
         for index, model in enumerate(chain):
             try:
-                self._check_budget()
+                self._check_budget(stage)
                 return self._chat_once(
                     messages,
                     stage=stage,

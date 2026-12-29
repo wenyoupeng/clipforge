@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from clipforge.config import Settings
 from clipforge.pipeline.common import media_duration, run_command
 from clipforge.pipeline.longform import (
@@ -76,6 +78,29 @@ def test_original_cue_indexes_only_include_kept_ranges() -> None:
     )
 
     assert original_cue_indexes(entries, plan) == [1]
+
+
+def test_render_longform_job_blocks_missing_original_translation(isolated_settings) -> None:
+    from clipforge.config import get_settings
+
+    isolated_settings.llm_provider = "openai_compat"
+    job_id = "lfmissingtranslation"
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "raw.mp4").write_bytes(b"video")
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:02,000\nhello\n",
+        encoding="utf-8",
+    )
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=4, mode="original")],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+
+    with pytest.raises(RuntimeError, match="中文翻译缺失"):
+        render_longform_job(job_id)
 
 
 def test_render_longform_job_outputs_horizontal_video_and_cover(tmp_path: Path) -> None:

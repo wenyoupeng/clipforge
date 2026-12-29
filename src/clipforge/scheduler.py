@@ -35,6 +35,7 @@ from clipforge.pipeline.scene import scene_job
 from clipforge.pipeline.tts import tts_job
 from clipforge.publish.adb_publisher import PublishCoordinator
 from clipforge.publish.longform import build_longform_storyboard
+from clipforge.publish.series_schedule import schedule_completed_series_publish
 
 logger = logging.getLogger(__name__)
 PIPELINE_STATUSES = {"QUEUED", "INGESTED", "SHOTS_READY", "SCRIPT_READY", "TTS_READY"}
@@ -133,6 +134,8 @@ def _run_render_step(job_id: str, settings: Settings) -> bool:
     else:
         render_job(job_id)
     platforms = settings.enabled_publish_platforms
+    if longform and settings.series_hourly_publish_episode_count > 0:
+        platforms = []
     direct_publish_allowed = (
         settings.publish_mode == "draft" or settings.allow_unreviewed_direct_publish
     )
@@ -324,6 +327,10 @@ class ClipForgeScheduler:
                     cleanup_old_job_files()
                 except Exception:
                     logger.exception("scheduled cleanup failed")
+            try:
+                schedule_completed_series_publish()
+            except Exception:
+                logger.exception("series hourly publish scheduling failed")
             self._scan_publish_jobs(settings)
             if self._stop_event.wait(tick_seconds):
                 break
