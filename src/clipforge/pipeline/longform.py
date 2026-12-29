@@ -17,6 +17,17 @@ from clipforge.pipeline.tts import synthesize_text
 
 SegmentMode = Literal["original", "narration"]
 SegmentKind = Literal["story", "cold_open"]
+COLD_OPEN_MIN_SECONDS = 4.0
+COLD_OPEN_MAX_SECONDS = 10.0
+COLD_OPEN_DURATION_EPSILON = 0.01
+
+
+def valid_cold_open_duration(duration: float) -> bool:
+    return (
+        COLD_OPEN_MIN_SECONDS - COLD_OPEN_DURATION_EPSILON
+        <= duration
+        <= COLD_OPEN_MAX_SECONDS + COLD_OPEN_DURATION_EPSILON
+    )
 
 
 class LongformSegment(BaseModel):
@@ -63,7 +74,7 @@ class LongformPlan(BaseModel):
             cold_open = self.segments[0]
             if cold_open.mode != "original":
                 raise ValueError("冷开场必须保留原声")
-            if not 4 <= cold_open.duration <= 10:
+            if not valid_cold_open_duration(cold_open.duration):
                 raise ValueError("冷开场必须为 4-10 秒")
             story_segments = self.segments[1:]
             if not story_segments:
@@ -288,7 +299,9 @@ def snap_plan_to_subtitles(
     for segment in plan.segments:
         start = _nearest_boundary(starts, segment.start, tolerance=tolerance)
         end = _nearest_boundary(ends, segment.end, tolerance=tolerance)
-        if end <= start + 2 or (segment.kind == "cold_open" and not 4 <= end - start <= 10):
+        if end <= start + 2 or (
+            segment.kind == "cold_open" and not valid_cold_open_duration(end - start)
+        ):
             start = segment.start
             end = segment.end
         if segment.kind == "cold_open" and (start, end) != (segment.start, segment.end):

@@ -594,3 +594,16 @@ def test_cold_open_snap_does_not_replace_selected_hook() -> None:
 
     assert snapped.segments[0].start == 35.0
     assert snapped.segments[0].end == 43.0
+
+
+def test_cold_open_exact_decimal_boundaries_are_valid() -> None:
+    for end in (4.1, 10.1):
+        plan = LongformPlan(
+            series_title="测试剧",
+            cover_title="测试",
+            segments=[
+                LongformSegment(id="LF01", start=0.1, end=end, mode="original", kind="cold_open"),
+                LongformSegment(id="LF02", start=20.0, end=30.0, mode="original"),
+            ],
+        )
+        assert plan.segments[0].kind == "cold_open"

@@ -8,7 +8,12 @@ from pydantic import BaseModel, Field
 
 from clipforge.llm_client import LLMClient
 from clipforge.pipeline.analyze import _extract_json
-from clipforge.pipeline.longform import LongformPlan, LongformSegment, compact_transcript
+from clipforge.pipeline.longform import (
+    LongformPlan,
+    LongformSegment,
+    compact_transcript,
+    valid_cold_open_duration,
+)
 
 
 class AcceptanceIssue(BaseModel):
@@ -70,7 +75,7 @@ def _cold_open_issues(plan: LongformPlan) -> list[AcceptanceIssue]:
                 suggestion="冷开场必须直接使用原片画面和音频",
             )
         )
-    if not 4 <= first.duration <= 10:
+    if not valid_cold_open_duration(first.duration):
         issues.append(
             AcceptanceIssue(
                 severity="red",
