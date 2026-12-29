@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from clipforge.config import Settings, get_settings
 from clipforge.db import find_series_download_by_file, require_job
-from clipforge.episodes import chinese_episode_label
+from clipforge.episodes import chinese_episode_label, strip_episode_suffix
 from clipforge.pipeline.analyze import parse_srt_entries
 from clipforge.pipeline.common import (
     ass_time,
@@ -366,7 +366,7 @@ def _make_poster_cover(
         y += 92
     draw.text(
         (114, 986),
-        plan.series_title,
+        strip_episode_suffix(plan.series_title),
         fill="#ffd94a",
         font=series_font,
         stroke_width=2,
@@ -433,7 +433,9 @@ def _make_frame_cover(
             (106, y), line, fill="#ffffff", font=title_font, stroke_width=4, stroke_fill="#000000"
         )
         y += 82
-    draw.text((108, 1018), plan.series_title, fill="#ffd94a", font=series_font)
+    draw.text(
+        (108, 1018), strip_episode_suffix(plan.series_title), fill="#ffd94a", font=series_font
+    )
     canvas.save(target, quality=93)
 
 
@@ -474,7 +476,7 @@ def _draw_vertical_cover_text(
     if show_series_title:
         draw.text(
             (left, height - 82),
-            plan.series_title,
+            strip_episode_suffix(plan.series_title),
             fill="#ffd94a",
             font=series_font,
             stroke_width=2,
