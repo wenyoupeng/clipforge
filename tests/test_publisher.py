@@ -941,8 +941,8 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
     douyin_payload = publisher._payload(job_id, "direct", "douyin")
     assert douyin_payload.video_path.name == "video_16x9.mp4"
     assert douyin_payload.cover_path.name == "cover_9x16.jpg"
-    assert "白莲花度假村 S03E01" in douyin_payload.storyboard.douyin_caption
-    assert douyin_payload.storyboard.xhs_title == "S03E01 | 枪声前的入住日"
+    assert "白莲花度假村 第三季第一集" in douyin_payload.storyboard.douyin_caption
+    assert douyin_payload.storyboard.xhs_title == "第三季第一集 | 枪声前的入住日"
 
     xhs_payload = publisher._payload(job_id, "direct", "xiaohongshu")
     assert xhs_payload.cover_path.name == "cover_3x4.jpg"
@@ -986,3 +986,9 @@ def test_douyin_direct_publish_fails_when_submit_button_remains() -> None:
 
     with pytest.raises(RuntimeError, match="未能确认作品已提交"):
         publish_douyin(payload, device)
+
+
+def test_longform_publish_copy_accepts_chinese_episode_label() -> None:
+    from clipforge.publish.longform import _series_and_episode
+
+    assert _series_and_episode("白莲花度假村 第三季第一集") == ("白莲花度假村", "第三季第一集")
