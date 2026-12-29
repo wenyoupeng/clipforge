@@ -629,3 +629,12 @@ def test_cold_open_snap_preserves_precision_at_duration_boundary() -> None:
     reloaded = LongformPlan.model_validate(encoded.model_dump())
 
     assert reloaded.segments[0].end == 110.0096
+
+
+def test_corrupt_cached_segment_is_recreated(tmp_path: Path) -> None:
+    from clipforge.pipeline.longform_render import cached_segment_video_valid
+
+    corrupt = tmp_path / "LF01.mp4"
+    corrupt.write_bytes(b"partial ffmpeg output")
+
+    assert cached_segment_video_valid(corrupt, 8.0) is False

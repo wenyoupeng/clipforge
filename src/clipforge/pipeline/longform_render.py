@@ -660,6 +660,13 @@ def expected_segment_duration(segment: LongformSegment) -> float:
     return float(segment.audio_duration or segment.duration)
 
 
+def cached_segment_video_valid(segment_path: Path, expected: float) -> bool:
+    try:
+        return abs(media_duration(segment_path) - expected) <= 1.5
+    except RuntimeError:
+        return False
+
+
 def render_longform_job(job_id: str) -> dict[str, str]:
     settings = get_settings()
     job_dir = settings.jobs_dir / job_id
@@ -687,7 +694,7 @@ def render_longform_job(job_id: str) -> dict[str, str]:
         write_segment_subtitles(entries, translations, segment, ass_path)
         subtitles_changed = ass_path.read_text(encoding="utf-8") != previous_ass
         needs_render = not segment_path.exists() or subtitles_changed
-        if not needs_render and abs(media_duration(segment_path) - expected) > 1.5:
+        if not needs_render and not cached_segment_video_valid(segment_path, expected):
             needs_render = True
         if needs_render:
             if segment.mode == "original":
