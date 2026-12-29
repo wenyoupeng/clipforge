@@ -342,3 +342,4 @@ def test_vidrift_direct_uses_browser_tls_impersonation(monkeypatch: pytest.Monke
     assert calls[0]["impersonate"] == "chrome131"
     assert calls[0]["proxy"] == "http://proxy"
     assert calls[0]["allow_redirects"] is True
+    assert calls[0]["trust_env"] is False

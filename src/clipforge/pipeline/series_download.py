@@ -178,6 +178,7 @@ def sniff_vidrift_direct(embed: EmbedSource, *, proxy: str = "") -> EpisodeStrea
         "timeout": 30,
         "allow_redirects": True,
         "impersonate": "chrome131",
+        "trust_env": False,
     }
     if proxy:
         request_kwargs["proxy"] = proxy
