@@ -90,7 +90,13 @@ def ensure_series_poster(tmdb_id: int, token: str, cache_dir: Path) -> Path:
         trust_env=False,
     )
     detail.raise_for_status()
-    poster_path = str(detail.json().get("poster_path") or "")
+    try:
+        payload = detail.json()
+    except ValueError as exc:
+        raise RuntimeError(f"TMDB {tmdb_id} 返回了无效剧集数据") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"TMDB {tmdb_id} 返回了无效剧集数据")
+    poster_path = str(payload.get("poster_path") or "")
     if not poster_path:
         raise RuntimeError(f"TMDB {tmdb_id} 没有剧集海报")
     image = httpx.get(

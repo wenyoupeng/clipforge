@@ -104,3 +104,21 @@ def test_ensure_series_poster_downloads_and_caches(
     assert first == second == tmp_path / "111803.jpg"
     assert first.stat().st_size == 11_000
     assert len(calls) == 2
+
+
+def test_ensure_series_poster_wraps_malformed_detail_payload(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from clipforge.tmdb import ensure_series_poster
+
+    class Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> list[object]:
+            return []
+
+    monkeypatch.setattr("clipforge.tmdb.httpx.get", lambda *args, **kwargs: Response())
+
+    with pytest.raises(RuntimeError, match="无效剧集数据"):
+        ensure_series_poster(111803, "token-value", tmp_path)
