@@ -130,6 +130,40 @@ def test_render_longform_job_outputs_horizontal_video_and_cover(tmp_path: Path) 
     assert (job_dir / "output" / "cover_3x4.jpg").exists()
 
 
+def test_render_longform_job_removes_rejected_video(tmp_path: Path, monkeypatch) -> None:
+    import pytest
+
+    import clipforge.pipeline.longform_render as longform_render
+    from clipforge.config import get_settings
+
+    job_id = "lfreject01"
+    job_dir = get_settings().jobs_dir / job_id
+    segments_dir = job_dir / "longform_segments"
+    segments_dir.mkdir(parents=True)
+    (job_dir / "raw.mp4").write_bytes(b"raw")
+    (segments_dir / "LF01.mp4").write_bytes(b"segment")
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=10, mode="original")],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+
+    def fake_concat(_paths: list[Path], output_path: Path) -> None:
+        output_path.write_bytes(b"bad-output")
+
+    def fake_duration(path: Path) -> float:
+        return 100.0 if path.name == "video_16x9.mp4" else 10.0
+
+    monkeypatch.setattr(longform_render, "_concat_segments", fake_concat)
+    monkeypatch.setattr(longform_render, "media_duration", fake_duration)
+
+    with pytest.raises(RuntimeError, match="时长异常"):
+        longform_render.render_longform_job(job_id)
+
+    assert not (job_dir / "output" / "video_16x9.mp4").exists()
+
+
 def test_moderation_assessments_censor_or_skip_segments() -> None:
     from clipforge.pipeline.longform_moderation import _apply_assessments
 

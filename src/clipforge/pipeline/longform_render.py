@@ -692,6 +692,7 @@ def render_longform_job(job_id: str) -> dict[str, str]:
     duration = media_duration(video_path)
     expected_total = sum(expected_segment_duration(segment) for segment in plan.segments)
     if abs(duration - expected_total) > max(4.0, expected_total * 0.08):
+        video_path.unlink(missing_ok=True)
         raise RuntimeError(f"长解说成片时长异常:实际 {duration:.1f}s,预期 {expected_total:.1f}s")
     cover_path = output_dir / "cover_16x9.jpg"
     poster_path, episode_label = _series_cover_context(job_id, settings)
