@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from clipforge.pipeline.longform import (
     dump_longform_plan,
     fallback_longform_plan,
     original_cue_indexes,
+    translate_original_cues,
 )
 from clipforge.pipeline.longform_render import render_longform_job
 from clipforge.pipeline.tts import synthesize_text
@@ -78,6 +80,23 @@ def test_original_cue_indexes_only_include_kept_ranges() -> None:
     )
 
     assert original_cue_indexes(entries, plan) == [1]
+
+
+def test_translation_parser_keeps_first_subtitle_cue(isolated_settings, monkeypatch) -> None:
+    isolated_settings.llm_provider = "openai_compat"
+    entries = [(0.0, 2.0, "hello")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=4, mode="original")],
+    )
+
+    def fake_chat_text(*args: object, **kwargs: object) -> str:
+        return json.dumps({"translations": [{"index": 0, "text": "你好"}]})
+
+    monkeypatch.setattr("clipforge.llm_client.LLMClient.chat_text", fake_chat_text)
+
+    assert translate_original_cues("job", entries, plan) == {0: "你好"}
 
 
 def test_render_longform_job_blocks_missing_original_translation(isolated_settings) -> None:

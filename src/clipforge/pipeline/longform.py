@@ -450,8 +450,11 @@ def translate_original_cues(
         for item in values:
             if not isinstance(item, dict):
                 continue
+            raw_index = item.get("index")
+            if raw_index is None:
+                continue
             try:
-                index = int(str(item.get("index") or ""))
+                index = int(str(raw_index))
                 text = str(item.get("text") or "").strip()
             except (TypeError, ValueError):
                 continue
