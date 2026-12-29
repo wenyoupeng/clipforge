@@ -536,6 +536,13 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
     cover_filename = (
         "cover_16x9.jpg" if (job_dir / "output" / "cover_16x9.jpg").exists() else "cover_3x4.jpg"
     )
+    platform_covers = []
+    for filename, label in (
+        ("cover_9x16.jpg", "9:16 抖音/快手竖版封面"),
+        ("cover_3x4.jpg", "3:4 小红书竖版封面"),
+    ):
+        if (job_dir / "output" / filename).exists():
+            platform_covers.append({"filename": filename, "label": label})
     longform_plan = (
         load_longform_plan(job_dir / "longform_plan.json")
         if (job_dir / "longform_plan.json").exists()
@@ -557,6 +564,7 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
             "is_longform": str(job.get("pipeline_type") or "short") == "longform",
             "video_filename": video_filename,
             "cover_filename": cover_filename,
+            "platform_covers": platform_covers,
             "has_video": (job_dir / "output" / video_filename).exists(),
             "has_cover": (job_dir / "output" / cover_filename).exists(),
             "phone_screen_url": settings.effective_phone_screen_url,

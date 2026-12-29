@@ -86,6 +86,18 @@
           <img class="media" src="/files/jobs/{{ job_id }}/output/{{ cover_filename }}" alt="封面" style="max-height:300px;object-fit:cover">
           <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/{{ cover_filename }}" download>下载封面</a></p>
           {% endif %}
+          {% if is_longform and platform_covers %}
+          <h3>平台竖版封面</h3>
+          <div class="grid-2">
+            {% for cover in platform_covers %}
+            <div>
+              <strong class="muted">{{ cover.label }}</strong><br>
+              <img class="media" src="/files/jobs/{{ job_id }}/output/{{ cover.filename }}" alt="{{ cover.label }}" style="max-height:260px;object-fit:cover">
+              <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/{{ cover.filename }}" download>下载</a></p>
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
         </div>
       </div>
       {% else %}

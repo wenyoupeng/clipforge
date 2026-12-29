@@ -126,6 +126,8 @@ def test_render_longform_job_outputs_horizontal_video_and_cover(tmp_path: Path) 
     assert cover.exists()
     assert 9.0 < media_duration(video) < 12.0
     assert (job_dir / "output" / "longform_render_meta.json").exists()
+    assert (job_dir / "output" / "cover_9x16.jpg").exists()
+    assert (job_dir / "output" / "cover_3x4.jpg").exists()
 
 
 def test_moderation_assessments_censor_or_skip_segments() -> None:
@@ -328,3 +330,30 @@ def test_poster_cover_uses_series_poster_layout(tmp_path: Path) -> None:
     assert target.exists()
     with Image.open(target) as cover:
         assert cover.size == (1920, 1080)
+
+
+def test_platform_covers_use_vertical_sizes(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from clipforge.pipeline.longform_render import make_longform_platform_covers
+
+    poster = tmp_path / "poster.jpg"
+    Image.new("RGB", (780, 1170), "#254f7a").save(poster)
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="枪声前的入住日",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+
+    covers = make_longform_platform_covers(
+        tmp_path / "missing.mp4",
+        plan,
+        tmp_path,
+        episode_label="S03E01",
+        poster_path=poster,
+    )
+
+    with Image.open(covers["portrait_9x16"]) as cover:
+        assert cover.size == (1080, 1920)
+    with Image.open(covers["xiaohongshu_3x4"]) as cover:
+        assert cover.size == (1080, 1440)

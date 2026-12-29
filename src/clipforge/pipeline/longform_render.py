@@ -375,16 +375,10 @@ def _make_poster_cover(
     return True
 
 
-def _make_frame_cover(
-    raw_video: Path,
-    plan: LongformPlan,
-    target: Path,
-    *,
-    episode_label: str,
-) -> None:
+def _extract_cover_frame(raw_video: Path, plan: LongformPlan, work_dir: Path) -> Image.Image:
     cover_segment = _cover_source_segment(plan)
     at = cover_segment.start + cover_segment.duration / 2
-    frame_path = target.parent / "longform_cover_source.jpg"
+    frame_path = work_dir / "longform_cover_source.jpg"
     run_command(
         [
             "ffmpeg",
@@ -405,8 +399,20 @@ def _make_frame_cover(
     )
     with Image.open(frame_path) as source_image:
         source = source_image.convert("RGB")
+    frame_path.unlink(missing_ok=True)
     if cover_segment.censor:
-        source = _pixelate_cover_image(source)
+        return _pixelate_cover_image(source)
+    return source
+
+
+def _make_frame_cover(
+    raw_video: Path,
+    plan: LongformPlan,
+    target: Path,
+    *,
+    episode_label: str,
+) -> None:
+    source = _extract_cover_frame(raw_video, plan, target.parent)
     canvas = _fit_fill(source, OUTPUT_WIDTH, OUTPUT_HEIGHT).convert("RGBA")
     overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     overlay_draw = ImageDraw.Draw(overlay)
@@ -428,7 +434,166 @@ def _make_frame_cover(
         y += 82
     draw.text((108, 1018), plan.series_title, fill="#ffd94a", font=series_font)
     canvas.save(target, quality=93)
-    frame_path.unlink(missing_ok=True)
+
+
+def _draw_vertical_cover_text(
+    canvas: Image.Image,
+    plan: LongformPlan,
+    *,
+    episode_label: str,
+    width: int,
+    height: int,
+    text_top: int,
+    show_series_title: bool,
+) -> None:
+    draw = ImageDraw.Draw(canvas)
+    label_font = load_font(30)
+    episode_font = load_font(max(66, round(height * 0.047)))
+    title_font = load_font(max(42, round(height * 0.03)))
+    series_font = load_font(34)
+    left = 78
+    draw.rectangle((48, 48, 58, height - 54), fill=(255, 210, 63, 255))
+    badge = "连续剧精剪"
+    draw.rounded_rectangle((left, 52, left + len(badge) * 32 + 28, 108), radius=8, fill="#d64b35")
+    draw.text((left + 14, 63), badge, fill="#ffffff", font=label_font)
+    draw.text(
+        (left, text_top),
+        episode_label or "S01E01",
+        fill="#ffd94a",
+        font=episode_font,
+        stroke_width=4,
+        stroke_fill="#000000",
+    )
+    y = text_top + episode_font.size + 24
+    for line in _cover_text_lines(plan.cover_title, width=10):
+        draw.text(
+            (left, y), line, fill="#ffffff", font=title_font, stroke_width=4, stroke_fill="#000000"
+        )
+        y += title_font.size + 12
+    if show_series_title:
+        draw.text(
+            (left, height - 82),
+            plan.series_title,
+            fill="#ffd94a",
+            font=series_font,
+            stroke_width=2,
+            stroke_fill="#000000",
+        )
+
+
+def _finish_vertical_cover(
+    source: Image.Image,
+    plan: LongformPlan,
+    target: Path,
+    *,
+    episode_label: str,
+    width: int,
+    height: int,
+    show_series_title: bool,
+) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    background = _fit_fill(source, width, height).filter(ImageFilter.GaussianBlur(24))
+    canvas = background.convert("RGBA")
+    overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 118))
+    canvas = Image.alpha_composite(canvas, overlay)
+
+    card = _fit_inside(source, width - 132, round(height * 0.66))
+    card_x = (width - card.width) // 2
+    card_y = round(height * 0.075)
+    draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle(
+        (card_x - 12, card_y - 12, card_x + card.width + 12, card_y + card.height + 12),
+        radius=16,
+        fill=(0, 0, 0, 150),
+        outline=(255, 255, 255, 86),
+        width=2,
+    )
+    canvas.paste(card, (card_x, card_y))
+    episode_height = max(66, round(height * 0.047))
+    title_height = max(42, round(height * 0.03))
+    title_lines = len(_cover_text_lines(plan.cover_title, width=10))
+    text_height = episode_height + 24 + title_lines * (title_height + 12)
+    if show_series_title:
+        text_height += 54
+    bottom_aligned_top = height - 64 - text_height
+    text_top = max(card_y + card.height + 28, bottom_aligned_top)
+    _draw_vertical_cover_text(
+        canvas,
+        plan,
+        episode_label=episode_label,
+        width=width,
+        height=height,
+        text_top=text_top,
+        show_series_title=show_series_title,
+    )
+    canvas.convert("RGB").save(target, quality=93)
+
+
+def _make_vertical_poster_cover(
+    poster_path: Path,
+    plan: LongformPlan,
+    target: Path,
+    *,
+    episode_label: str,
+    width: int,
+    height: int,
+) -> bool:
+    try:
+        with Image.open(poster_path) as poster_image:
+            poster = poster_image.convert("RGB")
+    except OSError:
+        return False
+    _finish_vertical_cover(
+        poster,
+        plan,
+        target,
+        episode_label=episode_label,
+        width=width,
+        height=height,
+        show_series_title=False,
+    )
+    return True
+
+
+def make_longform_platform_covers(
+    raw_video: Path,
+    plan: LongformPlan,
+    output_dir: Path,
+    *,
+    episode_label: str = "",
+    poster_path: Path | None = None,
+) -> dict[str, Path]:
+    variants = {
+        "portrait_9x16": ("cover_9x16.jpg", 1080, 1920),
+        "xiaohongshu_3x4": ("cover_3x4.jpg", 1080, 1440),
+    }
+    results: dict[str, Path] = {}
+    frame: Image.Image | None = None
+    for key, (filename, width, height) in variants.items():
+        target = output_dir / filename
+        if poster_path is not None and _make_vertical_poster_cover(
+            poster_path,
+            plan,
+            target,
+            episode_label=episode_label,
+            width=width,
+            height=height,
+        ):
+            results[key] = target
+            continue
+        if frame is None:
+            frame = _extract_cover_frame(raw_video, plan, output_dir)
+        _finish_vertical_cover(
+            frame,
+            plan,
+            target,
+            episode_label=episode_label,
+            width=width,
+            height=height,
+            show_series_title=True,
+        )
+        results[key] = target
+    return results
 
 
 def make_longform_cover(
@@ -537,11 +702,21 @@ def render_longform_job(job_id: str) -> dict[str, str]:
         episode_label=episode_label,
         poster_path=poster_path,
     )
+    platform_covers = make_longform_platform_covers(
+        raw_video,
+        plan,
+        output_dir,
+        episode_label=episode_label,
+        poster_path=poster_path,
+    )
     (output_dir / "longform_render_meta.json").write_text(
         json.dumps(
             {
                 "video": "output/video_16x9.mp4",
                 "cover": "output/cover_16x9.jpg",
+                "platform_covers": {
+                    key: f"output/{path.name}" for key, path in platform_covers.items()
+                },
                 "duration": round(duration, 3),
                 "segments": len(plan.segments),
             },
@@ -550,4 +725,7 @@ def render_longform_job(job_id: str) -> dict[str, str]:
         ),
         encoding="utf-8",
     )
-    return {"video": str(video_path), "cover": str(cover_path)}
+    result = {"video": str(video_path), "cover": str(cover_path)}
+    for key, path in platform_covers.items():
+        result[f"platform_cover_{key}"] = str(path)
+    return result
