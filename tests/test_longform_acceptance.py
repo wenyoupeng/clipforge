@@ -256,6 +256,53 @@ def test_red_acceptance_stops_queued_publish_before_worker(
     assert get_job(job_id)["status"] == "WAIT_REVIEW"
 
 
+def test_green_original_only_recheck_prepares_translated_subtitles(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import json
+
+    from fastapi.testclient import TestClient
+
+    import clipforge.pipeline.longform as longform_module
+    import clipforge.web.app as web_app
+    from clipforge.pipeline.longform import dump_longform_plan
+    from clipforge.web.app import create_app
+
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    update_job_status(job_id, "WAIT_REVIEW")
+    job_dir = isolated_settings.jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    original_only_plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=0, end=120, mode="original"),
+            LongformSegment(id="LF02", start=120, end=300, mode="original"),
+        ],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", original_only_plan)
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nhello\n", encoding="utf-8"
+    )
+    (job_dir / "meta.json").write_text(json.dumps({"duration": 300}), encoding="utf-8")
+
+    def green_acceptance(*args: object, **kwargs: object) -> LongformAcceptance:
+        return acceptance_report(True)
+
+    def fake_translate(*args: object, **kwargs: object) -> dict[int, str]:
+        return {0: "你好"}
+
+    monkeypatch.setattr(web_app, "accept_longform_plan", green_acceptance)
+    monkeypatch.setattr(longform_module, "translate_original_cues", fake_translate)
+
+    with TestClient(create_app(autostart_worker=False)) as client:
+        response = client.post(f"/jobs/{job_id}/longform/acceptance", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert get_job(job_id)["status"] == "WAIT_REVIEW"
+    assert "你好" in (job_dir / "longform_translations.json").read_text(encoding="utf-8")
+
+
 def test_red_recheck_does_not_revert_finished_publication(
     isolated_settings: Settings, monkeypatch
 ) -> None:

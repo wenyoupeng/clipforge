@@ -77,7 +77,7 @@ from clipforge.pipeline.discover import (
     run_discovery_once,
     test_source_connectivity,
 )
-from clipforge.pipeline.longform import load_longform_plan
+from clipforge.pipeline.longform import ensure_longform_translations, load_longform_plan
 from clipforge.pipeline.longform_acceptance import (
     LongformAcceptance,
     accept_longform_plan,
@@ -737,6 +737,8 @@ def rerun_longform_acceptance_endpoint(request: Request, job_id: str) -> Redirec
     duration = float(json.loads(meta_path.read_text(encoding="utf-8")).get("duration") or 0)
     report = accept_longform_plan(job_id, plan, duration, entries)
     dump_longform_acceptance(job_dir / "longform_acceptance.json", report)
+    if report.green:
+        ensure_longform_translations(job_id, job_dir, entries, plan)
     status = str(job["status"])
     if report.green and status == "WAIT_REVIEW":
         missing_audio = any(
