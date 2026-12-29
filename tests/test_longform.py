@@ -516,3 +516,24 @@ def test_plan_prompt_includes_existing_character_aliases() -> None:
     prompt = _plan_prompt("测试剧", 3600, "", existing_aliases={"Timothy": "落魄老爸"})
 
     assert '"Timothy": "落魄老爸"' in prompt
+
+
+def test_snap_plan_to_subtitles_ignores_cold_open_story_jump() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(0.0, 3.0, "opening"), (30.0, 33.0, "hook"), (34.0, 38.0, "story")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=29.5, end=33.5, mode="original", kind="cold_open"),
+            LongformSegment(id="LF02", start=0.4, end=3.4, mode="original"),
+            LongformSegment(id="LF03", start=33.8, end=38.4, mode="original"),
+        ],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+
+    assert snapped.segments[0].start == 30.0
+    assert snapped.segments[1].start == 0.0
+    assert snapped.segments[1].end == 3.0

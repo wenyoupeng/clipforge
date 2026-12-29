@@ -294,6 +294,8 @@ def snap_plan_to_subtitles(
         snapped.append(segment.model_copy(update={"start": round(start, 3), "end": round(end, 3)}))
     previous_end = -1.0
     for segment in snapped:
+        if segment.kind == "cold_open":
+            continue
         if segment.start < previous_end - 0.01:
             return plan
         previous_end = segment.end
