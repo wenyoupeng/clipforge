@@ -23,6 +23,14 @@ def narration_text(index: int) -> str:
 
 
 def make_full_plan() -> LongformPlan:
+    cold_open = LongformSegment(
+        id="LF01",
+        start=3000,
+        end=3007,
+        mode="original",
+        kind="cold_open",
+        reason="不泄底的高张力瞬间",
+    )
     ranges: list[tuple[int, int, SegmentMode]] = [
         (0, 120, "narration"),
         (120, 500, "original"),
@@ -50,7 +58,12 @@ def make_full_plan() -> LongformPlan:
                 reason="测试",
             )
         )
-    return LongformPlan(series_title="测试剧", cover_title="测试", segments=segments)
+    return LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        character_aliases={"Timothy": "落魄老爸"},
+        segments=[cold_open, *segments],
+    )
 
 
 def test_structural_acceptance_rejects_half_episode_plan() -> None:
@@ -71,6 +84,19 @@ def test_structural_acceptance_allows_full_episode_coverage() -> None:
     issues = structural_acceptance(make_full_plan(), 3600)
 
     assert not [issue for issue in issues if issue.severity == "red"]
+
+
+def test_missing_cold_open_is_red() -> None:
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=3400, mode="original")],
+    )
+
+    report = accept_longform_plan("job", plan, 3600, [], use_llm=False)
+
+    assert not report.green
+    assert any(issue.check == "cold_open" and issue.severity == "red" for issue in report.issues)
 
 
 def test_compact_transcript_uses_hour_windows_for_full_episode() -> None:

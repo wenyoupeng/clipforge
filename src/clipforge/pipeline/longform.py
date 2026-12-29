@@ -9,12 +9,14 @@ from openai import OpenAIError
 from pydantic import BaseModel, Field, model_validator
 
 from clipforge.config import get_settings
+from clipforge.db import get_job
 from clipforge.llm_client import LLMBudgetExceeded, LLMClient
 from clipforge.pipeline.analyze import _extract_json, parse_srt_entries
 from clipforge.pipeline.common import media_duration
 from clipforge.pipeline.tts import synthesize_text
 
 SegmentMode = Literal["original", "narration"]
+SegmentKind = Literal["story", "cold_open"]
 
 
 class LongformSegment(BaseModel):
@@ -22,6 +24,7 @@ class LongformSegment(BaseModel):
     start: float = Field(ge=0)
     end: float
     mode: SegmentMode
+    kind: SegmentKind = "story"
     narration: str = ""
     reason: str = ""
     censor: bool = False
@@ -46,6 +49,7 @@ class LongformPlan(BaseModel):
     episode_title: str = ""
     cover_title: str
     target_minutes: int = Field(default=20, ge=3, le=60)
+    character_aliases: dict[str, str] = Field(default_factory=dict)
     segments: list[LongformSegment]
 
     @model_validator(mode="after")
@@ -54,11 +58,24 @@ class LongformPlan(BaseModel):
             raise ValueError("长解说编辑计划为空")
         if not any(segment.mode == "original" for segment in self.segments):
             raise ValueError("长解说编辑计划缺少原声片段")
+        story_segments = self.segments
+        if self.segments[0].kind == "cold_open":
+            cold_open = self.segments[0]
+            if cold_open.mode != "original":
+                raise ValueError("冷开场必须保留原声")
+            if cold_open.duration > 15:
+                raise ValueError("冷开场不能超过 15 秒")
+            story_segments = self.segments[1:]
+            if not story_segments:
+                raise ValueError("冷开场后缺少正片分段")
+        if any(segment.kind == "cold_open" for segment in story_segments):
+            raise ValueError("冷开场只能是第一个分段")
         previous_end = -1.0
         for index, segment in enumerate(self.segments, start=1):
-            if segment.start < previous_end - 0.01:
-                raise ValueError("长解说片段时间重叠或乱序")
-            previous_end = segment.end
+            if segment.kind != "cold_open":
+                if segment.start < previous_end - 0.01:
+                    raise ValueError("长解说片段时间重叠或乱序")
+                previous_end = segment.end
             expected_id = f"LF{index:02d}"
             if segment.id != expected_id:
                 segment.id = expected_id
@@ -154,43 +171,93 @@ def fallback_longform_plan(duration: float, series_title: str) -> LongformPlan:
     )
 
 
+def _series_alias_path(job_id: str) -> Path | None:
+    job = get_job(job_id) or {}
+    source_value = str(job.get("source_value") or "")
+    if not source_value:
+        return None
+    source_path = Path(source_value)
+    season_dir = source_path.parent
+    if not season_dir.name.upper().startswith("S"):
+        return None
+    series_dir = season_dir.parent
+    if not series_dir.name or series_dir.name == "series":
+        return None
+    return series_dir / "character_aliases.json"
+
+
+def load_series_character_aliases(job_id: str) -> dict[str, str]:
+    path = _series_alias_path(job_id)
+    if path is None or not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {
+        str(name).strip(): str(alias).strip()
+        for name, alias in payload.items()
+        if str(name).strip() and str(alias).strip()
+    }
+
+
+def save_series_character_aliases(job_id: str, aliases: dict[str, str]) -> None:
+    path = _series_alias_path(job_id)
+    if path is None or not aliases:
+        return
+    existing = load_series_character_aliases(job_id)
+    merged = {**aliases, **existing}
+    if merged == existing and path.exists():
+        return
+    path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def _plan_prompt(
     series_title: str,
     duration: float,
     transcript: str,
     error_feedback: str = "",
+    existing_aliases: dict[str, str] | None = None,
 ) -> str:
     feedback = f"上一次错误:{error_feedback}\n" if error_feedback else ""
+    alias_text = json.dumps(existing_aliases or {}, ensure_ascii=False)
     return f"""
-你是服务国内长视频观众的美剧精剪编导。请把一集海外剧剪成 16:9 横屏连续剧情解说\uff0c观众主要下饭观看\uff0c要求剧情连贯、节奏紧凑\uff0c但不能变成整部原片搬运。
+你是服务国内长视频观众的美剧精剪编导。请把一集海外剧剪成 16:9 横屏连续剧情解说\uff0c观众主要下饭观看\uff0c第一优先级是看懂剧情\uff0c同时要有专业影视解说号的抓人节奏\uff0c不能变成整部原片搬运。
 剧名:{series_title}
 原片时长:{duration:.1f} 秒
 英文字幕时间线:
 {transcript or '无字幕'}
 {feedback}
 编辑原则:
-- 成片目标 15-24 分钟;如果原片不足 30 分钟,目标为原片 35%-60%。
-- original 片段保留原片真实音频,只选重要对白、冲突、反转、情绪高潮和结局;原声时长占成片约 40%-60%。
-- narration 片段只在不重要的过渡情节使用中文解说,解说要短、具体、口语化,每段 35-90 字,负责交代人物关系和因果,不要复述每一句台词。
-- 片段必须按原片时间升序、不能重叠;可以跳过拖沓情节;开头必须建立本集冲突,结尾必须收束本集结果。
+- 成片目标 18-28 分钟;如果原片不足 30 分钟,目标为原片 40%-65%。宁可稍长,也不能压缩到观众看不懂因果。
+- 第一个分段必须是 kind="cold_open" 的 original 冷开场:从本集后段挑 4-10 秒最有张力的画面/台词,直接抓住观众;不得泄露最终真凶、死亡对象或最大谜底;它可复制后文片段。LF02 起才是正片 story 分段。
+- LF02 起的 story 片段必须按原片时间升序、不能重叠;可以跳过拖沓情节,但每跳过一段影响理解的因果必须用解说补齐;开头必须建立人物和本集冲突,结尾必须收束本集结果,并用一句话引出后续悬念。
+- original 片段保留原片真实音频,只选重要对白、冲突、反转、情绪高潮、核心金句、强音效动作戏和结局;原声时长占成片约 45%-65%。情绪爆发、毒舌金句、反转揭晓和动作音效必须优先原声,不要用解说盖住。
+- narration 片段只在过渡情节使用中文解说,解说要短、具体、口语化,每段 35-90 字,负责交代人物关系和因果,不要复述每一句台词;连续解说不能超过 2 段,关键反转前后要给原声留 2-3 秒呼吸感。
+- 人物不要反复念英文长名。为重要角色建立 2-4 字中文代称(职业、关系或外形特征,如“落魄老爸”“毒舌闺蜜”“酒店经理”),解说里首次可写“原名(代称)”,之后统一用代称。已有代称必须原样复用:{alias_text}
 - 血腥暴力、性行为、裸露和露骨黄色内容尽量直接跳过;如果对主线不可跳过,把 censor 设为 true,不要描写刺激性细节。仅出现枪声、武器、争吵、拥抱或亲吻时不得标记 censor。
 - 不要使用“震惊”“离谱”“家人们”等短视频套话,不要编造字幕里没有的人物动机和事实。
 只返回一个 JSON 对象,不要 Markdown:
 {{
   "episode_title":"本集一句话标题",
   "cover_title":"12 字内封面冲突标题",
-  "target_minutes":20,
+  "target_minutes":22,
+  "character_aliases":{{"英文或中文原名":"中文代称"}},
   "segments":[
+    {{"id":"LF01","start":1800,"end":1807,"mode":"original","kind":"cold_open","narration":"","reason":"本集最强悬念画面,不泄底","censor":false}},
     {{
-      "id":"LF01",
+      "id":"LF02",
       "start":0,
       "end":120,
       "mode":"narration",
+      "kind":"story",
       "narration":"中文解说词",
       "reason":"为什么保留/压缩这段",
       "censor":false
     }},
-    {{"id":"LF02","start":120,"end":260,"mode":"original","narration":"","reason":"关键对白","censor":false}}
+    {{"id":"LF03","start":120,"end":260,"mode":"original","kind":"story","narration":"","reason":"关键对白","censor":false}}
   ]
 }}
 """.strip()
@@ -241,6 +308,7 @@ def generate_plan_with_llm(
     duration: float,
     entries: list[tuple[float, float, str]],
     acceptance_feedback: str = "",
+    existing_aliases: dict[str, str] | None = None,
 ) -> LongformPlan:
     window_seconds = 60 if duration > 1800 else 30
     transcript = compact_transcript(entries, window_seconds=window_seconds, budget=30000)
@@ -352,6 +420,44 @@ def translate_original_cues(
     return translations
 
 
+def _generate_accepted_llm_plan(
+    job_id: str,
+    series_title: str,
+    duration: float,
+    entries: list[tuple[float, float, str]],
+    initial_feedback: str,
+    job_dir: Path,
+) -> tuple[LongformPlan, Any]:
+    from clipforge.pipeline.longform_acceptance import accept_longform_plan, acceptance_feedback
+    from clipforge.pipeline.longform_moderation import moderate_longform_plan
+
+    feedback = initial_feedback
+    report = None
+    plan = fallback_longform_plan(duration, series_title)
+    existing_aliases = load_series_character_aliases(job_id)
+    for attempt in range(2):
+        plan = generate_plan_with_llm(
+            job_id,
+            series_title,
+            duration,
+            entries,
+            acceptance_feedback=feedback,
+            existing_aliases=existing_aliases,
+        )
+        if plan.character_aliases:
+            save_series_character_aliases(job_id, plan.character_aliases)
+        if attempt:
+            shutil.rmtree(job_dir / "moderation_frames", ignore_errors=True)
+            (job_dir / "moderation_sheet.jpg").unlink(missing_ok=True)
+            (job_dir / "longform_moderation.json").unlink(missing_ok=True)
+        plan = moderate_longform_plan(job_id, plan)
+        report = accept_longform_plan(job_id, plan, duration, entries)
+        if report.green or attempt == 1:
+            break
+        feedback = acceptance_feedback(report)
+    return plan, report
+
+
 def longform_plan_job(job_id: str) -> LongformPlan:
     settings = get_settings()
     job_dir = settings.jobs_dir / job_id
@@ -376,12 +482,10 @@ def longform_plan_job(job_id: str) -> LongformPlan:
         plan = fallback_longform_plan(duration, series_title)
     else:
         from clipforge.pipeline.longform_acceptance import (
-            accept_longform_plan,
             acceptance_feedback,
             dump_longform_acceptance,
             load_longform_acceptance,
         )
-        from clipforge.pipeline.longform_moderation import moderate_longform_plan
 
         feedback = ""
         acceptance_path = job_dir / "longform_acceptance.json"
@@ -390,26 +494,9 @@ def longform_plan_job(job_id: str) -> LongformPlan:
                 feedback = acceptance_feedback(load_longform_acceptance(acceptance_path))
             except ValueError:
                 feedback = ""
-        plan = fallback_longform_plan(duration, series_title)
-        for attempt in range(2):
-            plan = generate_plan_with_llm(
-                job_id,
-                series_title,
-                duration,
-                entries,
-                acceptance_feedback=feedback,
-            )
-            if attempt:
-                shutil.rmtree(job_dir / "moderation_frames", ignore_errors=True)
-                (job_dir / "moderation_sheet.jpg").unlink(missing_ok=True)
-                (job_dir / "longform_moderation.json").unlink(missing_ok=True)
-            plan = moderate_longform_plan(job_id, plan)
-            report = accept_longform_plan(job_id, plan, duration, entries)
-            if report.green:
-                break
-            feedback = acceptance_feedback(report)
-            if attempt == 1:
-                break
+        plan, report = _generate_accepted_llm_plan(
+            job_id, series_title, duration, entries, feedback, job_dir
+        )
         if report is not None:
             dump_longform_acceptance(acceptance_path, report)
     dump_longform_plan(job_dir / "longform_plan.json", plan)

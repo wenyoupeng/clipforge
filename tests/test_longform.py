@@ -36,6 +36,27 @@ def test_fallback_longform_plan_is_ordered_and_has_original_audio() -> None:
     assert all(start < end for start, end in starts)
 
 
+def test_cold_open_may_duplicate_later_story_segment() -> None:
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=900, end=907, mode="original", kind="cold_open"),
+            LongformSegment(
+                id="LF02",
+                start=0,
+                end=30,
+                mode="narration",
+                narration="先交代人物关系和本集冲突。",
+            ),
+            LongformSegment(id="LF03", start=900, end=960, mode="original"),
+        ],
+    )
+
+    assert plan.segments[0].kind == "cold_open"
+    assert plan.segments[2].start == 900
+
+
 def test_original_cue_indexes_only_include_kept_ranges() -> None:
     entries = [
         (0.0, 2.0, "skip"),
@@ -459,3 +480,27 @@ def test_longform_segment_cache_invalidates_when_translations_change(
 
     assert render_calls == ["LF01", "LF01"]
     assert "你好" in (job_dir / "longform_segments" / "LF01.ass").read_text(encoding="utf-8")
+
+
+def test_series_character_aliases_are_saved_and_reused(isolated_settings: Settings) -> None:
+    from clipforge.db import create_job
+    from clipforge.pipeline.longform import (
+        load_series_character_aliases,
+        save_series_character_aliases,
+    )
+
+    episode = (
+        isolated_settings.series_download_dir / "white-lotus" / "S03" / "white-lotus.s03e03.mp4"
+    )
+    episode.parent.mkdir(parents=True)
+    episode.write_bytes(b"video")
+    job_id = create_job("upload", str(episode), "测试剧", pipeline_type="longform")
+
+    save_series_character_aliases(job_id, {"Timothy": "落魄老爸", "Rick": "神秘老头"})
+    save_series_character_aliases(job_id, {"Timothy": "破产富商", "Belinda": "黑人理疗师"})
+
+    assert load_series_character_aliases(job_id) == {
+        "Timothy": "落魄老爸",
+        "Rick": "神秘老头",
+        "Belinda": "黑人理疗师",
+    }

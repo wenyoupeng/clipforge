@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from clipforge.llm_client import LLMClient
 from clipforge.pipeline.analyze import _extract_json
-from clipforge.pipeline.longform import LongformPlan, compact_transcript
+from clipforge.pipeline.longform import LongformPlan, LongformSegment, compact_transcript
 
 
 class AcceptanceIssue(BaseModel):
@@ -43,10 +43,63 @@ def acceptance_feedback(report: LongformAcceptance, limit: int = 4) -> str:
     return "\n".join(lines)
 
 
+def _story_segments(plan: LongformPlan) -> list[LongformSegment]:
+    return [segment for segment in plan.segments if segment.kind != "cold_open"]
+
+
+def _cold_open_issues(plan: LongformPlan) -> list[AcceptanceIssue]:
+    first = plan.segments[0] if plan.segments else None
+    if first is None or first.kind != "cold_open":
+        return [
+            AcceptanceIssue(
+                severity="red",
+                check="cold_open",
+                segment_id=first.id if first else "",
+                message="缺少 3-8 秒原声冷开场,长视频开头无法先抓住观众",
+                suggestion="从本集后段挑选一个不泄底的高张力原声瞬间作为 LF01,再从头讲正片",
+            )
+        ]
+    issues: list[AcceptanceIssue] = []
+    if first.mode != "original":
+        issues.append(
+            AcceptanceIssue(
+                severity="red",
+                check="cold_open_original",
+                segment_id=first.id,
+                message="冷开场没有保留原声,冲击力和真实感不足",
+                suggestion="冷开场必须直接使用原片画面和音频",
+            )
+        )
+    if first.duration > 12:
+        issues.append(
+            AcceptanceIssue(
+                severity="yellow",
+                check="cold_open_length",
+                segment_id=first.id,
+                message="冷开场过长,会拖延进入正片",
+                suggestion="压到 4-10 秒,只保留最有张力的一瞬",
+            )
+        )
+    return issues
+
+
+def _alias_issues(plan: LongformPlan) -> list[AcceptanceIssue]:
+    if plan.character_aliases:
+        return []
+    return [
+        AcceptanceIssue(
+            severity="yellow",
+            check="character_aliases",
+            message="没有给重要人物建立中文代称,观众可能记不住英文长名",
+            suggestion="为主要角色使用稳定的职业、关系或外形代称,并在整季复用",
+        )
+    ]
+
+
 def _coverage_issues(plan: LongformPlan, duration: float) -> list[AcceptanceIssue]:
     zone_count = 5
     covered = set()
-    for segment in plan.segments:
+    for segment in _story_segments(plan):
         for zone in range(zone_count):
             zone_start = duration * zone / zone_count
             zone_end = duration * (zone + 1) / zone_count
@@ -143,8 +196,20 @@ def structural_acceptance(plan: LongformPlan, duration: float) -> list[Acceptanc
                 suggestion="重新生成完整编辑计划",
             )
         ]
-    first = plan.segments[0]
-    last = plan.segments[-1]
+    story_segments = _story_segments(plan)
+    if not story_segments:
+        return [
+            AcceptanceIssue(
+                severity="red",
+                check="segments",
+                message="冷开场后没有正片分段,无法形成连续故事",
+                suggestion="补充完整的正片 story 分段",
+            )
+        ]
+    issues.extend(_cold_open_issues(plan))
+    issues.extend(_alias_issues(plan))
+    first = story_segments[0]
+    last = story_segments[-1]
     if first.start > duration * 0.12:
         issues.append(
             AcceptanceIssue(
@@ -166,7 +231,7 @@ def structural_acceptance(plan: LongformPlan, duration: float) -> list[Acceptanc
             )
         )
     previous_end = first.end
-    for segment in plan.segments[1:]:
+    for segment in story_segments[1:]:
         gap = max(0.0, segment.start - previous_end)
         if gap >= duration * 0.2:
             issues.append(
@@ -206,7 +271,7 @@ def _acceptance_prompt(
     for segment in plan.segments:
         narration = segment.narration or "-"
         segment_lines.append(
-            f"{segment.id} [{segment.start:.0f}-{segment.end:.0f}] {segment.mode}: {narration} ({segment.reason})"
+            f"{segment.id} [{segment.start:.0f}-{segment.end:.0f}] {segment.kind}/{segment.mode}: {narration} ({segment.reason})"
         )
     structural_text = (
         "\n".join(
@@ -228,6 +293,10 @@ def _acceptance_prompt(
 - 跳过的人物关系、冲突起因或关键转折是否被解说明确补齐。
 - original/narration 排列是否能形成“铺垫→冲突→反转→结果”的连续因果链。
 - 是否存在只讲前半集、漏掉结尾、突然跳场景/跳人物、解说重复空泛的问题。
+- LF01 是否是不泄底的高张力原声冷开场;正片是否从 LF02 起重新按时间线讲清楚。
+- 人物是否使用稳定、好记的中文代称,而不是反复念英文长名。
+- 情绪爆发、核心金句、反转揭晓和动作音效是否保留原声;解说是否盖住这些关键瞬间。
+- 是否为了压缩时长删掉理解主线必需的因果;宁可稍长,也不能让观众看不懂。
 - 不要把正常删减拖沓情节误判为跳脱;只有影响理解时才报 red。
 评分 0-100;green 只有观众不按暂停也能理解本集主线时才为 true。
 只返回 JSON,不要 Markdown:
