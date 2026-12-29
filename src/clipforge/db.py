@@ -1037,7 +1037,11 @@ def mark_publish_record_manual(record_id: int) -> None:
 def mark_publish_record_series(record_id: int) -> None:
     with connect() as conn:
         conn.execute(
-            "UPDATE publish_records SET request_source = 'series', updated_at = ? WHERE id = ?",
+            """
+            UPDATE publish_records
+            SET request_source = 'series', updated_at = ?
+            WHERE id = ? AND request_source != 'series'
+            """,
             (local_now(), record_id),
         )
 

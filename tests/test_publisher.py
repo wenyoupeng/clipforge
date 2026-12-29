@@ -14,6 +14,7 @@ from clipforge.db import (
     list_agent_logs,
     list_publish_records,
     mark_publish_record_manual,
+    mark_publish_record_series,
     update_job_status,
     update_publish_record,
 )
@@ -277,6 +278,36 @@ def test_publish_window_quota_and_cooldown(isolated_settings) -> None:
     assert record["status"] == "PENDING"
     assert "发布上限" in str(record["error_message"])
     assert sleeps == []
+
+
+def test_series_schedule_due_record_still_respects_publish_cooldown(isolated_settings) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 1800
+    isolated_settings.publish_cooldown_max_sec = 1800
+    now = datetime.now().astimezone()
+    first = make_rendered_job()
+    coordinator = PublishCoordinator(
+        publisher=MockPublisher(), now_func=lambda: now, sleep_func=lambda _seconds: None
+    )
+    assert coordinator.publish_job(first) == "COMPLETED"
+
+    series_job = make_longform_rendered_job()
+    ensure_publish_records(series_job, ["douyin"], "direct")
+    record = get_publish_record_for_platform(series_job, "douyin")
+    assert record is not None
+    mark_publish_record_series(int(record["id"]))
+    update_publish_record(
+        int(record["id"]), scheduled_after=(now - timedelta(minutes=1)).isoformat()
+    )
+
+    assert coordinator.publish_job(series_job, only_platform="douyin") == "PUBLISHING"
+    updated = get_publish_record_for_platform(series_job, "douyin")
+    assert updated is not None
+    assert updated["status"] == "PENDING"
+    assert not (
+        get_settings().jobs_dir / series_job / "output" / "publish_mock" / "douyin.json"
+    ).exists()
 
 
 def test_adb_device_shell_sequences_cover_media_refresh_and_cleanup(monkeypatch) -> None:

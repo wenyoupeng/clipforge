@@ -237,11 +237,7 @@ class PublishCoordinator:
         scheduled = _parse_iso(str(scheduled_after))
         if scheduled is not None and scheduled > now:
             return True, False
-        latest = latest_publish_activity()
-        latest_at = _parse_iso(str(latest["updated_at"])) if latest is not None else None
-        record_updated = _parse_iso(str(record["updated_at"]))
-        served = latest_at is None or record_updated is None or latest_at < record_updated
-        return False, served
+        return False, False
 
     def _process_record(self, job_id: str, record: dict[str, Any]) -> None:
         platform = str(record["platform"])
