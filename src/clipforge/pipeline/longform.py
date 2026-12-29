@@ -4,6 +4,8 @@ import shutil
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
+from openai import OpenAIError
 from pydantic import BaseModel, Field, model_validator
 
 from clipforge.config import get_settings
@@ -323,7 +325,16 @@ def translate_original_cues(
                 json_response=True,
             )
             payload = _extract_json(response)
-        except (LLMBudgetExceeded, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        except (
+            LLMBudgetExceeded,
+            OpenAIError,
+            httpx.HTTPError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            json.JSONDecodeError,
+        ):
             break
         values = payload.get("translations", [])
         if not isinstance(values, list):

@@ -256,6 +256,46 @@ def test_red_acceptance_stops_queued_publish_before_worker(
     assert get_job(job_id)["status"] == "WAIT_REVIEW"
 
 
+def test_translation_gateway_failure_does_not_block_narration_recovery(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import json
+
+    import httpx
+    from fastapi.testclient import TestClient
+
+    import clipforge.web.app as web_app
+    from clipforge.llm_client import LLMClient
+    from clipforge.pipeline.longform import dump_longform_plan
+    from clipforge.web.app import create_app
+
+    isolated_settings.llm_provider = "openai_compat"
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    update_job_status(job_id, "WAIT_REVIEW")
+    job_dir = isolated_settings.jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    dump_longform_plan(job_dir / "longform_plan.json", make_full_plan())
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nhello\n", encoding="utf-8"
+    )
+    (job_dir / "meta.json").write_text(json.dumps({"duration": 3600}), encoding="utf-8")
+
+    def fail_chat(self: object, *args: object, **kwargs: object) -> str:
+        raise httpx.ConnectError("subtitle provider unavailable")
+
+    def green_acceptance(*args: object, **kwargs: object) -> LongformAcceptance:
+        return acceptance_report(True)
+
+    monkeypatch.setattr(LLMClient, "chat_text", fail_chat)
+    monkeypatch.setattr(web_app, "accept_longform_plan", green_acceptance)
+
+    with TestClient(create_app(autostart_worker=False)) as client:
+        response = client.post(f"/jobs/{job_id}/longform/acceptance", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert get_job(job_id)["status"] == "SCRIPT_READY"
+
+
 def test_green_original_only_recheck_prepares_translated_subtitles(
     isolated_settings: Settings, monkeypatch
 ) -> None:
