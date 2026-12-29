@@ -947,6 +947,11 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
     xhs_payload = publisher._payload(job_id, "direct", "xiaohongshu")
     assert xhs_payload.cover_path.name == "cover_3x4.jpg"
 
+    (get_settings().jobs_dir / job_id / "output" / "cover_3x4.jpg").unlink()
+    (get_settings().jobs_dir / job_id / "output" / "cover_16x9.jpg").write_bytes(b"cover169")
+    fallback_payload = publisher._payload(job_id, "direct", "xiaohongshu")
+    assert fallback_payload.cover_path.name == "cover_16x9.jpg"
+
 
 def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() -> None:
     job_id = make_longform_rendered_job()
