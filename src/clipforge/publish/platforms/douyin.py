@@ -136,11 +136,13 @@ def publish_douyin(
     def direct_submit_step(popup_agent: PopupRescueAgent) -> None:
         click_with_rescue(device, SELECTORS, "publish", popup_agent, progress_callback)
         time.sleep(1.2)
-        if not device.text_exists("内容由AI生成", timeout=1.5):
-            return
-        click_with_rescue(device, SELECTORS, "declare_ai", popup_agent, progress_callback)
-        time.sleep(0.5)
-        click_with_rescue(device, SELECTORS, "publish_confirm", popup_agent, progress_callback)
+        if device.text_exists("内容由AI生成", timeout=1.5):
+            click_with_rescue(device, SELECTORS, "declare_ai", popup_agent, progress_callback)
+            time.sleep(0.5)
+            click_with_rescue(device, SELECTORS, "publish_confirm", popup_agent, progress_callback)
+        time.sleep(2.0)
+        if device.text_exists("发作品", timeout=1.0):
+            raise RuntimeError("抖音发布按钮仍存在,未能确认作品已提交")
 
     steps: list[tuple[str, StepAction]] = [
         ("plus_tab", None),

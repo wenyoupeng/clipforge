@@ -975,3 +975,14 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
     assert clicked_texts.count("发作品") == 2
     assert "上传竖版封面" in progress
     assert "确认发布" in progress
+
+
+def test_douyin_direct_publish_fails_when_submit_button_remains() -> None:
+    import pytest
+
+    job_id = make_longform_rendered_job()
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+    device = FakeDevice(existing_texts={"发作品"})
+
+    with pytest.raises(RuntimeError, match="未能确认作品已提交"):
+        publish_douyin(payload, device)
