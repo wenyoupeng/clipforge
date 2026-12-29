@@ -250,6 +250,38 @@ def test_gateway_error_becomes_red_acceptance(monkeypatch) -> None:
     assert any(issue.check == "acceptance_unavailable" for issue in report.issues)
 
 
+def test_yellow_issues_do_not_flatten_llm_score(monkeypatch) -> None:
+    import json
+
+    from clipforge.llm_client import LLMClient
+
+    def fake_chat(self: object, *args: object, **kwargs: object) -> str:
+        return json.dumps(
+            {
+                "green": True,
+                "score": 88,
+                "summary": "主线连贯但有局部瑕疵",
+                "issues": [
+                    {
+                        "severity": "yellow",
+                        "check": "causality",
+                        "segment_id": "LF02",
+                        "message": "局部承接偏快",
+                        "suggestion": "补一句因果",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(LLMClient, "chat_text", fake_chat)
+
+    report = accept_longform_plan("job", make_full_plan(), 3600, [])
+
+    assert report.green
+    assert report.score == 88
+
+
 def test_green_recheck_resumes_missing_narration(isolated_settings: Settings) -> None:
     import json
 

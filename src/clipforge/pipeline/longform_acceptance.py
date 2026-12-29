@@ -399,8 +399,6 @@ def accept_longform_plan(
     score = llm_report.score if llm_report else 70
     if any(issue.severity == "red" for issue in issues):
         score = min(score, 55)
-    elif issues:
-        score = min(score, 79)
     green = not any(issue.severity == "red" for issue in issues) and score >= 70
     if llm_report is not None:
         green = green and llm_report.green
