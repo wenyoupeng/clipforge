@@ -357,7 +357,7 @@ def test_poster_cover_uses_series_poster_layout(tmp_path: Path) -> None:
         tmp_path / "missing.mp4",
         plan,
         target,
-        episode_label="S03E01",
+        episode_label="第三季第一集",
         poster_path=poster,
     )
 
@@ -383,7 +383,7 @@ def test_platform_covers_use_vertical_sizes(tmp_path: Path) -> None:
         tmp_path / "missing.mp4",
         plan,
         tmp_path,
-        episode_label="S03E01",
+        episode_label="第三季第一集",
         poster_path=poster,
     )
 

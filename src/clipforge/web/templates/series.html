@@ -82,7 +82,7 @@
         <tr>
           <td>
             <strong>{{ item.series_title or item.series_slug }}</strong><br>
-            <span class="muted mono">S{{ '%02d'|format(item.season) }}E{{ '%02d'|format(item.episode) }} · TMDB {{ item.tmdb_id }}</span>
+            <span class="muted">{{ item.episode_label }} · TMDB {{ item.tmdb_id }}</span>
           </td>
           <td>
             <span class="status-pill {{ item.status }}"><span class="status-dot"></span>{{ item.status_label }}</span><br>

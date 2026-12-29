@@ -52,6 +52,7 @@ from clipforge.db import (
     update_job_status,
     update_watch_source,
 )
+from clipforge.episodes import chinese_episode_label
 from clipforge.integrations import (
     FEISHU_WEBHOOK_KEY,
     feishu_config_status,
@@ -942,6 +943,7 @@ def _series_download_views() -> list[dict[str, Any]]:
     rows = list_series_downloads()
     for item in rows:
         item["status_label"] = series_status_label(item.get("status"))
+        item["episode_label"] = chinese_episode_label(int(item["season"]), int(item["episode"]))
         video = _series_file_view(str(item.get("file_path") or ""))
         item["file_url"] = video.get("url", "")
         item["size_label"] = video.get("size_label", "")
@@ -1020,7 +1022,7 @@ def import_series_download_endpoint(request: Request, download_id: str) -> Redir
         ):
             return _redirect(f"/jobs/{job['id']}")
     title = str(item.get("series_title") or item.get("series_slug") or "海外剧集")
-    episode_label = f"S{int(item['season']):02d}E{int(item['episode']):02d}"
+    episode_label = chinese_episode_label(int(item["season"]), int(item["episode"]))
     job_id = create_job(
         "upload",
         file_path,

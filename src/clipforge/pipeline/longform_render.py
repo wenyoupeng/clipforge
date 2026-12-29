@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from clipforge.config import Settings, get_settings
 from clipforge.db import find_series_download_by_file, require_job
+from clipforge.episodes import chinese_episode_label
 from clipforge.pipeline.analyze import parse_srt_entries
 from clipforge.pipeline.common import (
     ass_time,
@@ -351,7 +352,7 @@ def _make_poster_cover(
     draw.text((130, 108), badge, fill="#ffffff", font=label_font)
     draw.text(
         (112, 190),
-        episode_label or "S01E01",
+        episode_label or "第一季第一集",
         fill="#ffd94a",
         font=episode_font,
         stroke_width=5,
@@ -458,7 +459,7 @@ def _draw_vertical_cover_text(
     draw.text((left + 14, 63), badge, fill="#ffffff", font=label_font)
     draw.text(
         (left, text_top),
-        episode_label or "S01E01",
+        episode_label or "第一季第一集",
         fill="#ffd94a",
         font=episode_font,
         stroke_width=4,
@@ -620,7 +621,7 @@ def _series_cover_context(job_id: str, settings: Settings) -> tuple[Path | None,
     item = find_series_download_by_file(str(job.get("source_value") or ""))
     if item is None:
         return None, "连续剧精剪"
-    episode_label = f"S{int(item['season']):02d}E{int(item['episode']):02d}"
+    episode_label = chinese_episode_label(int(item["season"]), int(item["episode"]))
     try:
         poster = ensure_series_poster(
             int(item["tmdb_id"]),
