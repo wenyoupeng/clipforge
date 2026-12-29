@@ -148,6 +148,35 @@ def test_ab_samples_render_without_automatic_publish(
     assert list_publish_records(job_ids[0]) == []
 
 
+def test_longform_render_generates_editable_publish_copy(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    from clipforge import scheduler
+    from clipforge.pipeline.longform import LongformPlan, LongformSegment, dump_longform_plan
+
+    isolated_settings.publish_platforms = ""
+    monkeypatch.setattr(scheduler, "render_longform_job", lambda _job_id: {})
+    monkeypatch.setattr(scheduler, "notify_render_completed", lambda *_args: False)
+    job_id = create_job(
+        "upload",
+        "episode.mp4",
+        "白莲花度假村 S03E01",
+        pipeline_type="longform",
+    )
+    job_dir = isolated_settings.jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    plan = LongformPlan(
+        series_title="The White Lotus S03E01",
+        cover_title="枪声前的入住日",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+
+    scheduler._run_render_step(job_id, isolated_settings)
+
+    assert (job_dir / "storyboard.json").exists()
+
+
 def test_automation_pause_skips_scheduled_discovery(
     isolated_settings: Settings, monkeypatch
 ) -> None:
