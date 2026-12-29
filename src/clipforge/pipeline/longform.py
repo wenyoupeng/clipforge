@@ -162,12 +162,21 @@ def fallback_longform_plan(duration: float, series_title: str) -> LongformPlan:
                 reason="mock 原声兜底",
             )
         )
+    first_original = next(segment for segment in segments if segment.mode == "original")
+    cold_open = first_original.model_copy(
+        update={
+            "id": "LF00",
+            "kind": "cold_open",
+            "end": min(first_original.start + 8, first_original.end),
+            "reason": "mock 冷开场",
+        }
+    )
     target = max(3, min(24, round(duration * 0.35 / 60)))
     return LongformPlan(
         series_title=series_title or "海外剧集",
         cover_title="本集关系彻底失控",
         target_minutes=target,
-        segments=segments,
+        segments=[cold_open, *segments],
     )
 
 

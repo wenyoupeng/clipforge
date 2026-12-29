@@ -31,9 +31,13 @@ def test_fallback_longform_plan_is_ordered_and_has_original_audio() -> None:
     plan = fallback_longform_plan(1200, "测试剧")
 
     assert any(segment.mode == "original" for segment in plan.segments)
-    starts = [(segment.start, segment.end) for segment in plan.segments]
-    assert starts == sorted(starts)
-    assert all(start < end for start, end in starts)
+    assert plan.segments[0].kind == "cold_open"
+    assert plan.segments[0].duration <= 8
+    story_starts = [
+        (segment.start, segment.end) for segment in plan.segments if segment.kind == "story"
+    ]
+    assert story_starts == sorted(story_starts)
+    assert all(start < end for start, end in story_starts)
 
 
 def test_cold_open_may_duplicate_later_story_segment() -> None:
