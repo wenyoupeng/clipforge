@@ -91,6 +91,7 @@ class FakeDevice:
         self.failed_once: set[str] = set()
         self.clicks: list[dict[str, Any]] = []
         self.inputs: list[tuple[dict[str, Any], str]] = []
+        self.input_timeouts: list[float] = []
         self.packages: list[str] = []
         self.taps: list[tuple[float, float]] = []
         self.screenshots: list[Path] = []
@@ -130,6 +131,7 @@ class FakeDevice:
 
     def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
         self.inputs.append((selector, text))
+        self.input_timeouts.append(timeout)
 
     def press_back(self) -> None:
         self.taps.append((-1.0, -1.0))
@@ -541,6 +543,7 @@ def test_platform_flows_use_uiautomator_text_entry(monkeypatch) -> None:
     publish_kuaishou(direct_payload, kuaishou_device)
     assert kuaishou_device.packages == ["com.smile.gifmaker"]
     assert "快手测试文案" in kuaishou_device.inputs[0][1]
+    assert kuaishou_device.input_timeouts[0] == 180.0
     assert kuaishou_device.clicks[-1].get("resourceId") == "com.smile.gifmaker:id/publish_button"
 
     xhs_device = FakeDevice()

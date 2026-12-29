@@ -30,7 +30,7 @@ SELECTORS: dict[str, dict[str, Any]] = {
         "_fallback_requires": ("下一步", "多选"),
     },
     "album_next": {"resourceId": "com.smile.gifmaker:id/next_step", "_timeout": 4.0},
-    "edit_cover": {"text": "封面", "_timeout": 4.0},
+    "edit_cover": {"text": "封面", "_timeout": 45.0},
     "cover_import": {"resourceId": "com.smile.gifmaker:id/import_cover_root_rl", "_timeout": 4.0},
     "cover_notice": {
         "resourceId": "com.smile.gifmaker:id/positive",
@@ -45,7 +45,7 @@ SELECTORS: dict[str, dict[str, Any]] = {
     },
     "cover_confirm": {"resourceId": "com.smile.gifmaker:id/right_btn", "_timeout": 4.0},
     "editor_next": {"resourceId": "com.smile.gifmaker:id/next_step_button", "_timeout": 8.0},
-    "caption_input": {"resourceId": "com.smile.gifmaker:id/editor", "_timeout": 5.0},
+    "caption_input": {"resourceId": "com.smile.gifmaker:id/editor", "_timeout": 180.0},
     "save_draft": {"text": "存草稿", "_timeout": 4.0},
     "publish": {"resourceId": "com.smile.gifmaker:id/publish_button", "_timeout": 5.0},
 }

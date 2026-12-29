@@ -106,9 +106,10 @@ def input_with_rescue(
     progress_callback: ProgressCallback = None,
 ) -> None:
     selector = selectors[key]
+    timeout = float(selector.get("_timeout", 8.0))
     while True:
         try:
-            device.input_text(selector, text)
+            device.input_text(selector, text, timeout=timeout)
             return
         except ElementNotFoundError as exc:
             if progress_callback is not None:
