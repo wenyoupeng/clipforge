@@ -683,8 +683,13 @@ def render_longform_job(job_id: str) -> dict[str, str]:
         segment_path = segments_dir / f"{segment.id}.mp4"
         ass_path = segments_dir / f"{segment.id}.ass"
         expected = expected_segment_duration(segment)
-        if not segment_path.exists() or abs(media_duration(segment_path) - expected) > 1.5:
-            write_segment_subtitles(entries, translations, segment, ass_path)
+        previous_ass = ass_path.read_text(encoding="utf-8") if ass_path.exists() else None
+        write_segment_subtitles(entries, translations, segment, ass_path)
+        subtitles_changed = ass_path.read_text(encoding="utf-8") != previous_ass
+        needs_render = not segment_path.exists() or subtitles_changed
+        if not needs_render and abs(media_duration(segment_path) - expected) > 1.5:
+            needs_render = True
+        if needs_render:
             if segment.mode == "original":
                 render_original_segment(raw_video, segment, ass_path, segment_path)
             else:

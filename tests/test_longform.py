@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from clipforge.config import Settings
 from clipforge.pipeline.common import media_duration, run_command
 from clipforge.pipeline.longform import (
     LongformPlan,
@@ -391,3 +392,69 @@ def test_platform_covers_use_vertical_sizes(tmp_path: Path) -> None:
         assert cover.size == (1080, 1920)
     with Image.open(covers["xiaohongshu_3x4"]) as cover:
         assert cover.size == (1080, 1440)
+
+
+def test_longform_segment_cache_invalidates_when_translations_change(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import json
+
+    import clipforge.pipeline.longform_render as render_module
+    from clipforge.pipeline.longform_render import render_longform_job
+
+    job_id = "translation-cache-job"
+    job_dir = isolated_settings.jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "raw.mp4").write_bytes(b"video")
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nhello\n", encoding="utf-8"
+    )
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+    translations_path = job_dir / "longform_translations.json"
+    translations_path.write_text("{}", encoding="utf-8")
+
+    render_calls: list[str] = []
+
+    def fake_render_original(
+        raw_video: Path, segment: LongformSegment, subtitle_path: Path, target: Path
+    ) -> None:
+        render_calls.append(segment.id)
+        target.write_bytes(subtitle_path.read_bytes())
+
+    def fake_concat(segment_paths: list[Path], target: Path) -> None:
+        target.write_bytes(b"video")
+
+    def fake_cover(raw_video: Path, plan_arg: LongformPlan, target: Path, **kwargs: object) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"cover")
+
+    def fake_platform_covers(
+        raw_video: Path, plan_arg: LongformPlan, output_dir: Path, **kwargs: object
+    ) -> dict[str, Path]:
+        covers = {"portrait_9x16": output_dir / "cover_9x16.jpg"}
+        covers["portrait_9x16"].write_bytes(b"cover")
+        return covers
+
+    monkeypatch.setattr(render_module, "render_original_segment", fake_render_original)
+    monkeypatch.setattr(render_module, "_concat_segments", fake_concat)
+    monkeypatch.setattr(render_module, "media_duration", lambda path: 30.0)
+    monkeypatch.setattr(
+        render_module, "_series_cover_context", lambda job, settings: (None, "第一季第一集")
+    )
+    monkeypatch.setattr(render_module, "make_longform_cover", fake_cover)
+    monkeypatch.setattr(render_module, "make_longform_platform_covers", fake_platform_covers)
+
+    render_longform_job(job_id)
+    render_longform_job(job_id)
+    assert render_calls == ["LF01"]
+
+    translations_path.write_text(json.dumps({"0": "你好"}, ensure_ascii=False), encoding="utf-8")
+    render_longform_job(job_id)
+
+    assert render_calls == ["LF01", "LF01"]
+    assert "你好" in (job_dir / "longform_segments" / "LF01.ass").read_text(encoding="utf-8")
