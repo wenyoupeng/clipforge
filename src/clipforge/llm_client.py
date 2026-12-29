@@ -98,6 +98,7 @@ class LLMClient:
         last_error: Exception | None = None
         for index, model in enumerate(chain):
             try:
+                self._check_budget()
                 return self._chat_once(
                     messages,
                     stage=stage,
