@@ -53,7 +53,10 @@ def _tmdb_get(
     except httpx.TransportError:
         if not proxy:
             raise
-    return httpx.get(url, **kwargs, proxy=proxy)
+    try:
+        return httpx.get(url, **kwargs, proxy=proxy)
+    except ValueError as exc:
+        raise RuntimeError("TMDB_PROXY 配置无效,代理地址必须包含 http:// 或 https://") from exc
 
 
 def _parse_result(item: dict[str, Any]) -> SeriesSearchResult:

@@ -159,3 +159,20 @@ def test_tmdb_poster_falls_back_to_explicit_proxy(
 
     assert target.exists()
     assert proxies == [None, "http://squid:3128", None, "http://squid:3128"]
+
+
+def test_invalid_tmdb_proxy_is_runtime_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from clipforge.tmdb import _tmdb_get
+
+    def fake_get(url: str, **kwargs: object) -> object:
+        if kwargs.get("proxy"):
+            raise ValueError("Unknown scheme for proxy URL")
+        raise httpx.ConnectError("network unreachable")
+
+    monkeypatch.setattr("clipforge.tmdb.httpx.get", fake_get)
+
+    credentials = {"token": "token-value"}
+    with pytest.raises(RuntimeError, match="TMDB_PROXY 配置无效"):
+        _tmdb_get("https://api.themoviedb.org/3/tv/1", **credentials, proxy="bad-proxy")
