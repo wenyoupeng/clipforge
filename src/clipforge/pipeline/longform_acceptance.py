@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
+from openai import OpenAIError
 from pydantic import BaseModel, Field
 
 from clipforge.llm_client import LLMClient
@@ -300,7 +302,15 @@ def accept_longform_plan(
     if use_llm:
         try:
             llm_report = request_llm_acceptance(job_id, plan, duration, entries, structural_issues)
-        except (RuntimeError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        except (
+            OpenAIError,
+            httpx.HTTPError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
             llm_error = str(exc)
     issues = structural_issues + (llm_report.issues if llm_report else [])
     if llm_error:
