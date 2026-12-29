@@ -90,6 +90,7 @@ from clipforge.pipeline.validator import validate_storyboard_timing
 from clipforge.publish.device import ADBDevice
 from clipforge.scheduler import ClipForgeScheduler
 from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_storyboard
+from clipforge.series_import import import_series_download_job
 from clipforge.series_worker import SeriesDownloadWorker
 from clipforge.tmdb import search_tv_series
 
@@ -1031,20 +1032,9 @@ def import_series_download_endpoint(request: Request, download_id: str) -> Redir
     file_path = str(item.get("file_path") or "")
     if not file_path or not Path(file_path).exists():
         raise HTTPException(status_code=404, detail="剧集文件不存在")
-    for job in list_jobs(limit=1000):
-        if (
-            str(job.get("pipeline_type") or "short") == "longform"
-            and str(job.get("source_value") or "") == file_path
-        ):
-            return _redirect(f"/jobs/{job['id']}")
-    title = str(item.get("series_title") or item.get("series_slug") or "海外剧集")
-    episode_label = chinese_episode_label(int(item["season"]), int(item["episode"]))
-    job_id = create_job(
-        "upload",
-        file_path,
-        f"{title} {episode_label}",
-        pipeline_type="longform",
-    )
+    job_id = import_series_download_job(item)
+    if job_id is None:
+        raise HTTPException(status_code=404, detail="剧集文件不存在")
     _worker(request).submit(job_id)
     return _redirect(f"/jobs/{job_id}")
 
@@ -1276,7 +1266,7 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         init_db()
         worker = ClipForgeScheduler()
-        series_worker = SeriesDownloadWorker()
+        series_worker = SeriesDownloadWorker(on_job_created=worker.submit)
         app.state.worker = worker
         app.state.series_worker = series_worker
         if autostart_worker:

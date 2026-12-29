@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from clipforge.db import enqueue_series_download, require_series_download
+from clipforge.db import enqueue_series_download, get_job, require_series_download
 from clipforge.pipeline.series_download import EpisodeDownloadResult
 from clipforge.series_worker import SeriesDownloadWorker
 
@@ -48,3 +48,29 @@ def test_series_worker_marks_download_failed(monkeypatch: pytest.MonkeyPatch) ->
     row = require_series_download(download_id)
     assert row["status"] == "FAILED"
     assert "解析失败" in row["error_message"]
+
+
+def test_series_worker_auto_imports_completed_episode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    video = tmp_path / "episode.mp4"
+    video.write_bytes(b"video")
+    result = make_result()
+    object.__setattr__(result, "file_path", str(video))
+    download_id = enqueue_series_download(
+        111803, "white-lotus", 3, 1, series_title="The White Lotus"
+    )
+    monkeypatch.setattr(
+        "clipforge.series_worker.download_series_episode",
+        lambda *args, **kwargs: result,
+    )
+    submitted: list[str] = []
+    item: dict[str, Any] = require_series_download(download_id)
+
+    SeriesDownloadWorker(on_job_created=submitted.append)._process(item)
+
+    row = require_series_download(download_id)
+    assert row["progress_step"] == "已自动导入长解说精剪"
+    assert len(submitted) == 1
+    assert get_job(submitted[0])["pipeline_type"] == "longform"
+    assert get_job(submitted[0])["title"] == "The White Lotus 第三季第一集"

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     tmdb_proxy: str = ""
     tmdb_api_token: str = ""
     series_download_dir: Path = Path("data/series")
+    series_auto_import: bool = True
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
     max_video_seconds: float = 1500.0

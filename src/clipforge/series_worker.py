@@ -1,6 +1,8 @@
+import logging
 import threading
 import time
 import traceback
+from collections.abc import Callable
 
 from clipforge.config import get_settings
 from clipforge.db import (
@@ -9,10 +11,14 @@ from clipforge.db import (
     update_series_download,
 )
 from clipforge.pipeline.series_download import download_series_episode
+from clipforge.series_import import import_series_download_job
+
+logger = logging.getLogger(__name__)
 
 
 class SeriesDownloadWorker:
-    def __init__(self) -> None:
+    def __init__(self, on_job_created: Callable[[str], None] | None = None) -> None:
+        self._on_job_created = on_job_created
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -82,3 +88,17 @@ class SeriesDownloadWorker:
             source=result.source,
             error_message="",
         )
+        if settings.series_auto_import:
+            try:
+                completed_item = {
+                    **item,
+                    "file_path": result.file_path,
+                    "subtitle_path": result.subtitle_path or "",
+                }
+                job_id = import_series_download_job(completed_item)
+                if job_id and self._on_job_created is not None:
+                    self._on_job_created(job_id)
+                    update_series_download(download_id, progress_step="已自动导入长解说精剪")
+            except Exception:
+                logger.exception("series download auto-import failed: %s", download_id)
+                update_series_download(download_id, progress_step="下载完成\uff0c自动导入剪辑失败")

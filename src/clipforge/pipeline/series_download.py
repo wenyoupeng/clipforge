@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from curl_cffi import requests as curl_requests
 
 from clipforge.pipeline.common import _run_coro_in_thread, run_command, video_info
 
@@ -175,12 +176,12 @@ def sniff_vidrift_direct(embed: EmbedSource, *, proxy: str = "") -> EpisodeStrea
     request_kwargs: dict[str, Any] = {
         "headers": {"User-Agent": USER_AGENT},
         "timeout": 30,
-        "follow_redirects": True,
-        "trust_env": False,
+        "allow_redirects": True,
+        "impersonate": "chrome131",
     }
     if proxy:
         request_kwargs["proxy"] = proxy
-    response = httpx.get(embed.url, **request_kwargs)
+    response = curl_requests.get(embed.url, **request_kwargs)
     response.raise_for_status()
     meta = parse_embed_meta(response.text)
     video = next(
