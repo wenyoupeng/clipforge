@@ -456,8 +456,6 @@ def _generate_accepted_llm_plan(
             acceptance_feedback=feedback,
             existing_aliases=existing_aliases,
         )
-        if plan.character_aliases:
-            save_series_character_aliases(job_id, plan.character_aliases)
         if attempt:
             shutil.rmtree(job_dir / "moderation_frames", ignore_errors=True)
             (job_dir / "moderation_sheet.jpg").unlink(missing_ok=True)
@@ -467,6 +465,8 @@ def _generate_accepted_llm_plan(
         if report.green or attempt == 1:
             break
         feedback = acceptance_feedback(report)
+    if plan.character_aliases:
+        save_series_character_aliases(job_id, plan.character_aliases)
     return plan, report
 
 

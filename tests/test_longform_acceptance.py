@@ -448,6 +448,7 @@ def install_replan_mocks(
         return LongformPlan(
             series_title="测试剧",
             cover_title="测试",
+            character_aliases={"Timothy": f"代称{int(start)}"},
             segments=[LongformSegment(id="LF01", start=start, end=120, mode="original")],
         )
 
@@ -496,6 +497,28 @@ def test_second_planning_round_refreshes_moderation_frames(
 
     assert state["moderation_starts"] == [0.0, 80.0]
     assert state["translation_calls"] == 1
+
+
+def test_only_final_accepted_plan_saves_character_aliases(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import clipforge.pipeline.longform as longform_module
+
+    isolated_settings.llm_provider = "openai_compat"
+    isolated_settings.llm_api_key = "test-key"
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    write_planning_fixture(isolated_settings, job_id)
+    install_replan_mocks(monkeypatch, [acceptance_report(False), acceptance_report(True)])
+    saved: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        longform_module,
+        "save_series_character_aliases",
+        lambda _job_id, aliases: saved.append(aliases),
+    )
+
+    longform_module.longform_plan_job(job_id)
+
+    assert saved == [{"Timothy": "代称80"}]
 
 
 def test_red_final_plan_skips_translation_to_preserve_recovery_budget(
