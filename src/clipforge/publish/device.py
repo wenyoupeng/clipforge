@@ -311,6 +311,14 @@ class ADBDevice:
         self.adb(["shell", "input", "keyevent", "KEYCODE_BACK"], timeout=10)
         time.sleep(0.5)
 
+    def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+        device = self._u2()
+        element = device(**self._selector_kwargs(selector))
+        try:
+            return bool(element.wait(timeout=timeout))
+        except Exception:
+            return False
+
     def text_exists(self, text: str, timeout: float = 1.0) -> bool:
         device = self._u2()
         try:

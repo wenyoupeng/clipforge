@@ -134,6 +134,11 @@ class FakeDevice:
     def press_back(self) -> None:
         self.taps.append((-1.0, -1.0))
 
+    def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+        if selector.get("resourceId") == "com.smile.gifmaker:id/publish_button":
+            return "发布" in self.existing_texts
+        return True
+
     def text_exists(self, text: str, timeout: float = 1.0) -> bool:
         return text in self.existing_texts
 

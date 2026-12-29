@@ -120,11 +120,12 @@ def _set_custom_cover(
 
 
 def _dismiss_keyboard(device: UiDevice) -> None:
+    publish_selector = SELECTORS["publish"]
     for _ in range(3):
-        if device.text_exists("发布", timeout=0.5):
+        if device.element_exists(publish_selector, timeout=0.5):
             return
         device.press_back()
-    if not device.text_exists("发布", timeout=1.0):
+    if not device.element_exists(publish_selector, timeout=1.0):
         raise RuntimeError("快手键盘收起后发布按钮未恢复,已停止避免误触返回")
 
 
