@@ -564,6 +564,17 @@ def list_series_downloads(limit: int = 100) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def find_series_download_by_file(file_path: str) -> dict[str, Any] | None:
+    if not file_path:
+        return None
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM series_downloads WHERE file_path = ? ORDER BY updated_at DESC LIMIT 1",
+            (file_path,),
+        ).fetchone()
+    return row_to_dict(row)
+
+
 def require_series_download(download_id: str) -> dict[str, Any]:
     with connect() as conn:
         row = conn.execute("SELECT * FROM series_downloads WHERE id = ?", (download_id,)).fetchone()

@@ -70,3 +70,37 @@ def test_series_slug_discards_non_ascii_characters() -> None:
     )
 
     assert result.slug == "a-k-101"
+
+
+def test_ensure_series_poster_downloads_and_caches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from clipforge.tmdb import ensure_series_poster
+
+    calls: list[str] = []
+
+    class Response:
+        def __init__(self, payload: dict[str, object] | None = None, content: bytes = b"") -> None:
+            self.payload = payload or {}
+            self.content = content
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self.payload
+
+    def fake_get(url: str, **kwargs: object) -> Response:
+        calls.append(url)
+        if url.endswith("/tv/111803"):
+            return Response({"poster_path": "/poster.jpg"})
+        return Response(content=b"x" * 11_000)
+
+    monkeypatch.setattr("clipforge.tmdb.httpx.get", fake_get)
+
+    first = ensure_series_poster(111803, "token-value", tmp_path)
+    second = ensure_series_poster(111803, "token-value", tmp_path)
+
+    assert first == second == tmp_path / "111803.jpg"
+    assert first.stat().st_size == 11_000
+    assert len(calls) == 2

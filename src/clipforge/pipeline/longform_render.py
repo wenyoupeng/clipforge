@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+import httpx
+from PIL import Image, ImageDraw, ImageFilter
 
-from clipforge.config import get_settings
+from clipforge.config import Settings, get_settings
+from clipforge.db import find_series_download_by_file, require_job
 from clipforge.pipeline.analyze import parse_srt_entries
 from clipforge.pipeline.common import (
     ass_time,
@@ -13,6 +15,7 @@ from clipforge.pipeline.common import (
     run_command,
 )
 from clipforge.pipeline.longform import LongformPlan, LongformSegment, load_longform_plan
+from clipforge.tmdb import ensure_series_poster
 
 OUTPUT_WIDTH = 1920
 OUTPUT_HEIGHT = 1080
@@ -294,14 +297,91 @@ def _pixelate_cover_image(image: Image.Image) -> Image.Image:
     return small.resize(image.size, Image.Resampling.NEAREST)
 
 
-def make_longform_cover(
+def _fit_fill(image: Image.Image, width: int, height: int) -> Image.Image:
+    scale = max(width / image.width, height / image.height)
+    resized = image.resize((round(image.width * scale), round(image.height * scale)))
+    left = max(0, (resized.width - width) // 2)
+    top = max(0, (resized.height - height) // 2)
+    return resized.crop((left, top, left + width, top + height))
+
+
+def _fit_inside(image: Image.Image, width: int, height: int) -> Image.Image:
+    scale = min(width / image.width, height / image.height)
+    return image.resize((round(image.width * scale), round(image.height * scale)))
+
+
+def _make_poster_cover(
+    poster_path: Path,
+    plan: LongformPlan,
+    target: Path,
+    *,
+    episode_label: str,
+) -> bool:
+    try:
+        with Image.open(poster_path) as poster_image:
+            poster = poster_image.convert("RGB")
+    except OSError:
+        return False
+    background = _fit_fill(poster, OUTPUT_WIDTH, OUTPUT_HEIGHT).filter(ImageFilter.GaussianBlur(22))
+    canvas = background.convert("RGBA")
+    overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 172))
+    canvas = Image.alpha_composite(canvas, overlay)
+
+    draw = ImageDraw.Draw(canvas)
+    label_font = load_font(34)
+    episode_font = load_font(104)
+    title_font = load_font(76)
+    series_font = load_font(42)
+
+    card = _fit_inside(poster, 500, 750)
+    card_x = OUTPUT_WIDTH - card.width - 104
+    card_y = 132
+    draw.rounded_rectangle(
+        (card_x - 14, card_y - 14, card_x + card.width + 14, card_y + card.height + 14),
+        radius=18,
+        fill=(0, 0, 0, 145),
+        outline=(255, 255, 255, 80),
+        width=2,
+    )
+    canvas.paste(card, (card_x, card_y))
+
+    draw.rectangle((82, 94, 94, 1000), fill=(255, 210, 63, 255))
+    badge = "连续剧精剪"
+    draw.rounded_rectangle((112, 96, 112 + len(badge) * 36 + 34, 158), radius=8, fill="#d64b35")
+    draw.text((130, 108), badge, fill="#ffffff", font=label_font)
+    draw.text(
+        (112, 190),
+        episode_label or "S01E01",
+        fill="#ffd94a",
+        font=episode_font,
+        stroke_width=5,
+        stroke_fill="#000000",
+    )
+    y = 370
+    for line in _cover_text_lines(plan.cover_title, width=12):
+        draw.text(
+            (114, y), line, fill="#ffffff", font=title_font, stroke_width=4, stroke_fill="#000000"
+        )
+        y += 92
+    draw.text(
+        (114, 986),
+        plan.series_title,
+        fill="#ffd94a",
+        font=series_font,
+        stroke_width=2,
+        stroke_fill="#000000",
+    )
+    canvas.convert("RGB").save(target, quality=93)
+    return True
+
+
+def _make_frame_cover(
     raw_video: Path,
     plan: LongformPlan,
     target: Path,
     *,
-    episode_label: str = "",
+    episode_label: str,
 ) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
     cover_segment = _cover_source_segment(plan)
     at = cover_segment.start + cover_segment.duration / 2
     frame_path = target.parent / "longform_cover_source.jpg"
@@ -327,11 +407,7 @@ def make_longform_cover(
         source = source_image.convert("RGB")
     if cover_segment.censor:
         source = _pixelate_cover_image(source)
-    scale = max(OUTPUT_WIDTH / source.width, OUTPUT_HEIGHT / source.height)
-    resized = source.resize((round(source.width * scale), round(source.height * scale)))
-    left = max(0, (resized.width - OUTPUT_WIDTH) // 2)
-    top = max(0, (resized.height - OUTPUT_HEIGHT) // 2)
-    canvas = resized.crop((left, top, left + OUTPUT_WIDTH, top + OUTPUT_HEIGHT)).convert("RGBA")
+    canvas = _fit_fill(source, OUTPUT_WIDTH, OUTPUT_HEIGHT).convert("RGBA")
     overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     overlay_draw = ImageDraw.Draw(overlay)
     overlay_draw.rectangle((0, 710, OUTPUT_WIDTH, OUTPUT_HEIGHT), fill=(0, 0, 0, 165))
@@ -353,6 +429,42 @@ def make_longform_cover(
     draw.text((108, 1018), plan.series_title, fill="#ffd94a", font=series_font)
     canvas.save(target, quality=93)
     frame_path.unlink(missing_ok=True)
+
+
+def make_longform_cover(
+    raw_video: Path,
+    plan: LongformPlan,
+    target: Path,
+    *,
+    episode_label: str = "",
+    poster_path: Path | None = None,
+) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if poster_path is not None and _make_poster_cover(
+        poster_path, plan, target, episode_label=episode_label
+    ):
+        return
+    _make_frame_cover(raw_video, plan, target, episode_label=episode_label)
+
+
+def _series_cover_context(job_id: str, settings: Settings) -> tuple[Path | None, str]:
+    try:
+        job = require_job(job_id)
+    except KeyError:
+        return None, "连续剧精剪"
+    item = find_series_download_by_file(str(job.get("source_value") or ""))
+    if item is None:
+        return None, "连续剧精剪"
+    episode_label = f"S{int(item['season']):02d}E{int(item['episode']):02d}"
+    try:
+        poster = ensure_series_poster(
+            int(item["tmdb_id"]),
+            settings.tmdb_api_token,
+            settings.data_dir / "series-posters",
+        )
+    except (httpx.HTTPError, RuntimeError, OSError):
+        poster = None
+    return poster, episode_label
 
 
 def load_translations(job_dir: Path) -> dict[int, str]:
@@ -416,8 +528,13 @@ def render_longform_job(job_id: str) -> dict[str, str]:
     if abs(duration - expected_total) > max(4.0, expected_total * 0.08):
         raise RuntimeError(f"长解说成片时长异常:实际 {duration:.1f}s,预期 {expected_total:.1f}s")
     cover_path = output_dir / "cover_16x9.jpg"
+    poster_path, episode_label = _series_cover_context(job_id, settings)
     make_longform_cover(
-        raw_video, plan, cover_path, episode_label=plan.episode_title or "连续剧精剪"
+        raw_video,
+        plan,
+        cover_path,
+        episode_label=episode_label,
+        poster_path=poster_path,
     )
     (output_dir / "longform_render_meta.json").write_text(
         json.dumps(

@@ -742,9 +742,11 @@ def test_manual_single_platform_resume_does_not_create_unselected_platforms(
         int(record["id"]), scheduled_after=datetime(2000, 1, 1, tzinfo=UTC).isoformat()
     )
 
-    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
-        job_id
-    )
+    final = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: datetime(2026, 1, 1, 12, tzinfo=UTC),
+        sleep_func=lambda _s: None,
+    ).publish_job(job_id)
 
     assert final == "COMPLETED"
     assert [record["platform"] for record in list_publish_records(job_id)] == ["douyin"]

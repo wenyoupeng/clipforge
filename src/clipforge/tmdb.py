@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -71,3 +72,37 @@ def search_tv_series(query: str, token: str, *, limit: int = 8) -> list[SeriesSe
             if len(results) >= limit:
                 return results
     return results
+
+
+def ensure_series_poster(tmdb_id: int, token: str, cache_dir: Path) -> Path:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / f"{tmdb_id}.jpg"
+    if target.exists() and target.stat().st_size > 10_000:
+        return target
+    if not token:
+        raise RuntimeError("未配置 TMDB_API_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"}
+    detail = httpx.get(
+        f"{TMDB_API_URL}/tv/{tmdb_id}",
+        params={"language": "zh-CN"},
+        headers=headers,
+        timeout=20,
+        trust_env=False,
+    )
+    detail.raise_for_status()
+    poster_path = str(detail.json().get("poster_path") or "")
+    if not poster_path:
+        raise RuntimeError(f"TMDB {tmdb_id} 没有剧集海报")
+    image = httpx.get(
+        f"https://image.tmdb.org/t/p/w780{poster_path}",
+        headers=headers,
+        timeout=30,
+        follow_redirects=True,
+        trust_env=False,
+    )
+    image.raise_for_status()
+    target.write_bytes(image.content)
+    if target.stat().st_size <= 10_000:
+        target.unlink(missing_ok=True)
+        raise RuntimeError(f"TMDB {tmdb_id} 海报下载内容无效")
+    return target

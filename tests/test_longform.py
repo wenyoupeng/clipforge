@@ -301,3 +301,30 @@ def test_narration_overrun_pads_video_inside_approved_range(tmp_path: Path, monk
 
     filter_complex = commands[0][commands[0].index("-filter_complex") + 1]
     assert "tpad=stop_mode=clone:stop_duration=5.000" in filter_complex
+
+
+def test_poster_cover_uses_series_poster_layout(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from clipforge.pipeline.longform_render import make_longform_cover
+
+    poster = tmp_path / "poster.jpg"
+    Image.new("RGB", (780, 1170), "#254f7a").save(poster)
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="枪声前的入住日",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+    target = tmp_path / "cover.jpg"
+
+    make_longform_cover(
+        tmp_path / "missing.mp4",
+        plan,
+        target,
+        episode_label="S03E01",
+        poster_path=poster,
+    )
+
+    assert target.exists()
+    with Image.open(target) as cover:
+        assert cover.size == (1920, 1080)
