@@ -413,10 +413,43 @@ def longform_plan_job(job_id: str) -> LongformPlan:
     return plan
 
 
+def ensure_longform_translations(
+    job_id: str, job_dir: Path, entries: list[tuple[float, float, str]], plan: LongformPlan
+) -> None:
+    translations_path = job_dir / "longform_translations.json"
+    existing: dict[str, Any] = {}
+    if translations_path.exists():
+        try:
+            payload = json.loads(translations_path.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                existing = payload
+        except json.JSONDecodeError:
+            existing = {}
+    if existing:
+        return
+    translations = translate_original_cues(job_id, entries, plan)
+    if translations or not translations_path.exists():
+        translations_path.write_text(
+            json.dumps(
+                {str(key): value for key, value in translations.items()},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+
 def longform_tts_job(job_id: str) -> LongformPlan:
     job_dir = get_settings().jobs_dir / job_id
     plan_path = job_dir / "longform_plan.json"
     plan = load_longform_plan(plan_path)
+    subtitle_path = job_dir / "raw.en.srt"
+    entries = (
+        parse_srt_entries(subtitle_path.read_text(encoding="utf-8", errors="replace"))
+        if subtitle_path.exists()
+        else []
+    )
+    ensure_longform_translations(job_id, job_dir, entries, plan)
     updated: list[LongformSegment] = []
     narration_index = 0
     for segment in plan.segments:

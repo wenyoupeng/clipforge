@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from clipforge.config import Settings
 from clipforge.db import create_job, get_job, update_job_status
 from clipforge.pipeline.longform import (
@@ -5,6 +7,7 @@ from clipforge.pipeline.longform import (
     LongformSegment,
     SegmentMode,
     compact_transcript,
+    dump_longform_plan,
 )
 from clipforge.pipeline.longform_acceptance import (
     AcceptanceIssue,
@@ -364,3 +367,46 @@ def test_red_final_plan_skips_translation_to_preserve_recovery_budget(
     longform_module.longform_plan_job(job_id)
 
     assert state["translation_calls"] == 0
+
+
+def test_tts_regenerates_translations_after_red_plan_turns_green(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import clipforge.pipeline.longform as longform_module
+
+    job_dir = isolated_settings.jobs_dir / "translate-job"
+    job_dir.mkdir(parents=True)
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=0, end=30, mode="original"),
+            LongformSegment(
+                id="LF02",
+                start=30,
+                end=60,
+                mode="narration",
+                narration="这一段承接前后剧情并说明人物选择。",
+            ),
+        ],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nhello\n", encoding="utf-8"
+    )
+    (job_dir / "longform_translations.json").write_text("{}", encoding="utf-8")
+
+    def fake_translate(*args: object, **kwargs: object) -> dict[int, str]:
+        return {0: "你好"}
+
+    def fake_synthesize(text: str, target: Path, index: int) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"audio")
+
+    monkeypatch.setattr(longform_module, "translate_original_cues", fake_translate)
+    monkeypatch.setattr(longform_module, "synthesize_text", fake_synthesize)
+    monkeypatch.setattr(longform_module, "media_duration", lambda path: 2.0)
+
+    longform_module.longform_tts_job("translate-job")
+
+    assert "你好" in (job_dir / "longform_translations.json").read_text(encoding="utf-8")
