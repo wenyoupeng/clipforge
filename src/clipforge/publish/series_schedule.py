@@ -7,6 +7,7 @@ from clipforge.config import get_settings
 from clipforge.db import (
     SUCCESSFUL_PUBLISH_STATUSES,
     ensure_publish_records,
+    get_publish_record_for_platform,
     list_jobs,
     list_publish_records,
     mark_publish_record_series,
@@ -85,15 +86,11 @@ def schedule_completed_series_publish(now: datetime | None = None) -> list[dict[
             sequence = 0
             for job in jobs:
                 job_id = str(job["id"])
+                existing = get_publish_record_for_platform(job_id, platform)
+                if existing is not None and str(existing.get("request_source", "auto")) == "manual":
+                    continue
                 ensure_publish_records(job_id, [platform], "direct")
-                record = next(
-                    (
-                        item
-                        for item in list_publish_records(job_id)
-                        if str(item["platform"]) == platform
-                    ),
-                    None,
-                )
+                record = get_publish_record_for_platform(job_id, platform)
                 if record is None or str(record["status"]) in SUCCESSFUL_PUBLISH_STATUSES:
                     continue
                 mark_publish_record_series(int(record["id"]))

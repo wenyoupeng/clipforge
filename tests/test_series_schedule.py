@@ -6,6 +6,7 @@ from clipforge.db import (
     get_job,
     get_publish_record_for_platform,
     list_publish_records,
+    mark_publish_record_manual,
     update_job_status,
     update_publish_record,
 )
@@ -54,6 +55,24 @@ def test_series_grouping_uses_download_identity_not_display_title(isolated_setti
         update_job_status(job_id, "RENDERED")
 
     assert complete_longform_series(2) == []
+
+
+def test_series_schedule_does_not_convert_manual_draft(isolated_settings) -> None:
+    configure_series_schedule(isolated_settings, episodes=2)
+    first = make_episode(1)
+    make_episode(2)
+    ensure_publish_records(first, ["douyin"], "draft")
+    record = get_publish_record_for_platform(first, "douyin")
+    assert record is not None
+    mark_publish_record_manual(int(record["id"]))
+
+    schedule_completed_series_publish(datetime(2025, 1, 1, 22, 37, tzinfo=UTC))
+
+    updated = get_publish_record_for_platform(first, "douyin")
+    assert updated is not None
+    assert updated["mode"] == "draft"
+    assert updated["request_source"] == "manual"
+    assert updated["scheduled_after"] is None
 
 
 def test_series_schedule_staggers_platforms_and_skips_successes(isolated_settings) -> None:
