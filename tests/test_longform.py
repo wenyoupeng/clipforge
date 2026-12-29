@@ -197,6 +197,7 @@ def test_moderation_assessments_censor_or_skip_segments() -> None:
     plan = LongformPlan(
         series_title="测试剧",
         cover_title="测试",
+        character_aliases={"Timothy": "落魄老爸"},
         segments=[
             LongformSegment(id="LF01", start=0, end=30, mode="original", censor=True),
             LongformSegment(
@@ -223,6 +224,7 @@ def test_moderation_assessments_censor_or_skip_segments() -> None:
     assert [segment.mode for segment in moderated.segments] == ["original", "original"]
     assert moderated.segments[0].censor is False
     assert moderated.segments[1].censor is True
+    assert moderated.character_aliases == {"Timothy": "落魄老爸"}
 
 
 def test_snap_plan_to_subtitles_moves_boundaries_to_cue_edges() -> None:
