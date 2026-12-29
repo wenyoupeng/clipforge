@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Literal
 
@@ -359,6 +360,7 @@ def longform_plan_job(job_id: str) -> LongformPlan:
     )
     if not entries:
         raise FileNotFoundError("缺少英文字幕\uff0c无法保证长解说剧情连贯")
+    report = None
     if settings.llm_provider == "mock":
         plan = fallback_longform_plan(duration, series_title)
     else:
@@ -377,7 +379,6 @@ def longform_plan_job(job_id: str) -> LongformPlan:
                 feedback = acceptance_feedback(load_longform_acceptance(acceptance_path))
             except ValueError:
                 feedback = ""
-        report = None
         plan = fallback_longform_plan(duration, series_title)
         for attempt in range(2):
             plan = generate_plan_with_llm(
@@ -387,6 +388,10 @@ def longform_plan_job(job_id: str) -> LongformPlan:
                 entries,
                 acceptance_feedback=feedback,
             )
+            if attempt:
+                shutil.rmtree(job_dir / "moderation_frames", ignore_errors=True)
+                (job_dir / "moderation_sheet.jpg").unlink(missing_ok=True)
+                (job_dir / "longform_moderation.json").unlink(missing_ok=True)
             plan = moderate_longform_plan(job_id, plan)
             report = accept_longform_plan(job_id, plan, duration, entries)
             if report.green:
@@ -397,7 +402,8 @@ def longform_plan_job(job_id: str) -> LongformPlan:
         if report is not None:
             dump_longform_acceptance(acceptance_path, report)
     dump_longform_plan(job_dir / "longform_plan.json", plan)
-    translations = translate_original_cues(job_id, entries, plan)
+    acceptance_green = report is None or report.green
+    translations = translate_original_cues(job_id, entries, plan) if acceptance_green else {}
     (job_dir / "longform_translations.json").write_text(
         json.dumps(
             {str(key): value for key, value in translations.items()}, ensure_ascii=False, indent=2
