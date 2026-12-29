@@ -190,7 +190,7 @@ def _series_alias_path(job_id: str) -> Path | None:
     if not season_dir.name.upper().startswith("S"):
         return None
     series_dir = season_dir.parent
-    if not series_dir.name or series_dir.name == "series":
+    if not series_dir.name:
         return None
     return series_dir / "character_aliases.json"
 

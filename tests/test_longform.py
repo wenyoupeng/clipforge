@@ -558,3 +558,20 @@ def test_cold_open_snap_keeps_original_when_boundaries_make_it_too_long() -> Non
 
     assert snapped.segments[0].start == 31.0
     assert snapped.segments[0].end == 39.0
+
+
+def test_series_slug_named_series_can_store_aliases(isolated_settings: Settings) -> None:
+    from clipforge.db import create_job
+    from clipforge.pipeline.longform import (
+        load_series_character_aliases,
+        save_series_character_aliases,
+    )
+
+    episode = isolated_settings.series_download_dir / "series" / "S01" / "episode.mp4"
+    episode.parent.mkdir(parents=True)
+    episode.write_bytes(b"video")
+    job_id = create_job("upload", str(episode), "测试剧", pipeline_type="longform")
+
+    save_series_character_aliases(job_id, {"Timothy": "落魄老爸"})
+
+    assert load_series_character_aliases(job_id) == {"Timothy": "落魄老爸"}
