@@ -99,6 +99,16 @@ def test_missing_cold_open_is_red() -> None:
     assert any(issue.check == "cold_open" and issue.severity == "red" for issue in report.issues)
 
 
+def test_short_cold_open_is_rejected_by_plan_validation() -> None:
+    import pytest
+
+    cold_open = LongformSegment(id="LF01", start=3000, end=3002, mode="original", kind="cold_open")
+    story = LongformSegment(id="LF02", start=0, end=3400, mode="original")
+
+    with pytest.raises(ValueError, match="4-10"):
+        LongformPlan(series_title="测试剧", cover_title="测试", segments=[cold_open, story])
+
+
 def test_compact_transcript_uses_hour_windows_for_full_episode() -> None:
     entries = [(float(index * 5), float(index * 5 + 3), f"line {index}") for index in range(720)]
 

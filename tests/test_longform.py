@@ -523,14 +523,14 @@ def test_plan_prompt_includes_existing_character_aliases() -> None:
 def test_snap_plan_to_subtitles_ignores_cold_open_story_jump() -> None:
     from clipforge.pipeline.longform import snap_plan_to_subtitles
 
-    entries = [(0.0, 3.0, "opening"), (30.0, 33.0, "hook"), (34.0, 38.0, "story")]
+    entries = [(0.0, 3.0, "opening"), (30.0, 34.0, "hook"), (35.0, 38.0, "story")]
     plan = LongformPlan(
         series_title="测试剧",
         cover_title="测试",
         segments=[
             LongformSegment(id="LF01", start=29.5, end=33.5, mode="original", kind="cold_open"),
             LongformSegment(id="LF02", start=0.4, end=3.4, mode="original"),
-            LongformSegment(id="LF03", start=33.8, end=38.4, mode="original"),
+            LongformSegment(id="LF03", start=34.8, end=38.4, mode="original"),
         ],
     )
 
@@ -539,3 +539,22 @@ def test_snap_plan_to_subtitles_ignores_cold_open_story_jump() -> None:
     assert snapped.segments[0].start == 30.0
     assert snapped.segments[1].start == 0.0
     assert snapped.segments[1].end == 3.0
+
+
+def test_cold_open_snap_keeps_original_when_boundaries_make_it_too_long() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(30.0, 42.0, "long cue")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=31.0, end=39.0, mode="original", kind="cold_open"),
+            LongformSegment(id="LF02", start=0.0, end=30.0, mode="original"),
+        ],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+
+    assert snapped.segments[0].start == 31.0
+    assert snapped.segments[0].end == 39.0

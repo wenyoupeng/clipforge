@@ -63,8 +63,8 @@ class LongformPlan(BaseModel):
             cold_open = self.segments[0]
             if cold_open.mode != "original":
                 raise ValueError("冷开场必须保留原声")
-            if cold_open.duration > 15:
-                raise ValueError("冷开场不能超过 15 秒")
+            if not 4 <= cold_open.duration <= 10:
+                raise ValueError("冷开场必须为 4-10 秒")
             story_segments = self.segments[1:]
             if not story_segments:
                 raise ValueError("冷开场后缺少正片分段")
@@ -288,7 +288,7 @@ def snap_plan_to_subtitles(
     for segment in plan.segments:
         start = _nearest_boundary(starts, segment.start, tolerance=tolerance)
         end = _nearest_boundary(ends, segment.end, tolerance=tolerance)
-        if end <= start + 2:
+        if end <= start + 2 or (segment.kind == "cold_open" and not 4 <= end - start <= 10):
             start = segment.start
             end = segment.end
         snapped.append(segment.model_copy(update={"start": round(start, 3), "end": round(end, 3)}))

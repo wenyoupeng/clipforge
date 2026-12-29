@@ -70,13 +70,13 @@ def _cold_open_issues(plan: LongformPlan) -> list[AcceptanceIssue]:
                 suggestion="冷开场必须直接使用原片画面和音频",
             )
         )
-    if first.duration > 12:
+    if not 4 <= first.duration <= 10:
         issues.append(
             AcceptanceIssue(
-                severity="yellow",
+                severity="red",
                 check="cold_open_length",
                 segment_id=first.id,
-                message="冷开场过长,会拖延进入正片",
+                message="冷开场不在 4-10 秒范围内,要么抓不住观众,要么拖延进入正片",
                 suggestion="压到 4-10 秒,只保留最有张力的一瞬",
             )
         )
