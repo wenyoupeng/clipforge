@@ -258,7 +258,14 @@ class PublishCoordinator:
         if previous_job is None:
             return True
         previous_record = get_publish_record_for_platform(str(previous_job["id"]), platform)
-        return previous_record is None or str(previous_record["status"]) != "PUBLISHED"
+        if previous_record is None:
+            return True
+        if str(previous_record["status"]) == "PUBLISHED":
+            return False
+        return not (
+            str(previous_record["status"]) == "DRAFT_SAVED"
+            and str(previous_record.get("request_source", "auto")) == "manual"
+        )
 
     def _process_record(self, job_id: str, record: dict[str, Any]) -> None:
         platform = str(record["platform"])

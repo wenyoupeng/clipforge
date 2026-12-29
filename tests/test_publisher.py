@@ -354,6 +354,32 @@ def test_series_release_waits_for_previous_episode_success(isolated_settings) ->
     assert coordinator.publish_job(second, only_platform="douyin") == "COMPLETED"
 
 
+def test_manual_draft_previous_episode_does_not_deadlock_series(isolated_settings) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 0
+    isolated_settings.publish_cooldown_max_sec = 0
+    first = make_longform_rendered_job(episode=1)
+    second = make_longform_rendered_job(episode=2)
+    ensure_publish_records(first, ["douyin"], "draft")
+    first_record = get_publish_record_for_platform(first, "douyin")
+    assert first_record is not None
+    mark_publish_record_manual(int(first_record["id"]))
+    update_publish_record(int(first_record["id"]), status="DRAFT_SAVED")
+    ensure_publish_records(second, ["douyin"], "direct")
+    second_record = get_publish_record_for_platform(second, "douyin")
+    assert second_record is not None
+    mark_publish_record_series(int(second_record["id"]))
+
+    final = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: datetime.now().astimezone(),
+        sleep_func=lambda _seconds: None,
+    ).publish_job(second, only_platform="douyin")
+
+    assert final == "COMPLETED"
+
+
 def test_adb_device_shell_sequences_cover_media_refresh_and_cleanup(monkeypatch) -> None:
     device = ADBDevice("serial-1")
     calls: list[list[str]] = []
