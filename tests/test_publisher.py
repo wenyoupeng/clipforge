@@ -44,8 +44,13 @@ def make_rendered_job() -> str:
     return job_id
 
 
-def make_longform_rendered_job() -> str:
-    job_id = create_job("upload", "episode.mp4", "白莲花度假村 S03E01", pipeline_type="longform")
+def make_longform_rendered_job(episode: int = 1) -> str:
+    job_id = create_job(
+        "upload",
+        f"data/series/demo/S01/demo.s01e{episode:02d}.mp4",
+        f"白莲花度假村 第一季第{episode}集",
+        pipeline_type="longform",
+    )
     update_job_status(job_id, "RENDERED")
     job_dir = get_settings().jobs_dir / job_id
     output_dir = job_dir / "output"
@@ -308,6 +313,45 @@ def test_series_schedule_due_record_still_respects_publish_cooldown(isolated_set
     assert not (
         get_settings().jobs_dir / series_job / "output" / "publish_mock" / "douyin.json"
     ).exists()
+
+
+def test_series_release_waits_for_previous_episode_success(isolated_settings) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 0
+    isolated_settings.publish_cooldown_max_sec = 0
+    current = [datetime.now().astimezone()]
+    coordinator = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: current[0],
+        sleep_func=lambda _seconds: None,
+    )
+    second = make_longform_rendered_job(episode=2)
+    first = make_longform_rendered_job(episode=1)
+    for job_id in (first, second):
+        ensure_publish_records(job_id, ["douyin"], "direct")
+        record = get_publish_record_for_platform(job_id, "douyin")
+        assert record is not None
+        mark_publish_record_series(int(record["id"]))
+    second_record = get_publish_record_for_platform(second, "douyin")
+    assert second_record is not None
+    update_publish_record(
+        int(second_record["id"]),
+        scheduled_after=(current[0] - timedelta(minutes=1)).isoformat(),
+    )
+
+    assert coordinator.publish_job(second, only_platform="douyin") == "PUBLISHING"
+    blocked = get_publish_record_for_platform(second, "douyin")
+    assert blocked is not None
+    assert blocked["status"] == "PENDING"
+    assert blocked["progress_step"] == "等待上一集发布成功"
+    assert not (
+        get_settings().jobs_dir / second / "output" / "publish_mock" / "douyin.json"
+    ).exists()
+
+    assert coordinator.publish_job(first, only_platform="douyin") == "COMPLETED"
+    current[0] = current[0] + timedelta(hours=1, seconds=1)
+    assert coordinator.publish_job(second, only_platform="douyin") == "COMPLETED"
 
 
 def test_adb_device_shell_sequences_cover_media_refresh_and_cleanup(monkeypatch) -> None:

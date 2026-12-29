@@ -13,6 +13,7 @@ from clipforge.db import (
     ensure_publish_records,
     get_publish_record_for_platform,
     latest_publish_activity,
+    list_jobs,
     list_publish_records,
     require_job,
     reset_publish_record,
@@ -28,6 +29,7 @@ from clipforge.publish.platforms.common import PopupRiskAbort, ProgressCallback
 from clipforge.publish.platforms.douyin import publish_douyin
 from clipforge.publish.platforms.kuaishou import publish_kuaishou
 from clipforge.publish.platforms.xiaohongshu import publish_xiaohongshu
+from clipforge.publish.series_schedule import parse_longform_episode
 from clipforge.schemas import PublishResult, as_platform, load_storyboard
 
 logger = logging.getLogger(__name__)
@@ -239,6 +241,25 @@ class PublishCoordinator:
             return True, False
         return False, False
 
+    def _previous_series_episode_unpublished(self, job_id: str, platform: str) -> bool:
+        job = require_job(job_id)
+        parsed = parse_longform_episode(job)
+        if parsed is None:
+            return False
+        series_key, season, episode = parsed
+        if episode <= 1:
+            return False
+        previous_job: dict[str, Any] | None = None
+        for candidate in list_jobs(limit=1000):
+            candidate_parsed = parse_longform_episode(candidate)
+            if candidate_parsed == (series_key, season, episode - 1):
+                previous_job = candidate
+                break
+        if previous_job is None:
+            return True
+        previous_record = get_publish_record_for_platform(str(previous_job["id"]), platform)
+        return previous_record is None or str(previous_record["status"]) != "PUBLISHED"
+
     def _process_record(self, job_id: str, record: dict[str, Any]) -> None:
         platform = str(record["platform"])
         status = str(record["status"])
@@ -252,6 +273,15 @@ class PublishCoordinator:
         now = self.now_func()
         waiting, deferral_served = self._schedule_gate(record, now)
         if waiting:
+            return
+        if str(
+            record.get("request_source", "auto")
+        ) == "series" and self._previous_series_episode_unpublished(job_id, platform):
+            update_publish_record(
+                int(record["id"]),
+                scheduled_after=(now + timedelta(hours=1)).isoformat(),
+                progress_step="等待上一集发布成功",
+            )
             return
         if not self._window_allows(record, now):
             scheduled_iso = self._window_or_cooldown_iso(now)
