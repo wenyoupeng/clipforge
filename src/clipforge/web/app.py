@@ -736,6 +736,17 @@ def rerun_longform_acceptance_endpoint(request: Request, job_id: str) -> Redirec
     duration = float(json.loads(meta_path.read_text(encoding="utf-8")).get("duration") or 0)
     report = accept_longform_plan(job_id, plan, duration, entries)
     dump_longform_acceptance(job_dir / "longform_acceptance.json", report)
+    status = str(job["status"])
+    if report.green and status == "WAIT_REVIEW":
+        missing_audio = any(
+            segment.mode == "narration" and not (job_dir / "audio" / f"{segment.id}.mp3").exists()
+            for segment in plan.segments
+        )
+        if missing_audio:
+            update_job_status(job_id, "SCRIPT_READY", failed_step=None, error_message=None)
+            _worker(request).submit(job_id)
+    elif not report.green and status == "PUBLISHING":
+        update_job_status(job_id, "WAIT_REVIEW", failed_step=None, error_message=None)
     return _redirect(f"/jobs/{job_id}")
 
 

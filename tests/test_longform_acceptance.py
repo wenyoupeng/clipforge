@@ -192,3 +192,175 @@ def test_large_internal_time_hole_is_red() -> None:
 
     assert not report.green
     assert any(issue.check == "continuity_hole" for issue in report.issues)
+
+
+def test_gateway_error_becomes_red_acceptance(monkeypatch) -> None:
+    import httpx
+
+    from clipforge.llm_client import LLMClient
+
+    def fail_chat(self: object, *args: object, **kwargs: object) -> str:
+        raise httpx.ConnectError("gateway unavailable")
+
+    monkeypatch.setattr(LLMClient, "chat_text", fail_chat)
+    plan = make_full_plan()
+
+    report = accept_longform_plan("job", plan, 3600, [])
+
+    assert not report.green
+    assert any(issue.check == "acceptance_unavailable" for issue in report.issues)
+
+
+def test_green_recheck_resumes_missing_narration(isolated_settings: Settings) -> None:
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from clipforge.pipeline.longform import dump_longform_plan
+    from clipforge.web.app import create_app
+
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    update_job_status(job_id, "WAIT_REVIEW")
+    job_dir = isolated_settings.jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    dump_longform_plan(job_dir / "longform_plan.json", make_full_plan())
+    (job_dir / "raw.en.srt").write_text("", encoding="utf-8")
+    (job_dir / "meta.json").write_text(json.dumps({"duration": 3600}), encoding="utf-8")
+
+    with TestClient(create_app(autostart_worker=False)) as client:
+        response = client.post(f"/jobs/{job_id}/longform/acceptance", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert get_job(job_id)["status"] == "SCRIPT_READY"
+
+
+def test_red_acceptance_stops_queued_publish_before_worker(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    from clipforge import scheduler
+    from clipforge.publish.adb_publisher import PublishCoordinator
+
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    update_job_status(job_id, "PUBLISHING")
+    write_red_report(isolated_settings, job_id)
+
+    def publish_must_not_run(self: PublishCoordinator, *args: object, **kwargs: object) -> str:
+        raise AssertionError("publish should be blocked by red acceptance")
+
+    monkeypatch.setattr(PublishCoordinator, "publish_job", publish_must_not_run)
+
+    assert scheduler._process_job(job_id) is True
+    assert get_job(job_id)["status"] == "WAIT_REVIEW"
+
+
+def write_planning_fixture(settings: Settings, job_id: str) -> None:
+    import json
+
+    job_dir = settings.jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "meta.json").write_text(
+        json.dumps({"duration": 120, "title": "测试剧"}), encoding="utf-8"
+    )
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nhello\n", encoding="utf-8"
+    )
+
+
+def acceptance_report(green: bool) -> LongformAcceptance:
+    return LongformAcceptance(
+        green=green,
+        score=90 if green else 40,
+        summary="通过" if green else "剧情跳跃",
+        issues=[]
+        if green
+        else [
+            AcceptanceIssue(
+                severity="red",
+                check="continuity_hole",
+                segment_id="LF01",
+                message="中间跳跃",
+                suggestion="补桥",
+            )
+        ],
+    )
+
+
+def install_replan_mocks(
+    monkeypatch, reports: list[LongformAcceptance]
+) -> dict[str, list[float] | int]:
+    import clipforge.pipeline.longform as longform_module
+    import clipforge.pipeline.longform_acceptance as acceptance_module
+    import clipforge.pipeline.longform_moderation as moderation_module
+
+    starts = iter([0.0, 80.0])
+    state: dict[str, list[float] | int] = {"moderation_starts": [], "translation_calls": 0}
+
+    def fake_generate(*args: object, **kwargs: object) -> LongformPlan:
+        start = next(starts)
+        return LongformPlan(
+            series_title="测试剧",
+            cover_title="测试",
+            segments=[LongformSegment(id="LF01", start=start, end=120, mode="original")],
+        )
+
+    def fake_moderate(job_id: str, plan: LongformPlan) -> LongformPlan:
+        frame = (
+            longform_module.get_settings().jobs_dir
+            / job_id
+            / "moderation_frames"
+            / f"{plan.segments[0].id}.jpg"
+        )
+        if state["moderation_starts"]:
+            assert not frame.exists(), "second planning round must not reuse stale frames"
+        frame.parent.mkdir(parents=True, exist_ok=True)
+        frame.write_text(str(plan.segments[0].start), encoding="utf-8")
+        moderation_starts = state["moderation_starts"]
+        assert isinstance(moderation_starts, list)
+        moderation_starts.append(plan.segments[0].start)
+        return plan
+
+    def fake_accept(*args: object, **kwargs: object) -> LongformAcceptance:
+        return reports.pop(0)
+
+    def fake_translate(*args: object, **kwargs: object) -> dict[int, str]:
+        state["translation_calls"] = int(state["translation_calls"]) + 1
+        return {}
+
+    monkeypatch.setattr(longform_module, "generate_plan_with_llm", fake_generate)
+    monkeypatch.setattr(moderation_module, "moderate_longform_plan", fake_moderate)
+    monkeypatch.setattr(acceptance_module, "accept_longform_plan", fake_accept)
+    monkeypatch.setattr(longform_module, "translate_original_cues", fake_translate)
+    return state
+
+
+def test_second_planning_round_refreshes_moderation_frames(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import clipforge.pipeline.longform as longform_module
+
+    isolated_settings.llm_provider = "openai_compat"
+    isolated_settings.llm_api_key = "test-key"
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    write_planning_fixture(isolated_settings, job_id)
+    state = install_replan_mocks(monkeypatch, [acceptance_report(False), acceptance_report(True)])
+
+    longform_module.longform_plan_job(job_id)
+
+    assert state["moderation_starts"] == [0.0, 80.0]
+    assert state["translation_calls"] == 1
+
+
+def test_red_final_plan_skips_translation_to_preserve_recovery_budget(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import clipforge.pipeline.longform as longform_module
+
+    isolated_settings.llm_provider = "openai_compat"
+    isolated_settings.llm_api_key = "test-key"
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    write_planning_fixture(isolated_settings, job_id)
+    state = install_replan_mocks(monkeypatch, [acceptance_report(False), acceptance_report(False)])
+
+    longform_module.longform_plan_job(job_id)
+
+    assert state["translation_calls"] == 0

@@ -160,6 +160,11 @@ def _process_job(job_id: str, only_platform: str | None = None) -> bool:
             if _run_render_step(job_id, settings):
                 return True
         elif status == "PUBLISHING":
+            if is_longform_job(job):
+                acceptance_path = settings.jobs_dir / job_id / "longform_acceptance.json"
+                if acceptance_path.exists() and not load_longform_acceptance(acceptance_path).green:
+                    update_job_status(job_id, "WAIT_REVIEW")
+                    return True
             result = PublishCoordinator().publish_job(job_id, only_platform=only_platform)
             if result == "PUBLISHING":
                 return True
