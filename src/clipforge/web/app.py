@@ -28,6 +28,7 @@ from clipforge.db import (
     delete_watch_source,
     enqueue_series_download,
     ensure_publish_records,
+    get_job,
     get_publish_record_for_platform,
     get_watch_source,
     init_db,
@@ -745,8 +746,10 @@ def rerun_longform_acceptance_endpoint(request: Request, job_id: str) -> Redirec
         if missing_audio:
             update_job_status(job_id, "SCRIPT_READY", failed_step=None, error_message=None)
             _worker(request).submit(job_id)
-    elif not report.green and status == "PUBLISHING":
-        update_job_status(job_id, "WAIT_REVIEW", failed_step=None, error_message=None)
+    elif not report.green:
+        latest_job = get_job(job_id)
+        if latest_job is not None and str(latest_job.get("status")) == "PUBLISHING":
+            update_job_status(job_id, "WAIT_REVIEW", failed_step=None, error_message=None)
     return _redirect(f"/jobs/{job_id}")
 
 
