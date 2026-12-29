@@ -75,8 +75,13 @@ def payload_for(job_id: str, mode: str = "draft") -> PublishPayload:
 class FakeDevice:
     serial = "fake-serial"
 
-    def __init__(self, fail_click_texts: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        fail_click_texts: set[str] | None = None,
+        existing_texts: set[str] | None = None,
+    ) -> None:
         self.fail_click_texts = fail_click_texts or set()
+        self.existing_texts = existing_texts or set()
         self.failed_once: set[str] = set()
         self.clicks: list[dict[str, Any]] = []
         self.inputs: list[tuple[dict[str, Any], str]] = []
@@ -119,7 +124,7 @@ class FakeDevice:
         self.inputs.append((selector, text))
 
     def text_exists(self, text: str, timeout: float = 1.0) -> bool:
-        return False
+        return text in self.existing_texts
 
     def tap_normalized(self, x: float, y: float) -> None:
         self.taps.append((x, y))
@@ -946,7 +951,7 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
 def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() -> None:
     job_id = make_longform_rendered_job()
     payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
-    device = FakeDevice()
+    device = FakeDevice(existing_texts={"内容由AI生成"})
     progress: list[str] = []
 
     publish_douyin(payload, device, progress_callback=progress.append)

@@ -41,7 +41,7 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "cover_save": {"text": "保存", "_timeout": 5.0},
     "input_done": {"text": "完成", "_timeout": 2.0, "_optional": True},
     "declare_ai": {"text": "内容由AI生成", "_timeout": 1.5, "_optional": True},
-    "publish_confirm": {"text": "发作品", "_timeout": 2.0, "_optional": True, "_delay_before": 0.5},
+    "publish_confirm": {"text": "发作品", "_timeout": 2.0, "_delay_before": 0.5},
     "save_draft": {
         "text": "存草稿",
         "_restart_package": PACKAGE,
@@ -133,6 +133,15 @@ def publish_douyin(
     def remove_template_step(_popup_agent: PopupRescueAgent) -> None:
         _remove_template_tag(payload, device)
 
+    def direct_submit_step(popup_agent: PopupRescueAgent) -> None:
+        click_with_rescue(device, SELECTORS, "publish", popup_agent, progress_callback)
+        time.sleep(1.2)
+        if not device.text_exists("内容由AI生成", timeout=1.5):
+            return
+        click_with_rescue(device, SELECTORS, "declare_ai", popup_agent, progress_callback)
+        time.sleep(0.5)
+        click_with_rescue(device, SELECTORS, "publish_confirm", popup_agent, progress_callback)
+
     steps: list[tuple[str, StepAction]] = [
         ("plus_tab", None),
         ("album", None),
@@ -152,9 +161,10 @@ def publish_douyin(
         )
     else:
         steps.append(("caption_input", caption))
-    steps.append((final_key, None))
     if final_key == "publish":
-        steps.extend([("declare_ai", None), ("publish_confirm", None)])
+        steps.append((final_key, direct_submit_step))
+    else:
+        steps.append((final_key, None))
     publish_with_flow(
         payload,
         "douyin",
