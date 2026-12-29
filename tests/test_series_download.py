@@ -328,18 +328,30 @@ def test_vidrift_direct_uses_browser_tls_impersonation(monkeypatch: pytest.Monke
         def raise_for_status(self) -> None:
             return None
 
-    def fake_get(url: str, **kwargs: object) -> FakeResponse:
-        calls.append({"url": url, **kwargs})
-        return FakeResponse()
+    session_kwargs: list[dict[str, object]] = []
 
-    monkeypatch.setattr("clipforge.pipeline.series_download.curl_requests.get", fake_get)
+    class FakeSession:
+        def __init__(self, **kwargs: object) -> None:
+            session_kwargs.append(kwargs)
+
+        def __enter__(self) -> "FakeSession":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def get(self, url: str, **kwargs: object) -> FakeResponse:
+            calls.append({"url": url, **kwargs})
+            return FakeResponse()
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.curl_requests.Session", FakeSession)
 
     streams = sniff_vidrift_direct(
         EmbedSource(source="vidrift", url="https://embed.example/tv/1/1/1"), proxy="http://proxy"
     )
 
     assert streams.video_m3u8 == "https://cdn.example/index.m3u8"
-    assert calls[0]["impersonate"] == "chrome131"
+    assert session_kwargs[0]["impersonate"] == "chrome131"
+    assert session_kwargs[0]["trust_env"] is False
     assert calls[0]["proxy"] == "http://proxy"
     assert calls[0]["allow_redirects"] is True
-    assert calls[0]["trust_env"] is False

@@ -177,12 +177,11 @@ def sniff_vidrift_direct(embed: EmbedSource, *, proxy: str = "") -> EpisodeStrea
         "headers": {"User-Agent": USER_AGENT},
         "timeout": 30,
         "allow_redirects": True,
-        "impersonate": "chrome131",
-        "trust_env": False,
     }
     if proxy:
         request_kwargs["proxy"] = proxy
-    response = curl_requests.get(embed.url, **request_kwargs)
+    with curl_requests.Session(impersonate="chrome131", trust_env=False) as session:
+        response = session.get(embed.url, **request_kwargs)
     response.raise_for_status()
     meta = parse_embed_meta(response.text)
     video = next(
