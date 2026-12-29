@@ -223,6 +223,27 @@ def test_existing_direct_record_mode_is_preserved_for_platform_scan(isolated_set
     assert record["status"] == "PUBLISHED"
 
 
+def test_series_only_platforms_do_not_apply_to_short_jobs(isolated_settings) -> None:
+    isolated_settings.publish_platforms = ""
+    isolated_settings.series_hourly_publish_episode_count = 2
+    isolated_settings.series_hourly_publish_platforms = "douyin,kuaishou"
+    short_job = make_rendered_job()
+    longform_job = make_longform_rendered_job()
+    coordinator = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: datetime(2025, 1, 1, 10, 0, tzinfo=UTC),
+    )
+
+    assert coordinator.publish_job(short_job) == "RENDERED"
+    assert list_publish_records(short_job) == []
+
+    coordinator.publish_job(longform_job)
+    assert {str(record["platform"]) for record in list_publish_records(longform_job)} == {
+        "douyin",
+        "kuaishou",
+    }
+
+
 def test_publish_window_quota_and_cooldown(isolated_settings) -> None:
     isolated_settings.publish_mode = "direct"
     isolated_settings.publish_window_start = "09:00"

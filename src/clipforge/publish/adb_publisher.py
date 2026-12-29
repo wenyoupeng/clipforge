@@ -163,9 +163,13 @@ class PublishCoordinator:
         self.now_func = now_func or (lambda: datetime.now().astimezone())
         self.sleep_func = sleep_func
 
-    def _automatic_platforms(self) -> list[str]:
+    def _automatic_platforms(self, job_id: str) -> list[str]:
         platforms = list(self.settings.enabled_publish_platforms)
-        if self.settings.series_hourly_publish_episode_count > 0:
+        job = require_job(job_id)
+        if (
+            self.settings.series_hourly_publish_episode_count > 0
+            and str(job.get("pipeline_type") or "short") == "longform"
+        ):
             for platform in self.settings.enabled_series_hourly_publish_platforms:
                 if platform not in platforms:
                     platforms.append(platform)
@@ -315,7 +319,7 @@ class PublishCoordinator:
             notify_failure(job_id, f"publish_{platform}", result.message)
 
     def publish_job(self, job_id: str, only_platform: str | None = None) -> str:
-        platforms = self._automatic_platforms()
+        platforms = self._automatic_platforms(job_id)
         existing_records = list_publish_records(job_id)
         if only_platform is not None:
             platforms = [only_platform]
@@ -343,7 +347,7 @@ class PublishCoordinator:
         return self._finalize_if_complete(job_id)
 
     def _active_records(self, job_id: str) -> list[dict[str, Any]]:
-        automatic = set(self._automatic_platforms())
+        automatic = set(self._automatic_platforms(job_id))
         return [
             record
             for record in list_publish_records(job_id)
