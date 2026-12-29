@@ -328,6 +328,7 @@ def generate_plan_with_llm(
                             "\n".join(
                                 item for item in (error_feedback, acceptance_feedback) if item
                             ),
+                            existing_aliases=existing_aliases,
                         ),
                     }
                 ],

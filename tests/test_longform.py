@@ -504,3 +504,11 @@ def test_series_character_aliases_are_saved_and_reused(isolated_settings: Settin
         "Rick": "神秘老头",
         "Belinda": "黑人理疗师",
     }
+
+
+def test_plan_prompt_includes_existing_character_aliases() -> None:
+    from clipforge.pipeline.longform import _plan_prompt
+
+    prompt = _plan_prompt("测试剧", 3600, "", existing_aliases={"Timothy": "落魄老爸"})
+
+    assert '"Timothy": "落魄老爸"' in prompt
