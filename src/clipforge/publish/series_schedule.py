@@ -1,5 +1,6 @@
 import re
 from datetime import datetime, timedelta
+from pathlib import PurePosixPath
 from typing import Any
 
 from clipforge.config import get_settings
@@ -22,11 +23,23 @@ EPISODE_SOURCE_RE = re.compile(r"s(\d{1,2})e(\d{1,3})", re.IGNORECASE)
 def parse_longform_episode(job: dict[str, Any]) -> tuple[str, int, int] | None:
     if str(job.get("pipeline_type") or "short") != "longform":
         return None
-    match = EPISODE_SOURCE_RE.search(str(job.get("source_value") or ""))
+    source_value = str(job.get("source_value") or "")
+    match = EPISODE_SOURCE_RE.search(source_value)
     if match is None:
         return None
-    series_key = strip_episode_suffix(str(job.get("title") or "海外剧集")).lower()
-    return series_key, int(match.group(1)), int(match.group(2))
+    source_path = PurePosixPath(source_value)
+    parts = list(source_path.parts)
+    series_key = ""
+    for index, part in enumerate(parts):
+        if part.lower() == "series" and index + 1 < len(parts):
+            series_key = parts[index + 1]
+    if not series_key:
+        stem_match = EPISODE_SOURCE_RE.search(source_path.stem)
+        if stem_match is not None:
+            series_key = source_path.stem[: stem_match.start()].rstrip("._- ")
+    if not series_key:
+        series_key = strip_episode_suffix(str(job.get("title") or "海外剧集"))
+    return series_key.lower(), int(match.group(1)), int(match.group(2))
 
 
 def complete_longform_series(expected_episodes: int) -> list[list[dict[str, Any]]]:

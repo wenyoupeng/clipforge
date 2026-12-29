@@ -10,7 +10,10 @@ from clipforge.db import (
     update_publish_record,
 )
 from clipforge.episodes import chinese_episode_label
-from clipforge.publish.series_schedule import schedule_completed_series_publish
+from clipforge.publish.series_schedule import (
+    complete_longform_series,
+    schedule_completed_series_publish,
+)
 
 
 def make_episode(episode: int, status: str = "RENDERED") -> str:
@@ -38,6 +41,19 @@ def test_series_schedule_waits_until_every_episode_is_rendered(isolated_settings
 
     assert schedule_completed_series_publish() == []
     assert list_publish_records() == []
+
+
+def test_series_grouping_uses_download_identity_not_display_title(isolated_settings) -> None:
+    for slug, episode in (("show-us", 1), ("show-uk", 2)):
+        job_id = create_job(
+            "upload",
+            f"data/series/{slug}/S01/{slug}.s01e{episode:02d}.mp4",
+            "Same Display Title",
+            pipeline_type="longform",
+        )
+        update_job_status(job_id, "RENDERED")
+
+    assert complete_longform_series(2) == []
 
 
 def test_series_schedule_staggers_platforms_and_skips_successes(isolated_settings) -> None:
