@@ -772,13 +772,16 @@ def _series_download_views() -> list[dict[str, Any]]:
 
 
 def series_page(request: Request) -> HTMLResponse:
+    settings = get_settings()
     downloads = _series_download_views()
     query = request.query_params.get("q", "").strip()
     search_results = []
     search_error = ""
     if query:
         try:
-            search_results = search_tv_series(query, get_settings().tmdb_api_token)
+            search_results = search_tv_series(
+                query, settings.tmdb_api_token, proxy=settings.tmdb_proxy
+            )
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             search_error = f"剧集搜索失败:{exc}"
     return _templates(request).TemplateResponse(

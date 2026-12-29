@@ -960,7 +960,7 @@ def test_series_search_page_uses_tmdb_results(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(
         "clipforge.web.app.search_tv_series",
-        lambda query, token: [
+        lambda query, token, proxy="": [
             SeriesSearchResult(
                 tmdb_id=111803,
                 name="白莲花度假村",

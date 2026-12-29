@@ -167,11 +167,12 @@ PUBLISH_PLATFORMS=
 
 ```env
 TMDB_API_TOKEN=<TMDB API 读取令牌>
+TMDB_PROXY=http://squid:3128
 STREAM_INGEST_PROXY=http://squid:3128
 SERIES_DOWNLOAD_DIR=./data/series
 ```
 
-剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`。
+剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`；若 TMDB 元数据/海报直连失败，可设置 `TMDB_PROXY=http://squid:3128`，系统会先直连、失败后再走该显式代理。
 
 ## 戴尔 Ubuntu 服务器部署/更新
 

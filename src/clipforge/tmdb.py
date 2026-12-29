@@ -31,6 +31,31 @@ class SeriesSearchResult:
         return "".join(chars).strip("-") or f"tmdb-{self.tmdb_id}"
 
 
+def _tmdb_get(
+    url: str,
+    *,
+    token: str,
+    proxy: str = "",
+    params: dict[str, str] | None = None,
+    timeout: int = 20,
+    follow_redirects: bool = False,
+) -> httpx.Response:
+    headers = {"Authorization": f"Bearer {token}"}
+    kwargs: dict[str, Any] = {
+        "params": params,
+        "headers": headers,
+        "timeout": timeout,
+        "follow_redirects": follow_redirects,
+        "trust_env": False,
+    }
+    try:
+        return httpx.get(url, **kwargs)
+    except httpx.TransportError:
+        if not proxy:
+            raise
+    return httpx.get(url, **kwargs, proxy=proxy)
+
+
 def _parse_result(item: dict[str, Any]) -> SeriesSearchResult:
     poster_path = str(item.get("poster_path") or "")
     return SeriesSearchResult(
@@ -43,22 +68,22 @@ def _parse_result(item: dict[str, Any]) -> SeriesSearchResult:
     )
 
 
-def search_tv_series(query: str, token: str, *, limit: int = 8) -> list[SeriesSearchResult]:
+def search_tv_series(
+    query: str, token: str, *, limit: int = 8, proxy: str = ""
+) -> list[SeriesSearchResult]:
     clean = query.strip()
     if not clean:
         return []
     if not token:
         raise RuntimeError("未配置 TMDB_API_TOKEN")
-    headers = {"Authorization": f"Bearer {token}"}
     results: list[SeriesSearchResult] = []
     seen: set[int] = set()
     for language in ("zh-CN", "en-US"):
-        response = httpx.get(
+        response = _tmdb_get(
             f"{TMDB_API_URL}/search/tv",
+            token=token,
+            proxy=proxy,
             params={"query": clean, "include_adult": "false", "language": language},
-            headers=headers,
-            timeout=20,
-            trust_env=False,
         )
         response.raise_for_status()
         payload = response.json()
@@ -74,20 +99,18 @@ def search_tv_series(query: str, token: str, *, limit: int = 8) -> list[SeriesSe
     return results
 
 
-def ensure_series_poster(tmdb_id: int, token: str, cache_dir: Path) -> Path:
+def ensure_series_poster(tmdb_id: int, token: str, cache_dir: Path, proxy: str = "") -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / f"{tmdb_id}.jpg"
     if target.exists() and target.stat().st_size > 10_000:
         return target
     if not token:
         raise RuntimeError("未配置 TMDB_API_TOKEN")
-    headers = {"Authorization": f"Bearer {token}"}
-    detail = httpx.get(
+    detail = _tmdb_get(
         f"{TMDB_API_URL}/tv/{tmdb_id}",
+        token=token,
+        proxy=proxy,
         params={"language": "zh-CN"},
-        headers=headers,
-        timeout=20,
-        trust_env=False,
     )
     detail.raise_for_status()
     try:
@@ -99,12 +122,12 @@ def ensure_series_poster(tmdb_id: int, token: str, cache_dir: Path) -> Path:
     poster_path = str(payload.get("poster_path") or "")
     if not poster_path:
         raise RuntimeError(f"TMDB {tmdb_id} 没有剧集海报")
-    image = httpx.get(
+    image = _tmdb_get(
         f"https://image.tmdb.org/t/p/w780{poster_path}",
-        headers=headers,
+        token=token,
+        proxy=proxy,
         timeout=30,
         follow_redirects=True,
-        trust_env=False,
     )
     image.raise_for_status()
     target.write_bytes(image.content)

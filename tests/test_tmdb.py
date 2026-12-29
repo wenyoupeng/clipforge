@@ -122,3 +122,40 @@ def test_ensure_series_poster_wraps_malformed_detail_payload(
 
     with pytest.raises(RuntimeError, match="无效剧集数据"):
         ensure_series_poster(111803, "token-value", tmp_path)
+
+
+def test_tmdb_poster_falls_back_to_explicit_proxy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import httpx
+
+    from clipforge.tmdb import ensure_series_poster
+
+    proxies: list[str | None] = []
+
+    class Response:
+        def __init__(self, payload: dict[str, object] | None = None, content: bytes = b"") -> None:
+            self.payload = payload or {}
+            self.content = content
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self.payload
+
+    def fake_get(url: str, **kwargs: object) -> Response:
+        proxy = kwargs.get("proxy")
+        proxies.append(str(proxy) if proxy else None)
+        if proxy != "http://squid:3128":
+            raise httpx.ConnectError("network unreachable")
+        if url.endswith("/tv/111803"):
+            return Response({"poster_path": "/poster.jpg"})
+        return Response(content=b"x" * 11_000)
+
+    monkeypatch.setattr("clipforge.tmdb.httpx.get", fake_get)
+
+    target = ensure_series_poster(111803, "token-value", tmp_path, proxy="http://squid:3128")
+
+    assert target.exists()
+    assert proxies == [None, "http://squid:3128", None, "http://squid:3128"]

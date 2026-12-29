@@ -461,6 +461,7 @@ def _series_cover_context(job_id: str, settings: Settings) -> tuple[Path | None,
             int(item["tmdb_id"]),
             settings.tmdb_api_token,
             settings.data_dir / "series-posters",
+            proxy=settings.tmdb_proxy,
         )
     except (httpx.HTTPError, RuntimeError, OSError):
         poster = None
