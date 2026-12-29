@@ -149,6 +149,7 @@ def test_render_longform_job_removes_rejected_video(tmp_path: Path, monkeypatch)
         segments=[LongformSegment(id="LF01", start=0, end=10, mode="original")],
     )
     dump_longform_plan(job_dir / "longform_plan.json", plan)
+    longform_render.write_segment_subtitles([], {}, plan.segments[0], segments_dir / "LF01.ass")
 
     def fake_concat(_paths: list[Path], output_path: Path) -> None:
         output_path.write_bytes(b"bad-output")
