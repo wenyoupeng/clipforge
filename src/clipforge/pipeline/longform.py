@@ -428,21 +428,30 @@ def ensure_longform_translations(
     job_id: str, job_dir: Path, entries: list[tuple[float, float, str]], plan: LongformPlan
 ) -> None:
     translations_path = job_dir / "longform_translations.json"
-    existing: dict[str, Any] = {}
+    existing: dict[int, str] = {}
     if translations_path.exists():
         try:
             payload = json.loads(translations_path.read_text(encoding="utf-8"))
-            if isinstance(payload, dict):
-                existing = payload
         except json.JSONDecodeError:
-            existing = {}
-    if existing:
+            payload = {}
+        if isinstance(payload, dict):
+            for key, value in payload.items():
+                try:
+                    index = int(str(key))
+                except (TypeError, ValueError):
+                    continue
+                text = str(value).strip()
+                if text:
+                    existing[index] = text
+    required_indexes = set(original_cue_indexes(entries, plan))
+    if existing and required_indexes.issubset(existing):
         return
-    translations = translate_original_cues(job_id, entries, plan)
-    if translations or not translations_path.exists():
+    recovered = translate_original_cues(job_id, entries, plan)
+    merged = {**existing, **recovered}
+    if merged or not translations_path.exists():
         translations_path.write_text(
             json.dumps(
-                {str(key): value for key, value in translations.items()},
+                {str(key): value for key, value in merged.items()},
                 ensure_ascii=False,
                 indent=2,
             ),

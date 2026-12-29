@@ -529,3 +529,39 @@ def test_tts_regenerates_translations_after_red_plan_turns_green(
     longform_module.longform_tts_job("translate-job")
 
     assert "你好" in (job_dir / "longform_translations.json").read_text(encoding="utf-8")
+
+
+def test_partial_translations_are_retried_until_complete(
+    isolated_settings: Settings, monkeypatch, tmp_path: Path
+) -> None:
+    import json
+
+    import clipforge.pipeline.longform as longform_module
+
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    entries = [(0.0, 2.0, "hello"), (2.0, 4.0, "world")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=10, mode="original")],
+    )
+    translations_path = job_dir / "longform_translations.json"
+    translations_path.write_text(json.dumps({"0": "你好"}, ensure_ascii=False), encoding="utf-8")
+    batches = [{0: "你好"}, {0: "你好", 1: "世界"}]
+    calls = 0
+
+    def fake_translate(*args: object, **kwargs: object) -> dict[int, str]:
+        nonlocal calls
+        result = batches[min(calls, len(batches) - 1)]
+        calls += 1
+        return result
+
+    monkeypatch.setattr(longform_module, "translate_original_cues", fake_translate)
+
+    longform_module.ensure_longform_translations("job", job_dir, entries, plan)
+    assert json.loads(translations_path.read_text(encoding="utf-8")) == {"0": "你好"}
+    longform_module.ensure_longform_translations("job", job_dir, entries, plan)
+    assert json.loads(translations_path.read_text(encoding="utf-8")) == {"0": "你好", "1": "世界"}
+    longform_module.ensure_longform_translations("job", job_dir, entries, plan)
+    assert calls == 2
