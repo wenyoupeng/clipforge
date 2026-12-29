@@ -16,6 +16,7 @@ class PopupRiskAbort(RuntimeError):
 
 PopupFactory = Callable[[str, str, UiDevice], PopupRescueAgent]
 ProgressCallback = Callable[[str], None] | None
+StepAction = str | Callable[[PopupRescueAgent], None] | None
 PreflightCallback = Callable[[UiDevice], None] | None
 
 
@@ -26,6 +27,10 @@ STEP_LABELS = {
     "next": "进入编辑页",
     "next_editor": "进入发布页",
     "caption_input": "填写文案",
+    "input_done": "完成输入",
+    "remove_template_tag": "移除无关模板标签",
+    "declare_ai": "添加 AI 生成声明",
+    "publish_confirm": "确认声明后发布",
     "title_input": "填写标题",
     "body_input": "填写正文",
     "cover": "设置封面",
@@ -115,7 +120,7 @@ def publish_with_flow(
     platform: str,
     package: str,
     selectors: dict[str, dict[str, Any]],
-    steps: list[tuple[str, str | None]],
+    steps: list[tuple[str, StepAction]],
     device: UiDevice,
     popup_factory: PopupFactory = default_popup_factory,
     progress_callback: ProgressCallback = None,
@@ -132,5 +137,7 @@ def publish_with_flow(
             progress_callback(STEP_LABELS.get(key, f"执行 {key}"))
         if input_text is None:
             click_with_rescue(device, selectors, key, popup_agent, progress_callback)
-        else:
+        elif isinstance(input_text, str):
             input_with_rescue(device, selectors, key, input_text, popup_agent, progress_callback)
+        else:
+            input_text(popup_agent)

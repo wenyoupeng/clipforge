@@ -17,6 +17,7 @@ from clipforge.db import (
     update_job_status,
     update_publish_record,
 )
+from clipforge.pipeline.longform import LongformPlan, LongformSegment, dump_longform_plan
 from clipforge.publish.adb_publisher import ADBPlatformPublisher, PublishCoordinator
 from clipforge.publish.base import PublishPayload
 from clipforge.publish.device import ADBDevice, ElementNotFoundError
@@ -39,6 +40,24 @@ def make_rendered_job() -> str:
     (output_dir / "video_9x16.mp4").write_bytes(b"video")
     (output_dir / "cover_3x4.jpg").write_bytes(b"cover")
     dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+    return job_id
+
+
+def make_longform_rendered_job() -> str:
+    job_id = create_job("upload", "episode.mp4", "白莲花度假村 S03E01", pipeline_type="longform")
+    update_job_status(job_id, "RENDERED")
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "video_16x9.mp4").write_bytes(b"video")
+    (output_dir / "cover_9x16.jpg").write_bytes(b"cover916")
+    (output_dir / "cover_3x4.jpg").write_bytes(b"cover34")
+    plan = LongformPlan(
+        series_title="The White Lotus S03E01",
+        cover_title="枪声前的入住日",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
     return job_id
 
 
@@ -908,3 +927,41 @@ def test_mock_publish_records_include_final_progress_step() -> None:
     record = get_publish_record_for_platform(job_id, "douyin")
     assert record is not None
     assert record["progress_step"] == "已存草稿"
+
+
+def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_copy() -> None:
+    job_id = make_longform_rendered_job()
+    publisher = PublishCoordinator()
+
+    douyin_payload = publisher._payload(job_id, "direct", "douyin")
+    assert douyin_payload.video_path.name == "video_16x9.mp4"
+    assert douyin_payload.cover_path.name == "cover_9x16.jpg"
+    assert "白莲花度假村 S03E01" in douyin_payload.storyboard.douyin_caption
+    assert douyin_payload.storyboard.xhs_title == "S03E01 | 枪声前的入住日"
+
+    xhs_payload = publisher._payload(job_id, "direct", "xiaohongshu")
+    assert xhs_payload.cover_path.name == "cover_3x4.jpg"
+
+
+def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() -> None:
+    job_id = make_longform_rendered_job()
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+    device = FakeDevice()
+    progress: list[str] = []
+
+    publish_douyin(payload, device, progress_callback=progress.append)
+
+    input_texts = [text for _selector, text in device.inputs]
+    assert payload.storyboard.xhs_title in input_texts
+    assert any("#白莲花度假村" in text for text in input_texts)
+    assert (0.166, 0.175) in device.taps
+    pushed_names = [remote_name for _path, remote_name in device.pushed]
+    assert f"clipforge_{job_id}_cover.jpg" in pushed_names
+    clicked_texts = [
+        str(selector.get("text") or selector.get("description") or "") for selector in device.clicks
+    ]
+    assert "编辑封面" in clicked_texts
+    assert "内容由AI生成" in clicked_texts
+    assert clicked_texts.count("发作品") == 2
+    assert "上传竖版封面" in progress
+    assert "确认发布" in progress

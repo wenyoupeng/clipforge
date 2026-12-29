@@ -121,7 +121,7 @@ def _run_render_step(job_id: str, settings: Settings) -> bool:
         render_longform_job(job_id)
     else:
         render_job(job_id)
-    platforms = [] if longform else settings.enabled_publish_platforms
+    platforms = settings.enabled_publish_platforms
     direct_publish_allowed = (
         settings.publish_mode == "draft" or settings.allow_unreviewed_direct_publish
     )

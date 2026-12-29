@@ -13,6 +13,7 @@ from clipforge.db import (
     ensure_publish_records,
     latest_publish_activity,
     list_publish_records,
+    require_job,
     reset_publish_record,
     update_job_status,
     update_publish_record,
@@ -20,6 +21,7 @@ from clipforge.db import (
 from clipforge.notify import notify_failure, notify_publish_completed, notify_risk
 from clipforge.publish.base import BasePublisher, PublishPayload, UiDevice
 from clipforge.publish.device import ADBDevice
+from clipforge.publish.longform import build_longform_storyboard
 from clipforge.publish.mock import MockPublisher
 from clipforge.publish.platforms.common import PopupRiskAbort, ProgressCallback
 from clipforge.publish.platforms.douyin import publish_douyin
@@ -186,8 +188,18 @@ class PublishCoordinator:
         cooldown_due = now + timedelta(seconds=self._cooldown_remaining(now))
         return max(window_start, cooldown_due).isoformat()
 
-    def _payload(self, job_id: str, mode: str) -> PublishPayload:
+    def _payload(self, job_id: str, mode: str, platform: str) -> PublishPayload:
         job_dir = self.settings.jobs_dir / job_id
+        job = require_job(job_id)
+        if str(job.get("pipeline_type") or "short") == "longform":
+            cover_name = "cover_3x4.jpg" if platform == "xiaohongshu" else "cover_9x16.jpg"
+            return PublishPayload(
+                job_id=job_id,
+                video_path=job_dir / "output" / "video_16x9.mp4",
+                cover_path=job_dir / "output" / cover_name,
+                storyboard=build_longform_storyboard(job_dir),
+                mode=mode,
+            )
         return PublishPayload(
             job_id=job_id,
             video_path=job_dir / "output" / "video_9x16.mp4",
@@ -263,7 +275,7 @@ class PublishCoordinator:
             update_publish_record(int(record["id"]), progress_step=label)
 
         try:
-            payload = self._payload(job_id, str(record["mode"]))
+            payload = self._payload(job_id, str(record["mode"]), platform)
             setter = getattr(self.publisher, "set_progress_callback", None)
             if callable(setter):
                 setter(update_progress)

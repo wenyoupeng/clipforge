@@ -605,7 +605,12 @@ def request_publish_endpoint(request: Request, job_id: str, platform: str) -> Re
     if str(job["status"]) not in allowed:
         raise HTTPException(status_code=409, detail="任务尚未渲染完成")
     job_dir = settings.jobs_dir / job_id
-    if not (job_dir / "output" / "video_9x16.mp4").exists():
+    video_name = (
+        "video_16x9.mp4"
+        if str(job.get("pipeline_type") or "short") == "longform"
+        else "video_9x16.mp4"
+    )
+    if not (job_dir / "output" / video_name).exists():
         raise HTTPException(status_code=409, detail="成片不存在")
     ensure_publish_records(job_id, [platform], settings.publish_mode)
     record = get_publish_record_for_platform(job_id, platform)
@@ -644,7 +649,12 @@ def publish_all_endpoint(request: Request, job_id: str) -> RedirectResponse:
     allowed = {"RENDERED", "PUBLISHING", "COMPLETED", "PARTIAL_PUBLISHED", "FAILED"}
     if str(job["status"]) not in allowed:
         raise HTTPException(status_code=409, detail="任务尚未渲染完成")
-    if not (settings.jobs_dir / job_id / "output" / "video_9x16.mp4").exists():
+    video_name = (
+        "video_16x9.mp4"
+        if str(job.get("pipeline_type") or "short") == "longform"
+        else "video_9x16.mp4"
+    )
+    if not (settings.jobs_dir / job_id / "output" / video_name).exists():
         raise HTTPException(status_code=409, detail="成片不存在")
     platforms = settings.enabled_publish_platforms
     if not platforms:
