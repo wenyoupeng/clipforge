@@ -29,18 +29,18 @@ def parse_longform_episode(job: dict[str, Any]) -> tuple[str, int, int] | None:
     if match is None:
         return None
     source_path = PurePosixPath(source_value)
-    parts = list(source_path.parts)
     series_key = ""
-    for index, part in enumerate(parts):
-        if part.lower() == "series" and index + 1 < len(parts):
-            series_key = parts[index + 1]
+    season = int(match.group(1))
+    season_dir = source_path.parent.name
+    if re.fullmatch(r"s\d{1,2}", season_dir, re.IGNORECASE) and int(season_dir[1:]) == season:
+        series_key = source_path.parent.parent.name
     if not series_key:
         stem_match = EPISODE_SOURCE_RE.search(source_path.stem)
         if stem_match is not None:
             series_key = source_path.stem[: stem_match.start()].rstrip("._- ")
     if not series_key:
         series_key = strip_episode_suffix(str(job.get("title") or "海外剧集"))
-    return series_key.lower(), int(match.group(1)), int(match.group(2))
+    return series_key.lower(), season, int(match.group(2))
 
 
 def complete_longform_series(expected_episodes: int) -> list[list[dict[str, Any]]]:

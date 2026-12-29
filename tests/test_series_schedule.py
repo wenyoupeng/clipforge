@@ -48,7 +48,7 @@ def test_series_grouping_uses_download_identity_not_display_title(isolated_setti
     for slug, episode in (("show-us", 1), ("show-uk", 2)):
         job_id = create_job(
             "upload",
-            f"data/series/{slug}/S01/{slug}.s01e{episode:02d}.mp4",
+            f"/mnt/series/downloads/{slug}/S01/{slug}.s01e{episode:02d}.mp4",
             "Same Display Title",
             pipeline_type="longform",
         )
