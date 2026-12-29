@@ -1010,6 +1010,15 @@ def require_editable_job(job_id: str) -> None:
     require_available_ab_source(job_id)
 
 
+def require_short_editable_job(job_id: str) -> None:
+    require_editable_job(job_id)
+    job = require_job(job_id)
+    if str(job.get("pipeline_type") or "short") == "longform":
+        raise HTTPException(
+            status_code=409, detail="长解说任务请在编辑计划中调整,不支持短视频单句重配"
+        )
+
+
 def require_available_ab_source(job_id: str) -> None:
     if not is_content_test_job(job_id):
         return
@@ -1038,7 +1047,7 @@ def update_line_shots_endpoint(
 ) -> RedirectResponse:
     settings = get_settings()
     with REVIEW_EDIT_LOCK:
-        require_editable_job(job_id)
+        require_short_editable_job(job_id)
         job_dir = settings.jobs_dir / job_id
         storyboard_path = job_dir / "storyboard.json"
         shots = load_shots(job_dir / "shots.json")
@@ -1073,7 +1082,7 @@ def regenerate_line_tts_endpoint(
     text: Annotated[str, Form(...)],
 ) -> RedirectResponse:
     with REVIEW_EDIT_LOCK:
-        require_editable_job(job_id)
+        require_short_editable_job(job_id)
         if not text.strip():
             raise HTTPException(status_code=400, detail="文案不能为空")
         regenerate_single_line_tts(job_id, line_id, text.strip())

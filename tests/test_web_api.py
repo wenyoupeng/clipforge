@@ -456,6 +456,32 @@ def test_failed_tts_edit_preserves_existing_export(monkeypatch) -> None:
     assert job["status"] == "RENDERED"
 
 
+def test_longform_rejects_short_voiceover_edit_and_hides_editor() -> None:
+    from clipforge.config import get_settings
+
+    job_id = create_job("upload", "episode.mp4", "长解说", pipeline_type="longform")
+    update_job_status(job_id, "RENDERED")
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True)
+    (output_dir / "video_16x9.mp4").write_bytes(b"finished")
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/jobs/{job_id}/lines/L01/tts",
+            data={"text": "新的口播"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 409
+        page = client.get(f"/jobs/{job_id}")
+        assert page.status_code == 200
+        assert "单句重配" not in page.text
+        assert "口播与节奏" not in page.text
+
+    assert (output_dir / "video_16x9.mp4").read_bytes() == b"finished"
+
+
 def test_overlapping_narration_edits_are_serialized(monkeypatch) -> None:
     job_id = create_job("upload", "dummy.mp4", "并发重配")
     update_job_status(job_id, "RENDERED")
