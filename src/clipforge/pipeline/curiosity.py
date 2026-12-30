@@ -580,11 +580,32 @@ def _draw_map_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
         (500, 250, 1700, 830), radius=46, fill="#0e2238", outline="#28445f", width=4
     )
     outer = [(660, 350), (980, 260), (1320, 310), (1540, 520), (1390, 740), (940, 770), (650, 650)]
-    inner = [(850, 430), (1080, 360), (1325, 430), (1260, 610), (960, 640)]
-    counter = [(1040, 470), (1190, 450), (1220, 555), (1060, 570)]
+    inner_left = [(800, 420), (990, 350), (1110, 420), (1020, 590), (840, 570)]
+    inner_right = [(1125, 425), (1325, 395), (1425, 520), (1265, 635), (1085, 580)]
     draw.polygon(outer, fill=netherlands, outline="#a9d1ff")
-    draw.polygon(inner, fill=belgium, outline="#b5fff2")
-    draw.polygon(counter, fill=netherlands, outline="#e1f0ff")
+    draw.polygon(inner_left, fill=belgium, outline="#b5fff2")
+    draw.polygon(inner_right, fill=belgium, outline="#b5fff2")
+    if scene.visual == "nested_map":
+        counter_centers = [
+            (920, 470),
+            (990, 490),
+            (950, 540),
+            (1180, 480),
+            (1250, 470),
+            (1300, 520),
+            (1230, 550),
+        ]
+        for x, y in counter_centers:
+            draw.rounded_rectangle(
+                (x - 24, y - 17, x + 24, y + 17),
+                radius=8,
+                fill=netherlands,
+                outline="#e1f0ff",
+                width=3,
+            )
+    else:
+        counter = [(1040, 470), (1190, 450), (1220, 555), (1060, 570)]
+        draw.polygon(counter, fill=netherlands, outline="#e1f0ff")
     border_points = [
         (620, 540),
         (800, 500),
@@ -594,18 +615,27 @@ def _draw_map_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
         (1400, 510),
         (1550, 560),
     ]
-    draw.line(border_points, fill=accent, width=13, joint="curve")
-    for x, y in border_points:
-        draw.ellipse((x - 13, y - 13, x + 13, y + 13), fill="#fff3f3", outline=accent, width=5)
+    if scene.visual != "nested_map":
+        draw.line(border_points, fill=accent, width=13, joint="curve")
+        for x, y in border_points:
+            draw.ellipse((x - 13, y - 13, x + 13, y + 13), fill="#fff3f3", outline=accent, width=5)
     label_font = load_font(42)
     draw.text((760, 690), "荷兰", font=label_font, fill="#eaf5ff")
-    draw.text((890, 500), "比利时", font=label_font, fill="#dffff7")
     if scene.visual == "nested_map":
         draw.rounded_rectangle(
-            (1280, 285, 1640, 380), radius=22, fill="#071426", outline="#35516f", width=3
+            (1280, 285, 1660, 430), radius=22, fill="#071426", outline="#35516f", width=3
         )
         draw.text((1315, 305), "飞地里还有飞地", font=label_font, fill="#ffd166")
-    elif scene.visual == "cause_map":
+        small = load_font(30)
+        draw.rounded_rectangle((1320, 365, 1352, 397), radius=8, fill=belgium)
+        draw.text((1364, 362), "比利时地块", font=small, fill="#dffff7")
+        draw.rounded_rectangle(
+            (1320, 400, 1352, 424), radius=8, fill=netherlands, outline="#e1f0ff"
+        )
+        draw.text((1364, 394), "荷兰反飞地", font=small, fill="#eaf5ff")
+    else:
+        draw.text((890, 500), "比利时", font=label_font, fill="#dffff7")
+    if scene.visual == "cause_map":
         draw.line((760, 350, 1450, 720), fill="#ffd166", width=8)
         draw.text((1340, 700), "产权碎片", font=label_font, fill="#ffd166")
 
@@ -642,8 +672,29 @@ def _draw_timeline_visual(draw: ImageDraw.ImageDraw) -> None:
         _draw_centered(draw, y + 45, label, small, "#b9cbe0", x)
 
 
-def _draw_daily_visual(draw: ImageDraw.ImageDraw) -> None:
+def _draw_daily_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
     font = load_font(42)
+    if "市政厅" in scene.narration or "警察" in scene.narration:
+        small = load_font(32)
+        draw.rounded_rectangle(
+            (610, 310, 1590, 770), radius=36, fill="#102b42", outline="#45617f", width=4
+        )
+        draw.rectangle((1098, 320, 1102, 760), fill="#f25f5c")
+        draw.polygon([(1090, 320), (1110, 320), (1100, 300)], fill="#f25f5c")
+        draw.rounded_rectangle(
+            (760, 440, 970, 620), radius=24, fill="#123827", outline="#2dd4bf", width=4
+        )
+        draw.rounded_rectangle(
+            (1230, 440, 1440, 620), radius=24, fill="#132d46", outline="#5aa7ff", width=4
+        )
+        _draw_centered(draw, 475, "比利时警察", font, "#dffff7", 865)
+        _draw_centered(draw, 475, "荷兰警察", font, "#d9ecff", 1335)
+        draw.rounded_rectangle(
+            (910, 650, 1290, 720), radius=24, fill="#071426", outline="#ffd166", width=3
+        )
+        _draw_centered(draw, 666, "共用市政厅会议室", small, "#ffd166", 1100)
+        draw.text((1050, 745), "国界穿过会议室", font=small, fill="#ffb4b0")
+        return
     items = [
         ("上学", 670, 390),
         ("购物", 970, 390),
@@ -661,29 +712,41 @@ def _draw_daily_visual(draw: ImageDraw.ImageDraw) -> None:
     draw.text((1420, 620), "国界", font=font, fill="#ffb4b0")
 
 
-def _draw_comparison_visual(draw: ImageDraw.ImageDraw) -> None:
+def _draw_comparison_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
     font = load_font(44)
     small = load_font(35)
+    service_cost = "污水" in scene.narration or "垃圾" in scene.narration
+    left_title = "荷兰辖区" if service_cost else "荷兰规则"
+    right_title = "比利时辖区" if service_cost else "比利时规则"
+    rows = ["垃圾收走", "污水处理"] if service_cost else ["税收", "学校", "审批"]
     draw.rounded_rectangle(
         (540, 310, 1040, 760), radius=32, fill="#102b42", outline="#5aa7ff", width=4
     )
     draw.rounded_rectangle(
         (1160, 310, 1660, 760), radius=32, fill="#123827", outline="#2dd4bf", width=4
     )
-    _draw_centered(draw, 350, "荷兰规则", font, "#d9ecff", 790)
-    _draw_centered(draw, 350, "比利时规则", font, "#dffff7", 1410)
-    for index, text in enumerate(["税收", "学校", "审批"]):
-        _draw_centered(draw, 450 + index * 90, text, small, "#ffffff", 790)
-        _draw_centered(draw, 450 + index * 90, text, small, "#ffffff", 1410)
+    _draw_centered(draw, 350, left_title, font, "#d9ecff", 790)
+    _draw_centered(draw, 350, right_title, font, "#dffff7", 1410)
+    for index, text in enumerate(rows):
+        _draw_centered(draw, 460 + index * 90, text, small, "#ffffff", 790)
+        _draw_centered(draw, 460 + index * 90, text, small, "#ffffff", 1410)
     draw.line((1100, 300, 1100, 780), fill="#f25f5c", width=10)
+    if service_cost:
+        draw.rounded_rectangle(
+            (930, 775, 1270, 840), radius=24, fill="#071426", outline="#ffd166", width=3
+        )
+        _draw_centered(draw, 788, "持续协调才有服务", load_font(30), "#ffd166", 1100)
+        for x, label in [(620, "耗时"), (950, "严格规则占优"), (1340, "规模受限")]:
+            draw.rounded_rectangle((x, 805, x + 210, 865), radius=20, fill="#132d46")
+            _draw_centered(draw, 818, label, load_font(26), "#eaf5ff", x + 105)
 
 
-def _draw_insight_visual(draw: ImageDraw.ImageDraw) -> None:
+def _draw_insight_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
     font = load_font(150)
     small = load_font(48)
     draw.ellipse((820, 280, 1350, 810), fill="#102b42", outline="#ffd166", width=8)
     _draw_centered(draw, 385, "?", font, "#ffd166")
-    _draw_centered(draw, 650, "为什么没人改?", small, "#ffffff")
+    _draw_centered(draw, 650, scene.caption or "为什么存在?", small, "#ffffff")
 
 
 def draw_curiosity_scene(script: CuriosityScript, scene: CuriosityScene, target: Path) -> None:
@@ -714,11 +777,11 @@ def draw_curiosity_scene(script: CuriosityScript, scene: CuriosityScene, target:
     elif scene.visual == "history_timeline":
         _draw_timeline_visual(draw)
     elif scene.visual == "daily_life":
-        _draw_daily_visual(draw)
+        _draw_daily_visual(draw, scene)
     elif scene.visual == "rule_comparison":
-        _draw_comparison_visual(draw)
+        _draw_comparison_visual(draw, scene)
     elif scene.visual == "insight":
-        _draw_insight_visual(draw)
+        _draw_insight_visual(draw, scene)
     else:
         _draw_map_visual(draw, scene)
     if scene.caption:
