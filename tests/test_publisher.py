@@ -1190,6 +1190,30 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
     assert "确认发布" in progress
 
 
+def test_douyin_cover_waits_for_late_save_button(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.douyin.time.sleep", lambda _seconds: None)
+    job_id = make_longform_rendered_job()
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+
+    class DelayedSaveDevice(FakeDevice):
+        def __init__(self) -> None:
+            super().__init__(existing_texts={"内容由AI生成"})
+            self.save_checks = 0
+
+        def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+            if selector.get("text") == "保存":
+                self.save_checks += 1
+                return self.save_checks >= 2
+            return super().element_exists(selector, timeout)
+
+    device = DelayedSaveDevice()
+    publish_douyin(payload, device)
+
+    clicked_texts = [str(selector.get("text") or "") for selector in device.clicks]
+    assert "保存" in clicked_texts
+    assert device.save_checks == 2
+
+
 def test_douyin_direct_publish_fails_when_submit_button_remains() -> None:
     import pytest
 

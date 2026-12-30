@@ -93,7 +93,13 @@ def _set_custom_cover(
         time.sleep(1.0)
         device.tap_normalized(0.166, 0.175)
         time.sleep(1.2)
-        if device.element_exists(SELECTORS["cover_save"], timeout=0.5):
+        save_visible = False
+        for _ in range(8):
+            if device.element_exists(SELECTORS["cover_save"], timeout=0.5):
+                save_visible = True
+                break
+            time.sleep(0.3)
+        if save_visible:
             click_with_rescue(device, SELECTORS, "cover_save", popup_agent, progress_callback)
         else:
             click_with_rescue(device, SELECTORS, "cover_next", popup_agent, progress_callback)
