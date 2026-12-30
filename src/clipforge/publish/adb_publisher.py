@@ -241,14 +241,16 @@ class PublishCoordinator:
             return True, False
         return False, False
 
-    def _previous_series_episode_unpublished(self, job_id: str, platform: str) -> bool:
+    def _series_episode_block_until(
+        self, job_id: str, platform: str, now: datetime
+    ) -> datetime | None:
         job = require_job(job_id)
         parsed = parse_longform_episode(job)
         if parsed is None:
-            return False
+            return None
         series_key, season, episode = parsed
         if episode <= 1:
-            return False
+            return None
         previous_job: dict[str, Any] | None = None
         for candidate in list_jobs(limit=1000):
             candidate_parsed = parse_longform_episode(candidate)
@@ -256,16 +258,22 @@ class PublishCoordinator:
                 previous_job = candidate
                 break
         if previous_job is None:
-            return True
+            return now + timedelta(hours=1)
         previous_record = get_publish_record_for_platform(str(previous_job["id"]), platform)
         if previous_record is None:
-            return True
+            return now + timedelta(hours=1)
         if str(previous_record["status"]) == "PUBLISHED":
-            return False
-        return not (
+            previous_updated = _parse_iso(str(previous_record["updated_at"]))
+            if previous_updated is None:
+                return None
+            next_due = previous_updated + timedelta(hours=1)
+            return next_due if next_due > now else None
+        if (
             str(previous_record["status"]) == "DRAFT_SAVED"
             and str(previous_record.get("request_source", "auto")) == "manual"
-        )
+        ):
+            return None
+        return now + timedelta(hours=1)
 
     def _process_record(self, job_id: str, record: dict[str, Any]) -> None:
         platform = str(record["platform"])
@@ -281,12 +289,15 @@ class PublishCoordinator:
         waiting, deferral_served = self._schedule_gate(record, now)
         if waiting:
             return
-        if str(
-            record.get("request_source", "auto")
-        ) == "series" and self._previous_series_episode_unpublished(job_id, platform):
+        series_block_until = (
+            self._series_episode_block_until(job_id, platform, now)
+            if str(record.get("request_source", "auto")) == "series"
+            else None
+        )
+        if series_block_until is not None:
             update_publish_record(
                 int(record["id"]),
-                scheduled_after=(now + timedelta(hours=1)).isoformat(),
+                scheduled_after=series_block_until.isoformat(),
                 progress_step="等待上一集发布成功",
             )
             return

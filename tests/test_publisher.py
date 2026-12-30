@@ -357,6 +357,16 @@ def test_series_release_waits_for_previous_episode_success(isolated_settings) ->
     ).exists()
 
     assert coordinator.publish_job(first, only_platform="douyin") == "COMPLETED"
+    assert coordinator.publish_job(second, only_platform="douyin") == "PUBLISHING"
+    blocked_after_success = get_publish_record_for_platform(second, "douyin")
+    assert blocked_after_success is not None
+    assert blocked_after_success["status"] == "PENDING"
+    assert datetime.fromisoformat(str(blocked_after_success["scheduled_after"])) > current[
+        0
+    ] + timedelta(minutes=59)
+    assert not (
+        get_settings().jobs_dir / second / "output" / "publish_mock" / "douyin.json"
+    ).exists()
     current[0] = current[0] + timedelta(hours=1, seconds=1)
     assert coordinator.publish_job(second, only_platform="douyin") == "COMPLETED"
 
