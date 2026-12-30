@@ -145,6 +145,19 @@ def publish_kuaishou(
     def media_permission_step(_popup_agent: PopupRescueAgent) -> None:
         _media_permission_step(device)
 
+    def album_step(popup_agent: PopupRescueAgent) -> None:
+        try:
+            click_with_rescue(device, SELECTORS, "album", popup_agent, progress_callback)
+            return
+        except ElementNotFoundError:
+            pass
+        if device.text_exists("取消", timeout=0.5):
+            device.click({"text": "取消"}, timeout=1.5)
+            time.sleep(0.8)
+        click_with_rescue(device, SELECTORS, "plus_tab", popup_agent, progress_callback)
+        ensure_kuaishou_ready(device)
+        click_with_rescue(device, SELECTORS, "album", popup_agent, progress_callback)
+
     def cover_step(popup_agent: PopupRescueAgent) -> None:
         _set_custom_cover(payload, device, popup_agent, progress_callback)
 
@@ -167,7 +180,7 @@ def publish_kuaishou(
         [
             ("plus_tab", None),
             ("camera_permissions", camera_permission_step),
-            ("album", None),
+            ("album", album_step),
             ("media_permissions", media_permission_step),
             ("latest_video", None),
             ("album_next", None),

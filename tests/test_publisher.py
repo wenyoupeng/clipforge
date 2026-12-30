@@ -554,6 +554,29 @@ def test_platform_flows_use_uiautomator_text_entry(monkeypatch) -> None:
     assert xhs_device.clicks[-1].get("text") == "存草稿"
 
 
+def test_kuaishou_reopens_camera_when_album_entry_is_interrupted(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.kuaishou.time.sleep", lambda _seconds: None)
+    job_id = make_rendered_job()
+    payload = payload_for(job_id, mode="direct")
+    device = FakeDevice(fail_click_texts={"相册"})
+
+    class UnknownPopup:
+        def rescue(self, _step: str, _error: Exception) -> PopupAction:
+            return PopupAction(action="UNKNOWN", reason="test")
+
+    publish_kuaishou(payload, device, popup_factory=lambda *_args: UnknownPopup())
+
+    camera_clicks = [
+        selector
+        for selector in device.clicks
+        if selector.get("resourceId") == "com.smile.gifmaker:id/shoot_container"
+    ]
+    album_clicks = [selector for selector in device.clicks if selector.get("text") == "相册"]
+    assert len(camera_clicks) == 2
+    assert len(album_clicks) == 1
+    assert device.clicks[-1].get("resourceId") == "com.smile.gifmaker:id/publish_button"
+
+
 def test_douyin_coordinate_fallbacks_use_visible_page_guards() -> None:
     class GuardedDevice(FakeDevice):
         def text_exists(self, text: str, timeout: float = 1.0) -> bool:
@@ -1137,7 +1160,14 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
 def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() -> None:
     job_id = make_longform_rendered_job()
     payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
-    device = FakeDevice(existing_texts={"内容由AI生成"})
+
+    class CoverNextDevice(FakeDevice):
+        def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+            if selector.get("text") == "保存":
+                return False
+            return super().element_exists(selector, timeout)
+
+    device = CoverNextDevice(existing_texts={"内容由AI生成"})
     progress: list[str] = []
 
     publish_douyin(payload, device, progress_callback=progress.append)
@@ -1152,6 +1182,8 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
         str(selector.get("text") or selector.get("description") or "") for selector in device.clicks
     ]
     assert "编辑封面" in clicked_texts
+    assert "保存" not in clicked_texts
+    assert clicked_texts.count("下一步") >= 3
     assert "内容由AI生成" in clicked_texts
     assert clicked_texts.count("发作品") == 2
     assert "上传竖版封面" in progress
