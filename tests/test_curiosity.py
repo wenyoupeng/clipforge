@@ -103,6 +103,29 @@ def test_curiosity_render_job_produces_original_horizontal_motion_graphics() -> 
     assert load_storyboard(job_dir / "storyboard.json").hashtags
 
 
+def test_curiosity_render_recovers_from_corrupt_segment_cache() -> None:
+    job_id = create_job(
+        "topic",
+        "curiosity://baarle-border-town",
+        "被国界切碎的小镇",
+        pipeline_type="curiosity",
+        content_direction="curiosity",
+    )
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dump_curiosity_script(job_dir / "curiosity_script.json", compact_curiosity_script())
+    curiosity_tts_job(job_id)
+    segment_dir = job_dir / "curiosity_segments"
+    segment_dir.mkdir(parents=True)
+    (segment_dir / "C01.mp4").write_bytes(b"interrupted")
+    result = render_curiosity_job(job_id)
+    duration, width, height, has_audio = video_info(job_dir / "output" / "video_16x9.mp4")
+    assert result["video"]
+    assert duration > 5
+    assert (width, height) == (1920, 1080)
+    assert has_audio
+
+
 def test_jobs_table_migration_accepts_topic_source_type(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy.db"
     conn = connect(db_path)

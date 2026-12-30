@@ -877,7 +877,13 @@ def render_curiosity_job(job_id: str) -> dict[str, str]:
         segment_path = segment_dir / f"{scene.id}.mp4"
         duration = max(3.0, float(scene.audio_duration or media_duration(audio_path)) + 0.25)
         draw_curiosity_scene(script, scene, image_path)
-        if not segment_path.exists() or media_duration(segment_path) < duration - 0.5:
+        existing_duration = 0.0
+        if segment_path.exists():
+            try:
+                existing_duration = media_duration(segment_path)
+            except (RuntimeError, ValueError, json.JSONDecodeError):
+                existing_duration = 0.0
+        if existing_duration < duration - 0.5:
             _render_scene_video(image_path, audio_path, duration, segment_path, index)
         segment_paths.append(segment_path)
     video_path = output_dir / "video_16x9.mp4"
