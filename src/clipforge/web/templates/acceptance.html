@@ -4,7 +4,7 @@
 <div class="page-heading">
   <div>
     <h1>验收中心</h1>
-    <p>独立检查长解说的剧情因果链、跳跃感、结局覆盖和解说承接。红灯任务会阻止自动进入配音渲染和发布。</p>
+    <p>独立检查影视剧情因果链，以及原创怪事图解的事实来源、独立观点和表达结构。红灯任务会阻止自动进入配音渲染和发布。</p>
   </div>
 </div>
 
@@ -19,8 +19,8 @@
 <section class="panel flush" aria-labelledby="acceptance-list">
   <div class="panel-header" style="padding:20px 20px 14px;margin-bottom:0">
     <div>
-      <h2 id="acceptance-list">长解说验收列表</h2>
-      <p>打开任务可以查看每一段的原始时间线、解说词和独立验收意见。</p>
+      <h2 id="acceptance-list">内容验收列表</h2>
+      <p>打开任务可以查看分段脚本、解说词和独立验收意见。</p>
     </div>
   </div>
   {% if rows %}
@@ -33,7 +33,7 @@
           <td>
             <strong>{{ row.job.title }}</strong><br>
             <span class="muted mono">{{ row.job.id }}</span><br>
-            <span class="badge {{ row.job.status }}">{{ row.job.status|status_label }}</span>
+            <span class="badge {{ row.job.status }}">{{ row.job.status|status_label }}</span> <span class="badge">{{ row.type_label }}</span>
           </td>
           <td>
             {% if row.report %}
@@ -56,7 +56,7 @@
           <td>
             <div class="actions">
               <a class="button" href="/jobs/{{ row.job.id }}">打开验收</a>
-              {% if row.has_plan %}
+              {% if row.has_plan and row.can_reaccept %}
               <form class="inline" method="post" action="/jobs/{{ row.job.id }}/longform/acceptance"><button class="secondary">重新验收</button></form>
               {% endif %}
             </div>
@@ -67,7 +67,7 @@
     </table>
   </div>
   {% else %}
-  <div class="empty-state" style="margin:20px"><strong>还没有长解说任务</strong>先到剧集下载页下载一集，完成后导入精剪。</div>
+  <div class="empty-state" style="margin:20px"><strong>还没有可验收内容</strong>先到世界怪事页生成一条原创图解样片。</div>
   {% endif %}
 </section>
 {% endblock %}

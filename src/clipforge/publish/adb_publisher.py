@@ -21,6 +21,7 @@ from clipforge.db import (
     update_publish_record,
 )
 from clipforge.notify import notify_failure, notify_publish_completed, notify_risk
+from clipforge.pipeline.curiosity import build_curiosity_storyboard
 from clipforge.publish.base import BasePublisher, PublishPayload, UiDevice
 from clipforge.publish.device import ADBDevice
 from clipforge.publish.longform import build_longform_storyboard
@@ -211,16 +212,22 @@ class PublishCoordinator:
     def _payload(self, job_id: str, mode: str, platform: str) -> PublishPayload:
         job_dir = self.settings.jobs_dir / job_id
         job = require_job(job_id)
-        if str(job.get("pipeline_type") or "short") == "longform":
+        pipeline_type = str(job.get("pipeline_type") or "short")
+        if pipeline_type in {"longform", "curiosity"}:
             cover_name = "cover_3x4.jpg" if platform == "xiaohongshu" else "cover_9x16.jpg"
             cover_path = job_dir / "output" / cover_name
             if not cover_path.exists():
                 cover_path = job_dir / "output" / "cover_16x9.jpg"
+            storyboard = (
+                build_curiosity_storyboard(job_dir)
+                if pipeline_type == "curiosity"
+                else build_longform_storyboard(job_dir)
+            )
             return PublishPayload(
                 job_id=job_id,
                 video_path=job_dir / "output" / "video_16x9.mp4",
                 cover_path=cover_path,
-                storyboard=build_longform_storyboard(job_dir),
+                storyboard=storyboard,
                 mode=mode,
             )
         return PublishPayload(

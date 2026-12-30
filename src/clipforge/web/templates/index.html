@@ -4,10 +4,10 @@
 <div class="page-heading">
   <div>
     <h1>任务台</h1>
-    <p>主流程只有四步：下载剧集、导入精剪、独立验收、审片发布。需要人工处理的任务会直接浮到最上面。</p>
+    <p>主流程只有四步：选择怪事、生成原创图解、独立验收、审片发布。需要人工处理的任务会直接浮到最上面。</p>
   </div>
   <div class="actions">
-    <a class="button" href="/series">开始下载剧集</a>
+    <a class="button" href="/curiosity">开始世界怪事</a>
     <a class="button secondary" href="/acceptance">验收中心</a>
     <a class="button quiet" href="/phone">手机实时屏幕</a>
   </div>
@@ -21,9 +21,9 @@
     </div>
   </div>
   <div class="flow-strip">
-    <a class="flow-card" href="/series"><span class="flow-index">1</span><strong>找剧并下载</strong><small>搜索剧集、选择集数，服务器自动下载视频和字幕。</small></a>
-    <a class="flow-card" href="/series"><span class="flow-index">2</span><strong>导入精剪</strong><small>下载完成后一键生成长解说计划、旁白和封面。</small></a>
-    <a class="flow-card" href="/acceptance"><span class="flow-index">3</span><strong>剧情独立验收</strong><small>独立模型检查连贯性、跳脱、结局覆盖和承接。</small></a>
+    <a class="flow-card" href="/curiosity"><span class="flow-index">1</span><strong>选择怪事</strong><small>从人工核对的事实题库选择一个“世界不对劲”现象。</small></a>
+    <a class="flow-card" href="/curiosity"><span class="flow-index">2</span><strong>生成原创图解</strong><small>模型只能基于事实约束写稿，程序绘制地图、房屋和时间线。</small></a>
+    <a class="flow-card" href="/acceptance"><span class="flow-index">3</span><strong>独立验收</strong><small>检查来源、观点输出、因果解释和成片发布前置条件。</small></a>
     <a class="flow-card" href="#jobs-title"><span class="flow-index">4</span><strong>审片并发布</strong><small>播放成片、检查封面文案，再推到真机平台。</small></a>
   </div>
 </section>
@@ -68,7 +68,7 @@
         </div>
         <div>
           <h3 class="job-title">{{ job.title }}</h3>
-          <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}{% if media.is_longform %} · <span class="badge">横屏长解说</span>{% endif %}</div>
+          <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}{% if media.is_longform %} · <span class="badge">{{ '原创怪事图解' if job.pipeline_type == 'curiosity' else '横屏长解说' }}</span>{% endif %}</div>
           <div style="margin-top:8px"><span class="badge {{ job.status }}">{{ job.status|status_label }}</span></div>
           <div class="publish-badges">
             {% for record in publish_by_job.get(job.id, []) %}
@@ -91,8 +91,8 @@
   {% else %}
   <div class="empty-state">
     <strong>还没有任务</strong>
-    建议从候选下载开始；短视频链接和本地上传仍在下方高级入口。
-    <p><a class="button" href="/series">去下载剧集</a></p>
+    建议从世界怪事图解开始；短视频链接和本地上传仍在下方高级入口。
+    <p><a class="button" href="/curiosity">去生成怪事实样片</a></p>
   </div>
   {% endif %}
 </section>

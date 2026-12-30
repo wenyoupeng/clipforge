@@ -22,6 +22,12 @@ from clipforge.db import (
 )
 from clipforge.notify import notify_failure, notify_render_completed, notify_wait_review
 from clipforge.pipeline.analyze import analyze_job
+from clipforge.pipeline.curiosity import (
+    build_curiosity_storyboard,
+    curiosity_plan_job,
+    curiosity_tts_job,
+    render_curiosity_job,
+)
 from clipforge.pipeline.discover import run_discovery_once
 from clipforge.pipeline.heal_agent import heal_job
 from clipforge.pipeline.ingest import ingest_job
@@ -65,6 +71,32 @@ def is_longform_job(job: dict[str, Any]) -> bool:
     return str(job.get("pipeline_type") or "short") == "longform"
 
 
+def is_curiosity_job(job: dict[str, Any]) -> bool:
+    return str(job.get("pipeline_type") or "short") == "curiosity"
+
+
+def _run_curiosity_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
+    job_id = str(job["id"])
+    status = str(job["status"])
+    if status == "QUEUED":
+        curiosity_plan_job(job_id)
+        update_job_status(job_id, "SCRIPT_READY")
+    elif status == "SCRIPT_READY":
+        curiosity_tts_job(job_id)
+        update_job_status(job_id, "TTS_READY")
+    elif status == "TTS_READY":
+        if settings.auto_approve_green:
+            update_job_status(job_id, "RENDERING")
+        else:
+            update_job_status(job_id, "WAIT_REVIEW")
+            base_url = settings.public_base_url.rstrip("/")
+            notify_wait_review(job_id, f"{base_url}/jobs/{job_id}")
+            return True
+    else:
+        raise ValueError(f"怪事图解任务状态异常:{status}")
+    return False
+
+
 def _run_longform_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
     job_id = str(job["id"])
     status = str(job["status"])
@@ -100,6 +132,8 @@ def _run_longform_pipeline_step(job: dict[str, Any], settings: Settings) -> bool
 
 
 def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
+    if is_curiosity_job(job):
+        return _run_curiosity_pipeline_step(job, settings)
     if is_longform_job(job):
         return _run_longform_pipeline_step(job, settings)
     job_id = str(job["id"])
@@ -131,7 +165,10 @@ def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
 def _run_render_step(job_id: str, settings: Settings) -> bool:
     job = require_job(job_id)
     longform = is_longform_job(job)
-    if longform:
+    if is_curiosity_job(job):
+        render_curiosity_job(job_id)
+        build_curiosity_storyboard(settings.jobs_dir / job_id)
+    elif longform:
         render_longform_job(job_id)
         build_longform_storyboard(settings.jobs_dir / job_id)
     else:
