@@ -19,7 +19,11 @@ from clipforge.pipeline.longform_acceptance import (
 
 
 def narration_text(index: int) -> str:
-    return f"第{index}段交代人物因前一事件产生的选择,以及这个选择怎样引向下一冲突。"
+    if index % 2:
+        return (
+            f"真正的问题不是表面争吵,而是第{index}段人物都在逃避代价;这个选择会把下一冲突彻底点燃。"
+        )
+    return f"关键不在谁先发火,而在第{index}段里谁掌握秘密;这说明前面的妥协其实是在积累反转。"
 
 
 def make_full_plan() -> LongformPlan:
@@ -84,6 +88,31 @@ def test_structural_acceptance_allows_full_episode_coverage() -> None:
     issues = structural_acceptance(make_full_plan(), 3600)
 
     assert not [issue for issue in issues if issue.severity == "red"]
+
+
+def test_structural_acceptance_requires_independent_viewpoints() -> None:
+    plan = make_full_plan().model_copy(
+        update={
+            "segments": [
+                segment.model_copy(
+                    update={
+                        "narration": (
+                            f"第{segment.id}段只复述人物做了什么,以及事情怎样继续发展。"
+                            if segment.mode == "narration"
+                            else ""
+                        )
+                    }
+                )
+                for segment in make_full_plan().segments
+            ]
+        }
+    )
+
+    issues = structural_acceptance(plan, 3600)
+
+    assert any(
+        issue.check == "independent_viewpoint" and issue.severity == "red" for issue in issues
+    )
 
 
 def test_missing_cold_open_is_red() -> None:
