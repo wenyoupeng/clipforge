@@ -42,6 +42,7 @@ from clipforge.publish.series_schedule import schedule_completed_series_publish
 logger = logging.getLogger(__name__)
 PIPELINE_STATUSES = {"QUEUED", "INGESTED", "SHOTS_READY", "SCRIPT_READY", "TTS_READY"}
 TERMINAL_STATUSES = {"WAIT_REVIEW", "RENDERED", "COMPLETED", "PARTIAL_PUBLISHED", "FAILED"}
+EDITING_PRIORITY_STATUSES = PIPELINE_STATUSES | {"RENDERING"}
 
 
 def process_job(job_id: str, only_platform: str | None = None) -> bool:

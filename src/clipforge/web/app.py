@@ -92,7 +92,7 @@ from clipforge.pipeline.series_download import parse_episode_ranges
 from clipforge.pipeline.tts import regenerate_single_line_tts
 from clipforge.pipeline.validator import validate_storyboard_timing
 from clipforge.publish.device import ADBDevice
-from clipforge.scheduler import ClipForgeScheduler
+from clipforge.scheduler import EDITING_PRIORITY_STATUSES, ClipForgeScheduler
 from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_storyboard
 from clipforge.series_import import find_series_download_job, import_series_download_job
 from clipforge.series_worker import SeriesDownloadWorker, series_download_window_open
@@ -1230,7 +1230,7 @@ def prioritize_series_download_endpoint(request: Request, download_id: str) -> R
             if batch_complete and str(row["status"]) == "COMPLETED"
             else find_series_download_job(row)
         )
-        if job_id:
+        if job_id and str(require_job(job_id)["status"]) in EDITING_PRIORITY_STATUSES:
             first_job_id = first_job_id or job_id
             job_ids.add(job_id)
             _worker(request).submit(job_id)

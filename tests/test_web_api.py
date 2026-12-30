@@ -1159,12 +1159,21 @@ def test_prioritize_incomplete_batch_moves_existing_editing_jobs() -> None:
     download_dir.mkdir(parents=True, exist_ok=True)
     video = download_dir / "partial-show.s01e01.mp4"
     video.write_bytes(b"video")
+    publishing_video = download_dir / "partial-show.s01e03.mp4"
+    publishing_video.write_bytes(b"video")
     completed_id = enqueue_series_download(3, "partial-show", 1, 1)
     update_series_download(completed_id, status="COMPLETED", file_path=str(video))
     unfinished_id = enqueue_series_download(3, "partial-show", 1, 2)
+    publishing_download_id = enqueue_series_download(3, "partial-show", 1, 3)
+    update_series_download(
+        publishing_download_id, status="COMPLETED", file_path=str(publishing_video)
+    )
 
     series_job_id = import_series_download_job(require_series_download(completed_id))
     assert series_job_id is not None
+    publishing_job_id = import_series_download_job(require_series_download(publishing_download_id))
+    assert publishing_job_id is not None
+    update_job_status(publishing_job_id, "PUBLISHING")
     other_job_id = create_job("upload", "other.mp4", "其他剧集")
     app = create_app(autostart_worker=False)
     with TestClient(app) as client:
@@ -1181,4 +1190,5 @@ def test_prioritize_incomplete_batch_moves_existing_editing_jobs() -> None:
     second = worker._queue.get_nowait()
     assert first[2] == series_job_id
     assert second[2] == other_job_id
+    assert worker._queue.empty()
     assert require_series_download(unfinished_id)["status"] == "QUEUED"
