@@ -146,6 +146,8 @@ class FakeDevice:
 
     def tap_normalized(self, x: float, y: float) -> None:
         self.taps.append((x, y))
+        if (x, y) == (0.875, 0.044):
+            self.existing_texts.update({"添加标题", "添加作品描述.."})
 
     def screenshot(self, target: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1209,6 +1211,21 @@ def test_douyin_cover_confirm_uses_fixed_top_right_tap() -> None:
     publish_douyin(payload, device)
 
     assert (0.875, 0.044) in device.taps
+
+
+def test_douyin_cover_confirm_retries_until_publish_page_is_visible(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.douyin.time.sleep", lambda _seconds: None)
+    job_id = make_longform_rendered_job()
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+
+    class HiddenPublishPageDevice(FakeDevice):
+        def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+            return False
+
+    device = HiddenPublishPageDevice(existing_texts={"内容由AI生成"})
+    publish_douyin(payload, device)
+
+    assert device.taps.count((0.875, 0.044)) == 3
 
 
 def test_douyin_direct_publish_fails_when_submit_button_remains() -> None:

@@ -94,8 +94,18 @@ def _set_custom_cover(
         device.tap_normalized(0.166, 0.175)
         time.sleep(1.2)
         # 封面编辑器右上角的“保存/下一步”不总是暴露给无障碍树。
-        device.tap_normalized(0.875, 0.044)
-        time.sleep(2.5)
+        for _ in range(3):
+            device.tap_normalized(0.875, 0.044)
+            publish_page_visible = False
+            for _ in range(6):
+                if device.text_exists("添加标题", timeout=0.2) or device.text_exists(
+                    "添加作品描述..", timeout=0.2
+                ):
+                    publish_page_visible = True
+                    break
+                time.sleep(0.5)
+            if publish_page_visible:
+                break
     except ElementNotFoundError as exc:
         if cover_editor_opened:
             device.press_back()
