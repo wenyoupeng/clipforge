@@ -264,6 +264,7 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_content_test_variants_test "
             "ON content_test_variants(test_id)"
         )
+        conn.commit()
         migrate_watch_sources_table(conn)
 
 
