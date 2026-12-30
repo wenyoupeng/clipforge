@@ -698,20 +698,21 @@ def next_queued_series_download() -> dict[str, Any] | None:
 def list_series_download_batch(
     tmdb_id: int, series_slug: str, season: int | None = None, media_type: str = "tv"
 ) -> list[dict[str, Any]]:
-    del season
+    del series_slug, season
     with connect() as conn:
         rows = conn.execute(
             """
             SELECT * FROM series_downloads
-            WHERE tmdb_id = ? AND series_slug = ? AND media_type = ?
+            WHERE tmdb_id = ? AND media_type = ?
             ORDER BY queue_order ASC, season ASC, episode ASC
             """,
-            (tmdb_id, series_slug, media_type),
+            (tmdb_id, media_type),
         ).fetchall()
     return [dict(row) for row in rows]
 
 
 def prioritize_series_download_batch(tmdb_id: int, series_slug: str, media_type: str = "tv") -> int:
+    del series_slug
     with connect() as conn:
         next_priority = int(
             conn.execute("SELECT COALESCE(MAX(priority), 0) + 1 FROM series_downloads").fetchone()[
@@ -722,10 +723,10 @@ def prioritize_series_download_batch(tmdb_id: int, series_slug: str, media_type:
             """
             UPDATE series_downloads
             SET priority = ?, updated_at = ?
-            WHERE tmdb_id = ? AND series_slug = ? AND media_type = ?
+            WHERE tmdb_id = ? AND media_type = ?
               AND status IN ('QUEUED', 'FAILED', 'COMPLETED')
             """,
-            (next_priority, local_now(), tmdb_id, series_slug, media_type),
+            (next_priority, local_now(), tmdb_id, media_type),
         )
     return int(cursor.rowcount or 0)
 

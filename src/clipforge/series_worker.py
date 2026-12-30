@@ -173,11 +173,10 @@ class SeriesDownloadWorker:
     @staticmethod
     def _ordered_batches() -> list[list[dict[str, Any]]]:
         rows = list_series_downloads(limit=100000)
-        grouped: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
+        grouped: dict[tuple[int, str], list[dict[str, Any]]] = {}
         for row in sorted(rows, key=lambda item: int(item.get("queue_order") or 0)):
             key = (
                 int(row["tmdb_id"]),
-                str(row["series_slug"]),
                 str(row.get("media_type") or "tv"),
             )
             grouped.setdefault(key, []).append(row)
@@ -229,7 +228,6 @@ class SeriesDownloadWorker:
         prioritized_keys = {
             (
                 int(batch[0]["tmdb_id"]),
-                str(batch[0]["series_slug"]),
                 str(batch[0].get("media_type") or "tv"),
             )
             for batch in prioritized
@@ -237,7 +235,6 @@ class SeriesDownloadWorker:
         for batch in batches:
             key = (
                 int(batch[0]["tmdb_id"]),
-                str(batch[0]["series_slug"]),
                 str(batch[0].get("media_type") or "tv"),
             )
             if key in prioritized_keys:

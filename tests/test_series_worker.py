@@ -280,3 +280,15 @@ def test_scheduler_reprioritizes_existing_longform_jobs(tmp_path) -> None:
 
     assert scheduler._queue.get()[2] == second_job
     assert scheduler._queue.get()[2] == first_job
+
+
+def test_same_show_with_different_slugs_is_one_download_batch() -> None:
+    from clipforge.db import list_series_download_batch, prioritize_series_download_batch
+
+    manual_id = enqueue_series_download(99, "manual-slug", 3, 1)
+    formal_id = enqueue_series_download(99, "formal-slug", 3, 2)
+
+    batch = list_series_download_batch(99, "formal-slug", media_type="tv")
+
+    assert {str(row["id"]) for row in batch} == {manual_id, formal_id}
+    assert prioritize_series_download_batch(99, "formal-slug", "tv") == 2

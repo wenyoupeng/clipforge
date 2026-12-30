@@ -990,16 +990,16 @@ def _series_download_views() -> list[dict[str, Any]]:
 
 
 def _series_batch_views(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    grouped: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
+    grouped: dict[tuple[int, str], list[dict[str, Any]]] = {}
     for row in rows:
         key = (
             int(row["tmdb_id"]),
-            str(row["series_slug"]),
             str(row.get("media_type") or "tv"),
         )
         grouped.setdefault(key, []).append(row)
     batches: list[dict[str, Any]] = []
-    for (tmdb_id, slug, media_type), items in grouped.items():
+    for (tmdb_id, media_type), items in grouped.items():
+        slug = str(items[0].get("series_slug") or "")
         items.sort(key=lambda item: (int(item.get("season") or 0), int(item.get("episode") or 0)))
         total = len(items)
         completed = sum(1 for item in items if item["status"] == "COMPLETED")
@@ -1156,14 +1156,12 @@ def _has_earlier_incomplete_series_batch(item: dict[str, Any]) -> bool:
     )
     current_key = (
         int(item["tmdb_id"]),
-        str(item["series_slug"]),
         str(item.get("media_type") or "tv"),
     )
-    earlier: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
+    earlier: dict[tuple[int, str], list[dict[str, Any]]] = {}
     for row in rows:
         key = (
             int(row["tmdb_id"]),
-            str(row["series_slug"]),
             str(row.get("media_type") or "tv"),
         )
         if key == current_key or int(row.get("queue_order") or 0) >= current_order:
