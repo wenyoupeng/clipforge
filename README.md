@@ -191,6 +191,7 @@ cd /opt/apps/clipforge
 git pull --ff-only
 cp .env.example .env  # 首次部署才执行；已有 .env 不要覆盖密钥
 # 按服务器实际网络设置:DOCKER_EXTERNAL_NETWORK=devpilot_default 或 devpilot
+# 生产 .env 中设置 CLIPFORGE_HOST_PORT=18081,避免 compose 文件更新后端口回退
 sudo docker compose up -d --build
 curl -I http://127.0.0.1:18081/
 sudo home-site add clip 18081
