@@ -696,11 +696,11 @@ def _draw_daily_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None
         draw.text((1050, 745), "国界穿过会议室", font=small, fill="#ffb4b0")
         return
     items = [
-        ("上学", 670, 390),
-        ("购物", 970, 390),
-        ("报警", 1270, 390),
-        ("装修", 820, 650),
-        ("收信", 1120, 650),
+        ("居民", 670, 390),
+        ("商店", 970, 390),
+        ("街道", 1270, 390),
+        ("房屋", 820, 650),
+        ("卧室", 1120, 650),
     ]
     for label, x, y in items:
         draw.rounded_rectangle(
@@ -716,9 +716,19 @@ def _draw_comparison_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) ->
     font = load_font(44)
     small = load_font(35)
     service_cost = "污水" in scene.narration or "垃圾" in scene.narration
-    left_title = "荷兰辖区" if service_cost else "荷兰规则"
-    right_title = "比利时辖区" if service_cost else "比利时规则"
-    rows = ["垃圾收走", "污水处理"] if service_cost else ["税收", "学校", "审批"]
+    front_door = "前门" in scene.narration
+    if service_cost:
+        left_title = "荷兰辖区"
+        right_title = "比利时辖区"
+        rows = ["垃圾收走", "污水处理"]
+    elif front_door:
+        left_title = "国界位置"
+        right_title = "市政归属"
+        rows = ["穿过建筑", "看前门判断"]
+    else:
+        left_title = "一层事实"
+        right_title = "另一层规则"
+        rows = ["位置", "归属", "执行"]
     draw.rounded_rectangle(
         (540, 310, 1040, 760), radius=32, fill="#102b42", outline="#5aa7ff", width=4
     )
@@ -727,9 +737,13 @@ def _draw_comparison_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) ->
     )
     _draw_centered(draw, 350, left_title, font, "#d9ecff", 790)
     _draw_centered(draw, 350, right_title, font, "#dffff7", 1410)
-    for index, text in enumerate(rows):
-        _draw_centered(draw, 460 + index * 90, text, small, "#ffffff", 790)
-        _draw_centered(draw, 460 + index * 90, text, small, "#ffffff", 1410)
+    if front_door:
+        row_pairs = [("穿过建筑", "需要归属"), ("仍然存在", "看前门判断")]
+    else:
+        row_pairs = [(text, text) for text in rows]
+    for index, (left_text, right_text) in enumerate(row_pairs):
+        _draw_centered(draw, 460 + index * 90, left_text, small, "#ffffff", 790)
+        _draw_centered(draw, 460 + index * 90, right_text, small, "#ffffff", 1410)
     draw.line((1100, 300, 1100, 780), fill="#f25f5c", width=10)
     if service_cost:
         draw.rounded_rectangle(
