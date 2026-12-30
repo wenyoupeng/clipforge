@@ -14,7 +14,7 @@ from clipforge.db import (
     requeue_interrupted_series_downloads,
     update_series_download,
 )
-from clipforge.pipeline.series_download import download_series_episode
+from clipforge.pipeline.series_download import DownloadWindowPaused, download_series_episode
 from clipforge.series_import import import_series_download_job
 
 logger = logging.getLogger(__name__)
@@ -117,6 +117,14 @@ class SeriesDownloadWorker:
                     settings.series_download_start_time, settings.series_download_end_time
                 ),
             )
+        except DownloadWindowPaused:
+            update_series_download(
+                download_id,
+                status="QUEUED",
+                progress_step="已到下载时段结束\uff0c今晚 21:00 自动继续",
+                error_message="",
+            )
+            return
         except Exception as exc:
             if not series_download_window_open(
                 settings.series_download_start_time, settings.series_download_end_time

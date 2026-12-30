@@ -208,6 +208,27 @@ def test_download_timeout_at_window_end_requeues_instead_of_failing(
     assert "今晚 21:00 自动继续" in str(row["progress_step"])
 
 
+def test_download_window_pause_requeues_even_before_clock_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from clipforge.pipeline.series_download import DownloadWindowPaused
+
+    download_id = enqueue_series_download(1, "first-show", 1, 1)
+
+    def pause(*args: object, **kwargs: object) -> EpisodeDownloadResult:
+        raise DownloadWindowPaused("下载时段结束")
+
+    monkeypatch.setattr("clipforge.series_worker.download_series_episode", pause)
+    monkeypatch.setattr(
+        "clipforge.series_worker.series_download_window_open", lambda *args, **kwargs: True
+    )
+    SeriesDownloadWorker()._process(require_series_download(download_id))
+
+    row = require_series_download(download_id)
+    assert row["status"] == "QUEUED"
+    assert "今晚 21:00 自动继续" in str(row["progress_step"])
+
+
 def test_series_download_deadline_is_next_morning() -> None:
     from datetime import datetime
 

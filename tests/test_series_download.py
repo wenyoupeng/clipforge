@@ -367,3 +367,70 @@ def test_movie_embed_uses_movie_endpoint_and_output_name() -> None:
     assert media_output_dir(Path("data/series"), "clayface", 0, "movie") == Path(
         "data/series/clayface/movie"
     )
+
+
+def test_subtitle_timeout_at_deadline_pauses_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import time
+
+    from clipforge.pipeline.series_download import DownloadWindowPaused, _download_subtitle
+
+    def fake_run(command: list[str], *, timeout: float = 600) -> None:
+        raise RuntimeError(f"command timed out after {timeout}s: ffmpeg")
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.run_command", fake_run)
+    streams = EpisodeStreams(
+        source="test",
+        embed_url="https://embed.example/player",
+        video_m3u8="https://cdn.example/master.m3u8",
+        subtitle_m3u8="https://cdn.example/subs.m3u8",
+    )
+
+    with pytest.raises(DownloadWindowPaused):
+        _download_subtitle(
+            streams,
+            tmp_path,
+            "show.s01e01",
+            deadline_ts=time.time() + 1,
+        )
+
+
+def test_cached_episode_resumes_missing_subtitle(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import json
+
+    out_dir = tmp_path / "show" / "S01"
+    out_dir.mkdir(parents=True)
+    target = out_dir / "show.s01e01.mp4"
+    with target.open("wb") as handle:
+        handle.truncate(101 * 1024 * 1024)
+    subtitle = out_dir / "show.s01e01.en.srt"
+    metadata = {
+        "source": "test",
+        "embed_url": "https://embed.example/player",
+        "video_m3u8": "https://cdn.example/master.m3u8",
+        "subtitle_m3u8": "https://cdn.example/subs.m3u8",
+    }
+    (out_dir / "show.s01e01.source.json").write_text(json.dumps(metadata), encoding="utf-8")
+
+    monkeypatch.setattr(
+        "clipforge.pipeline.series_download.video_info",
+        lambda path: (60.0, 1920, 1080, True),
+    )
+    monkeypatch.setattr(
+        "clipforge.pipeline.series_download.validate_episode_streams",
+        lambda streams, *, proxy="": streams,
+    )
+
+    def fake_subtitle(*args: object, **kwargs: object) -> Path:
+        subtitle.write_text("subtitle", encoding="utf-8")
+        return subtitle
+
+    monkeypatch.setattr("clipforge.pipeline.series_download._download_subtitle", fake_subtitle)
+
+    result = download_series_episode(1, "show", 1, 1, root=tmp_path)
+
+    assert result.source == "cached"
+    assert result.subtitle_path == str(subtitle)
