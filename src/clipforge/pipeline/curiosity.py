@@ -604,7 +604,7 @@ def _draw_map_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
                 width=3,
             )
     else:
-        counter = [(1040, 470), (1190, 450), (1220, 555), (1060, 570)]
+        counter = [(900, 450), (1010, 430), (1040, 520), (920, 540)]
         draw.polygon(counter, fill=netherlands, outline="#e1f0ff")
     border_points = [
         (620, 540),
