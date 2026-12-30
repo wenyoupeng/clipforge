@@ -10,6 +10,10 @@ from PIL import ImageFont
 from clipforge.config import get_settings
 
 
+class CommandTimeoutError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class CommandResult:
     args: list[str]
@@ -29,7 +33,7 @@ async def _exec_bytes(command: list[str], timeout: float) -> tuple[int, bytes, b
     except TimeoutError as exc:
         process.kill()
         await process.wait()
-        raise RuntimeError(f"command timed out after {timeout}s: {command[0]}") from exc
+        raise CommandTimeoutError(f"command timed out after {timeout}s: {command[0]}") from exc
     return process.returncode or 0, stdout, stderr
 
 

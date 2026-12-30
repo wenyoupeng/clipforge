@@ -17,7 +17,12 @@ from urllib.parse import urlsplit
 import httpx
 from curl_cffi import requests as curl_requests
 
-from clipforge.pipeline.common import _run_coro_in_thread, run_command, video_info
+from clipforge.pipeline.common import (
+    CommandTimeoutError,
+    _run_coro_in_thread,
+    run_command,
+    video_info,
+)
 
 ProgressCallback = Callable[[str], None]
 
@@ -40,10 +45,6 @@ def _raise_if_deadline_reached(deadline_ts: float | None) -> None:
         raise DownloadWindowPaused("已到达下载时段结束时间")
 
 
-def _is_timeout_error(exc: RuntimeError) -> bool:
-    return "timed out" in str(exc)
-
-
 def _run_command_stream_with_deadline(
     command: list[str],
     *,
@@ -54,8 +55,8 @@ def _run_command_stream_with_deadline(
     timeout, capped = _deadline_timeout(default_timeout, deadline_ts)
     try:
         return run_command_stream(command, timeout=timeout, on_line=on_line)
-    except RuntimeError as exc:
-        if capped and _is_timeout_error(exc):
+    except CommandTimeoutError as exc:
+        if capped:
             raise DownloadWindowPaused("下载时段结束\uff0c任务暂停到下一时段继续") from exc
         raise
 
@@ -66,8 +67,8 @@ def _run_command_with_deadline(
     timeout, capped = _deadline_timeout(default_timeout, deadline_ts)
     try:
         run_command(command, timeout=timeout)
-    except RuntimeError as exc:
-        if capped and _is_timeout_error(exc):
+    except CommandTimeoutError as exc:
+        if capped:
             raise DownloadWindowPaused("下载时段结束\uff0c任务暂停到下一时段继续") from exc
         raise
 
@@ -108,7 +109,7 @@ async def _exec_stream(
         process.kill()
         await process.wait()
         await reader
-        raise RuntimeError(f"command timed out after {timeout}s: {command[0]}") from exc
+        raise CommandTimeoutError(f"command timed out after {timeout}s: {command[0]}") from exc
     await reader
     return process.returncode or 0, "\n".join(tail)
 

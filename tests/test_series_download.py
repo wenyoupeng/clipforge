@@ -374,10 +374,11 @@ def test_subtitle_timeout_at_deadline_pauses_download(
 ) -> None:
     import time
 
+    from clipforge.pipeline.common import CommandTimeoutError
     from clipforge.pipeline.series_download import DownloadWindowPaused, _download_subtitle
 
     def fake_run(command: list[str], *, timeout: float = 600) -> None:
-        raise RuntimeError(f"command timed out after {timeout}s: ffmpeg")
+        raise CommandTimeoutError(f"command timed out after {timeout}s: ffmpeg")
 
     monkeypatch.setattr("clipforge.pipeline.series_download.run_command", fake_run)
     streams = EpisodeStreams(
@@ -434,3 +435,31 @@ def test_cached_episode_resumes_missing_subtitle(
 
     assert result.source == "cached"
     assert result.subtitle_path == str(subtitle)
+
+
+def test_subtitle_upstream_error_text_is_not_window_pause(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import time
+
+    from clipforge.pipeline.series_download import _download_subtitle
+
+    def fake_run(command: list[str], *, timeout: float = 600) -> None:
+        raise RuntimeError("command failed (1): ffmpeg\nupstream connection timed out")
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.run_command", fake_run)
+    streams = EpisodeStreams(
+        source="test",
+        embed_url="https://embed.example/player",
+        video_m3u8="https://cdn.example/master.m3u8",
+        subtitle_m3u8="https://cdn.example/subs.m3u8",
+    )
+
+    result = _download_subtitle(
+        streams,
+        tmp_path,
+        "show.s01e01",
+        deadline_ts=time.time() + 1,
+    )
+
+    assert result is None
