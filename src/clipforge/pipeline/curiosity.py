@@ -614,7 +614,7 @@ def _draw_map_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
                 outline="#e1f0ff",
                 width=3,
             )
-    else:
+    elif scene.visual == "map_hook":
         counter = [(900, 450), (1010, 430), (1040, 520), (920, 540)]
         draw.polygon(counter, fill=netherlands, outline="#e1f0ff")
     border_points = [
@@ -626,7 +626,7 @@ def _draw_map_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
         (1400, 510),
         (1550, 560),
     ]
-    if scene.visual != "nested_map":
+    if scene.visual == "map_hook":
         draw.line(border_points, fill=accent, width=13, joint="curve")
         for x, y in border_points:
             draw.ellipse((x - 13, y - 13, x + 13, y + 13), fill="#fff3f3", outline=accent, width=5)
