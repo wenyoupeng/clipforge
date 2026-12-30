@@ -474,6 +474,12 @@ def revise_curiosity_script(
     return CuriosityScript.model_validate(payload)
 
 
+def _can_use_report_after_rejection(
+    report: LongformAcceptance, independent_rejection: bool
+) -> bool:
+    return not report.green or not independent_rejection or report.source != "deterministic"
+
+
 def curiosity_plan_job(job_id: str) -> CuriosityScript:
     from clipforge.db import require_job
 
@@ -481,11 +487,14 @@ def curiosity_plan_job(job_id: str) -> CuriosityScript:
     topic_slug = str(job.get("source_value") or "").replace("curiosity://", "").strip()
     script = generate_curiosity_script(job_id, topic_slug)
     report = accept_curiosity_script(job_id, script)
+    independent_rejection = not report.green and report.source != "deterministic"
     if not report.green:
         try:
             revised = revise_curiosity_script(job_id, script, report)
             revised_report = accept_curiosity_script(job_id, revised)
-            if revised_report.green or revised_report.score >= report.score:
+            if (
+                revised_report.green or revised_report.score >= report.score
+            ) and _can_use_report_after_rejection(revised_report, independent_rejection):
                 script = revised
                 report = revised_report
         except (
@@ -501,7 +510,9 @@ def curiosity_plan_job(job_id: str) -> CuriosityScript:
     if not report.green:
         fallback = fallback_curiosity_script(topic_slug)
         fallback_report = accept_curiosity_script(job_id, fallback)
-        if fallback_report.green or fallback_report.score >= report.score:
+        if (
+            fallback_report.green or fallback_report.score >= report.score
+        ) and _can_use_report_after_rejection(fallback_report, independent_rejection):
             script = fallback
             report = fallback_report
     job_dir = get_settings().jobs_dir / job_id

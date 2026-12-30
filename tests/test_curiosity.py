@@ -106,6 +106,47 @@ def test_curiosity_plan_revises_rejected_script(monkeypatch: pytest.MonkeyPatch)
     assert len(revise_calls) == 1
 
 
+def test_independent_rejection_is_not_erased_by_deterministic_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job_id = create_job(
+        "topic",
+        "curiosity://baarle-border-town",
+        "被国界切碎的小镇",
+        pipeline_type="curiosity",
+        content_direction="curiosity",
+    )
+    script = compact_curiosity_script()
+    reports = iter(
+        [
+            LongformAcceptance(
+                green=False, score=55, summary="独立验收驳回", issues=[], source="deterministic+llm"
+            ),
+            LongformAcceptance(
+                green=True,
+                score=88,
+                summary="预算耗尽后的结构绿灯",
+                issues=[],
+                source="deterministic",
+            ),
+            LongformAcceptance(
+                green=True,
+                score=88,
+                summary="预算耗尽后的结构绿灯",
+                issues=[],
+                source="deterministic",
+            ),
+        ]
+    )
+    monkeypatch.setattr(curiosity_module, "generate_curiosity_script", lambda *_args: script)
+    monkeypatch.setattr(curiosity_module, "revise_curiosity_script", lambda *_args: script)
+    monkeypatch.setattr(
+        curiosity_module, "accept_curiosity_script", lambda *_args, **_kwargs: next(reports)
+    )
+    with pytest.raises(ValueError, match="怪事图解验收未通过"):
+        curiosity_module.curiosity_plan_job(job_id)
+
+
 def test_curiosity_plan_job_writes_script_and_acceptance() -> None:
     job_id = create_job(
         "topic",
