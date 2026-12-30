@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+import clipforge.pipeline.curiosity as curiosity_module
 from clipforge.config import get_settings
 from clipforge.db import connect, create_job, init_db, migrate_jobs_table
 from clipforge.llm_client import LLMClient
@@ -19,6 +20,7 @@ from clipforge.pipeline.curiosity import (
     render_curiosity_job,
     validate_curiosity_script,
 )
+from clipforge.pipeline.longform_acceptance import LongformAcceptance
 from clipforge.schemas import load_storyboard
 
 
@@ -70,6 +72,38 @@ def test_fallback_curiosity_script_is_valid_and_has_distributed_viewpoints() -> 
     assert len(script.sources) >= 2
     assert sum(scene.viewpoint for scene in script.scenes) >= 2
     assert any(scene.viewpoint for scene in script.scenes[len(script.scenes) // 2 :])
+
+
+def test_curiosity_plan_revises_rejected_script(monkeypatch: pytest.MonkeyPatch) -> None:
+    job_id = create_job(
+        "topic",
+        "curiosity://baarle-border-town",
+        "被国界切碎的小镇",
+        pipeline_type="curiosity",
+        content_direction="curiosity",
+    )
+    initial = compact_curiosity_script()
+    revised = compact_curiosity_script().model_copy(update={"title": "修订后的巴勒"})
+    reports = iter(
+        [
+            LongformAcceptance(green=False, score=55, summary="驳回", issues=[]),
+            LongformAcceptance(green=True, score=86, summary="通过", issues=[]),
+        ]
+    )
+    revise_calls = []
+    monkeypatch.setattr(curiosity_module, "generate_curiosity_script", lambda *_args: initial)
+    monkeypatch.setattr(
+        curiosity_module, "accept_curiosity_script", lambda *_args, **_kwargs: next(reports)
+    )
+
+    def fake_revise(*args):
+        revise_calls.append(args)
+        return revised
+
+    monkeypatch.setattr(curiosity_module, "revise_curiosity_script", fake_revise)
+    script = curiosity_module.curiosity_plan_job(job_id)
+    assert script.title == "修订后的巴勒"
+    assert len(revise_calls) == 1
 
 
 def test_curiosity_plan_job_writes_script_and_acceptance() -> None:

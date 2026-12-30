@@ -15,6 +15,7 @@ from clipforge.pipeline.common import load_font, media_duration, run_command
 from clipforge.pipeline.longform_acceptance import (
     AcceptanceIssue,
     LongformAcceptance,
+    acceptance_feedback,
     dump_longform_acceptance,
 )
 from clipforge.pipeline.tts import synthesize_text, trim_silence
@@ -86,13 +87,15 @@ CURIOSITY_TOPICS: dict[str, dict[str, Any]] = {
         "category": "地理不对劲",
         "key_facts": [
             "比利时巴勒海托赫由多块散落在荷兰境内的土地组成,荷兰巴勒拿骚又在其中嵌套小块土地。",
-            "欧盟地区资料记载,巴勒海托赫由 22 块比利时土地组成,荷兰领土又在最大的比利时地块内形成 7 块反飞地。",
-            "边界会穿过街道、商店、房屋,个别情况下甚至穿过卧室。",
+            "欧盟地区资料记载,巴勒海托赫由 22 块比利时土地组成,荷兰领土又在两块最大的比利时地块内形成 7 块反飞地。",
+            "边界会穿过街道、商店、房屋,个别情况下甚至穿过卧室;欧盟资料还记载,某栋公寓楼出现一层属于荷兰、另一层属于比利时的水平国界。",
             "这种格局源于中世纪领主分封和土地 parcel 归属,而不是现代城市规划。",
             "1648 年《明斯特条约》后,南北荷兰分治让这些土地归属获得国界意义。",
             "比利时独立后,1843 年边界协议无法在这里画出一条连续线,只能逐块土地登记归属。",
             "当地长期用前门位置判断一栋房子属于哪个市政辖区。",
             "直到 1995 年,最后一批飞地边界才被正式确定并承认为国界。",
+            "两地共用市政厅,会议室被国界分开,比利时和荷兰警察在其中并肩工作。",
+            "污水处理和生活垃圾收集等事务依赖两地深度合作;欧盟资料指出,这种合作耗时,最严格的规则往往占优,规模效应受限。",
         ],
         "sources": [
             "https://en.visitbaarle.com/informatie/geschiedenis",
@@ -117,72 +120,72 @@ def fallback_curiosity_script(topic_slug: str) -> CuriosityScript:
     scene_data = [
         (
             "房子里有一条国界",
-            "这条线不是马路标线,而是真正的国界。它穿过街道、商店,甚至穿过居民的房子,生活在这里的人一天可能跨国很多次。",
+            "这条线不是马路标线,而是真正的国界。它穿过街道、商店,甚至穿过居民卧室。更麻烦的是,房子是一整栋,它到底归哪个市政辖区?",
             "border_house",
             "一条线切开生活",
             False,
         ),
         (
-            "两个巴勒叠在一起",
-            "这个地方叫巴勒。荷兰有一个巴勒拿骚,比利时有一个巴勒海托赫,两个小镇不是隔着边界相望,而是像拼图一样互相嵌进去。",
-            "nested_map",
-            "荷兰里面套比利时",
+            "前门决定归哪边",
+            "当地长期用前门的位置,判断一栋房子归哪个市政辖区。这个办法解决的是市政归属,穿过建筑的国界仍然存在。",
+            "border_house",
+            "前门就是判断标准",
             False,
         ),
         (
-            "飞地里面还有飞地",
-            "更离谱的是,比利时土地散落在荷兰境内,荷兰土地又反过来嵌在比利时地块里。欧盟资料记载,这里有二十二块比利时土地和七块荷兰反飞地。",
+            "两大地块内嵌七块",
+            "比利时的巴勒海托赫,是散落在荷兰巴勒拿骚境内的多块土地。其中有二十二块比利时土地;两块最大地块里,又嵌着七块荷兰反飞地。",
             "nested_map",
             "二十二块套七块",
             False,
         ),
         (
-            "答案不在现代地图",
-            "这不是现代人故意设计的奇观,而是中世纪领主分封留下的碎片。当年土地、佃户和效忠关系可以分开计算,国界概念还没有今天这么整齐。",
+            "答案在中世纪地块",
+            "这些碎块不是现代城市规划的结果,而是源于中世纪领主分封和一块块土地归属。要理解今天,先得承认它本来就不是按国家边界设计的。",
             "history_timeline",
             "中世纪留下的碎片",
             False,
         ),
         (
-            "战争把它变成国界",
-            "一六四八年明斯特条约结束八十年战争,南北荷兰分治。原本只是领主之间的地块差异,从此突然变成两个政治实体之间的真正边界。",
+            "地块有了国界意义",
+            "一六四八年明斯特条约后,南北荷兰分治,原本这些土地归属开始获得国界意义。注意,这还不是说每条细碎边界都在当年被最终画完。",
             "history_timeline",
-            "1648 年变成分界线",
+            "1648 年后意义改变",
             False,
         ),
         (
-            "连委员会都画不出直线",
-            "比利时独立后,一八四三年的边界委员会发现这里根本画不出连续国界,只能退而求其次,逐块登记每片土地到底归哪一边。",
+            "国界只能逐块登记",
+            "比利时独立后,一八四三年的边界协议发现这里画不出一条连续线,只能逐块登记土地归属。也就是说,被处理的不是一条线,而是一堆碎片。",
             "cause_map",
             "只能逐块登记",
             False,
         ),
         (
-            "前门决定你住哪国",
-            "因为边界会穿过房子,当地长期用一个很直接的办法判断归属:前门开在哪一边,这栋房子就算哪个市政辖区。听上去离谱,却是现实规则。",
-            "border_house",
-            "前门决定国籍辖区",
+            "最后一刻到一九九五",
+            "这套确认过程并未停在一八四三年。最后一批飞地边界直到一九九五年才被正式确定并承认为国界,细碎格局由此被完整确认下来。",
+            "history_timeline",
+            "1995 年最终确认",
             False,
         ),
         (
-            "真正麻烦的是日常生活",
-            "真正的问题不是地图上好不好看,而是生活成本被切碎。税收、学校、邮政服务、施工审批和紧急救援,都可能因为几米距离进入另一套系统。",
+            "会议室也被切开",
+            "这种碎片没有停在地图上。两地共用市政厅,会议室被国界分开,比利时和荷兰警察在里面并肩工作,日常治理必须先跨过这条线。",
             "daily_life",
-            "几米距离两套系统",
+            "警察在国界两边协作",
+            False,
+        ),
+        (
+            "方便是靠协作买的",
+            "居民住的是完整房子,也需要垃圾收走、污水处理;这些日常服务都依赖两个辖区持续协调。欧盟资料说,这种协作耗时,最严格规则往往占优,规模效应受限。",
+            "rule_comparison",
+            "协作本身就有成本",
             True,
         ),
         (
-            "为什么不干脆抹平",
-            "关键不在能不能画一条直线,而在每一块土地都牵着产权、历史和居民身份。看似简单的抹平,实际上意味着重新分配 现实成本。",
+            "复杂也能被使用",
+            "材料没有交代为什么没有人改成连续边界,但逐块确认、前门规则和跨境协作说明它已有运行办法。我认为真正值得注意的是:复杂边界不是免费奇观,成本由长期协调承担。",
             "insight",
-            "直线背后都是成本",
-            True,
-        ),
-        (
-            "它不是奇观,是惯性",
-            "这个小镇最讽刺的地方在于,大家都知道它不方便,却没有人能轻易承担改变它的代价。很多世界怪事不是被设计出来的,而是被历史惯性保留下来的。",
-            "next_hook",
-            "怪事来自历史惯性",
+            "成本由协作承担",
             True,
         ),
     ]
@@ -220,14 +223,14 @@ def _curiosity_prompt(topic_slug: str) -> str:
 {facts}
 编辑原则:
 - 输出 8-10 个场景;第一场景直接给视觉谜题,不先讲背景。
+- 结构优先形成“视觉谜题→可执行规则或核心矛盾→空间/事实结构→历史来源→现实服务成本→独立判断→证据边界内结论”。
 - 每段 narration 45-90 字,口语化,必须讲清因果;不要为了短而牺牲理解。
 - 至少 2 个场景标记 viewpoint=true,输出基于事实的独立判断;至少 1 个观点场景必须在后半段,不能全堆开头。
 - 历史场景必须按时间顺序推进;观点段不要打断 1648 到 1843 这类连续历史解释。
-- 中段必须落到居民、店主、学校、邮政、审批或救援等具体现实处境,不要只讲空间奇观。
-- 结尾只收束一次,不要用两个场景重复同一个总结。
+- 只能使用给定事实描写人的处境;不得编造税务、医疗、教育、救援、办事成本或居民态度。
+- 如果事实只能解释它如何形成、登记和沿用,结尾就明确说出证据边界,不要冒充解释了为什么没有重划。
 - heading 不超过 12 字,caption 不超过 14 字。
 - visual 只能选: map_hook,nested_map,border_house,history_timeline,daily_life,rule_comparison,cause_map,insight,next_hook。
-- 结尾必须回答“它为什么一直存在”,并留下同系列下一个怪事的期待。
 只返回 JSON,不要 Markdown:
 {{
   "title":"{topic['title']}",
@@ -347,7 +350,7 @@ def _curiosity_acceptance_prompt(
 - 场景顺序是否能形成“反常现象→具体影响→历史原因→现实代价→独立判断”的因果链。
 - 是否落到人的真实处境,而不是只讲地图或冷知识。
 - 是否至少有后半段独立观点;观点必须基于事实,不能空泛喊口号。
-- 结尾是否回答“为什么一直存在”,而不是流水账结束。
+- 结尾是否解释它如何形成、确认并延续;若事实不足以回答“为什么没有重划”,应明确证据边界而不是编造。
 - 不要把合理的视觉抽象误判为侵权;该流水线使用自制地图/图解,不需要外部视频素材。
 评分 0-100;green 只有观众能看懂且内容不只是冷知识复述时才为 true。
 只返回 JSON,不要 Markdown:
@@ -434,6 +437,43 @@ def accept_curiosity_script(
         return deterministic
 
 
+def _curiosity_revision_prompt(script: CuriosityScript, report: LongformAcceptance) -> str:
+    facts = "\n".join(f"- {fact}" for fact in script.key_facts)
+    feedback = acceptance_feedback(report, limit=8)
+    return f"""
+你是“世界怪事原创图解”的编导。独立验收已经驳回了上一版脚本,请根据验收意见重写成完整新版本。
+选题:{script.title}
+允许使用的事实:
+{facts}
+验收问题与修改建议:
+{feedback or '无'}
+上一版 JSON:
+{script.model_dump_json()}
+重写要求:
+-- 必须逐条吸收验收建议,但只能使用允许事实,不能为了补上人的处境而编造税务、医疗、教育、救援或具体损失。
+-- 场景顺序优先形成“视觉谜题→地图结构→历史来源→当下房屋/前门规则→独立判断→有限结论”。
+-- 如果没有证据证明“为什么不重划”,结尾只解释它如何被登记、确认并沿用,不要冒充完整回答。
+-- 输出 8-10 个场景,每段 narration 45-90 字,至少 2 个 viewpoint=true 且至少 1 个在后半段。
+-- heading 不超过 12 字,caption 不超过 14 字;visual 只能沿用上一版出现过的枚举值。
+只返回完整 JSON,不要 Markdown,字段结构与上一版一致,但不得包含 key_facts 和 sources 字段。
+""".strip()
+
+
+def revise_curiosity_script(
+    job_id: str, script: CuriosityScript, report: LongformAcceptance
+) -> CuriosityScript:
+    text = LLMClient(job_id).chat_text(
+        [{"role": "user", "content": _curiosity_revision_prompt(script, report)}],
+        stage="curiosity_revision",
+        json_response=True,
+    )
+    payload = _extract_json(text)
+    payload["topic_slug"] = script.topic_slug
+    payload["key_facts"] = list(script.key_facts)
+    payload["sources"] = list(script.sources)
+    return CuriosityScript.model_validate(payload)
+
+
 def curiosity_plan_job(job_id: str) -> CuriosityScript:
     from clipforge.db import require_job
 
@@ -441,6 +481,29 @@ def curiosity_plan_job(job_id: str) -> CuriosityScript:
     topic_slug = str(job.get("source_value") or "").replace("curiosity://", "").strip()
     script = generate_curiosity_script(job_id, topic_slug)
     report = accept_curiosity_script(job_id, script)
+    if not report.green:
+        try:
+            revised = revise_curiosity_script(job_id, script, report)
+            revised_report = accept_curiosity_script(job_id, revised)
+            if revised_report.green or revised_report.score >= report.score:
+                script = revised
+                report = revised_report
+        except (
+            OpenAIError,
+            httpx.HTTPError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            logger.warning("curiosity revision failed for %s: %s", job_id, exc)
+    if not report.green:
+        fallback = fallback_curiosity_script(topic_slug)
+        fallback_report = accept_curiosity_script(job_id, fallback)
+        if fallback_report.green or fallback_report.score >= report.score:
+            script = fallback
+            report = fallback_report
     job_dir = get_settings().jobs_dir / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     dump_curiosity_script(job_dir / "curiosity_script.json", script)
