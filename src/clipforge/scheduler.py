@@ -242,7 +242,14 @@ def cleanup_old_job_files(retention_days: int | None = None) -> int:
             continue
         job_dir = settings.jobs_dir / str(job["id"])
         removed = False
-        for relative in ("raw.mp4", "previews", "audio", "segments"):
+        for relative in (
+            "raw.mp4",
+            "previews",
+            "audio",
+            "segments",
+            "curiosity_scenes",
+            "curiosity_segments",
+        ):
             target = job_dir / relative
             if target.is_dir():
                 shutil.rmtree(target)
