@@ -1143,3 +1143,42 @@ def test_manual_import_order_includes_later_episodes_of_earlier_series() -> None
     assert _has_earlier_incomplete_series_batch(require_series_download(current_id)) is True
     update_series_download(earlier_later, status="COMPLETED")
     assert _has_earlier_incomplete_series_batch(require_series_download(current_id)) is False
+
+
+def test_prioritize_incomplete_batch_moves_existing_editing_jobs() -> None:
+    from clipforge.config import get_settings
+    from clipforge.db import (
+        create_job,
+        enqueue_series_download,
+        require_series_download,
+        update_series_download,
+    )
+    from clipforge.series_import import import_series_download_job
+
+    download_dir = get_settings().series_download_dir / "partial-show" / "season-1"
+    download_dir.mkdir(parents=True, exist_ok=True)
+    video = download_dir / "partial-show.s01e01.mp4"
+    video.write_bytes(b"video")
+    completed_id = enqueue_series_download(3, "partial-show", 1, 1)
+    update_series_download(completed_id, status="COMPLETED", file_path=str(video))
+    unfinished_id = enqueue_series_download(3, "partial-show", 1, 2)
+
+    series_job_id = import_series_download_job(require_series_download(completed_id))
+    assert series_job_id is not None
+    other_job_id = create_job("upload", "other.mp4", "其他剧集")
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        worker = app.state.worker
+        worker.submit(other_job_id)
+        worker.submit(series_job_id)
+        response = client.post(
+            f"/series/downloads/{completed_id}/prioritize", follow_redirects=False
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/series")
+    first = worker._queue.get_nowait()
+    second = worker._queue.get_nowait()
+    assert first[2] == series_job_id
+    assert second[2] == other_job_id
+    assert require_series_download(unfinished_id)["status"] == "QUEUED"

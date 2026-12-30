@@ -94,7 +94,7 @@ from clipforge.pipeline.validator import validate_storyboard_timing
 from clipforge.publish.device import ADBDevice
 from clipforge.scheduler import ClipForgeScheduler
 from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_storyboard
-from clipforge.series_import import import_series_download_job
+from clipforge.series_import import find_series_download_job, import_series_download_job
 from clipforge.series_worker import SeriesDownloadWorker, series_download_window_open
 from clipforge.tmdb import search_media, tv_series_episode_plan
 
@@ -1221,20 +1221,25 @@ def prioritize_series_download_endpoint(request: Request, download_id: str) -> R
     batch = list_series_download_batch(
         int(item["tmdb_id"]), str(item["series_slug"]), media_type=media_type
     )
-    if batch and all(str(row["status"]) == "COMPLETED" for row in batch):
-        first_job_id = ""
-        job_ids: set[str] = set()
-        for row in batch:
-            job_id = import_series_download_job(row)
-            if job_id:
-                first_job_id = first_job_id or job_id
-                job_ids.add(job_id)
-                _worker(request).submit(job_id)
+    batch_complete = bool(batch) and all(str(row["status"]) == "COMPLETED" for row in batch)
+    first_job_id = ""
+    job_ids: set[str] = set()
+    for row in batch:
+        job_id = (
+            import_series_download_job(row)
+            if batch_complete and str(row["status"]) == "COMPLETED"
+            else find_series_download_job(row)
+        )
+        if job_id:
+            first_job_id = first_job_id or job_id
+            job_ids.add(job_id)
+            _worker(request).submit(job_id)
+    if batch and job_ids:
         _worker(request).reprioritize_jobs(
             job_ids, max(int(row.get("priority") or 0) for row in batch)
         )
-        if first_job_id:
-            return _redirect(f"/jobs/{first_job_id}")
+    if batch_complete and first_job_id:
+        return _redirect(f"/jobs/{first_job_id}")
     notice = quote(f"已将 {count} 个下载任务插队到最前")
     return _redirect(f"/series?notice={notice}")
 
