@@ -248,11 +248,14 @@ class ClipForgeScheduler:
 
     def requeue_unfinished_jobs(self) -> int:
         active_statuses = PIPELINE_STATUSES | {"RENDERING", "PUBLISHING"}
+        jobs: list[dict[str, Any]] = []
+        for status in sorted(active_statuses):
+            jobs.extend(list_jobs_by_status(status))
+        jobs.sort(key=lambda job: (str(job.get("created_at") or ""), str(job.get("id") or "")))
         count = 0
-        for job in reversed(list_jobs()):
-            if str(job["status"]) in active_statuses:
-                self.submit(str(job["id"]))
-                count += 1
+        for job in jobs:
+            self.submit(str(job["id"]))
+            count += 1
         return count
 
     def _submit_priority(self, job_id: str) -> int:

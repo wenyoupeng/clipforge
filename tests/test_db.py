@@ -420,3 +420,16 @@ def test_init_db_upgrades_legacy_watch_sources_after_queue_backfill() -> None:
         )
         names = [row["name"] for row in conn.execute("SELECT name FROM watch_sources ORDER BY id")]
     assert names == ["旧源", "新源"]
+
+
+def test_worker_requeues_unfinished_jobs_beyond_newest_100() -> None:
+    queued_id = create_job("url", "https://example.com/oldest-pending", "最早待恢复")
+    for index in range(105):
+        rendered_id = create_job("url", f"https://example.com/done-{index}", f"已完成{index}")
+        update_job_status(rendered_id, "RENDERED")
+    from clipforge.worker import JobWorker
+
+    worker = JobWorker()
+
+    assert worker.requeue_unfinished_jobs() == 1
+    assert worker._queue.get_nowait()[2:] == (queued_id, None)
