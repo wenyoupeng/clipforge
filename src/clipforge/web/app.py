@@ -1158,18 +1158,20 @@ def _has_earlier_incomplete_series_batch(item: dict[str, Any]) -> bool:
         int(item["tmdb_id"]),
         str(item.get("media_type") or "tv"),
     )
-    earlier: dict[tuple[int, str], list[dict[str, Any]]] = {}
+    batches: dict[tuple[int, str], list[dict[str, Any]]] = {}
     for row in rows:
         key = (
             int(row["tmdb_id"]),
             str(row.get("media_type") or "tv"),
         )
-        if key == current_key or int(row.get("queue_order") or 0) >= current_order:
+        batches.setdefault(key, []).append(row)
+    for key, batch in batches.items():
+        if key == current_key:
             continue
-        earlier.setdefault(key, []).append(row)
-    return any(
-        any(str(row["status"]) != "COMPLETED" for row in batch) for batch in earlier.values()
-    )
+        first_order = min(int(row.get("queue_order") or 0) for row in batch)
+        if first_order < current_order and any(str(row["status"]) != "COMPLETED" for row in batch):
+            return True
+    return False
 
 
 def import_series_download_endpoint(request: Request, download_id: str) -> RedirectResponse:

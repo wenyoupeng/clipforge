@@ -1124,3 +1124,22 @@ def test_prioritize_completed_batch_imports_it_immediately() -> None:
         assert response.status_code == 303
         job_id = str(response.headers["location"]).rsplit("/", 1)[-1]
         assert require_job(job_id)["title"] == "泥面人 电影解说"
+
+
+def test_manual_import_order_includes_later_episodes_of_earlier_series() -> None:
+    from clipforge.db import (
+        enqueue_series_download,
+        require_series_download,
+        update_series_download,
+    )
+    from clipforge.web.app import _has_earlier_incomplete_series_batch
+
+    earlier_first = enqueue_series_download(1, "earlier-show", 1, 1)
+    current_id = enqueue_series_download(2, "current-show", 1, 1)
+    earlier_later = enqueue_series_download(1, "earlier-show", 1, 2)
+    update_series_download(earlier_first, status="COMPLETED")
+    update_series_download(current_id, status="COMPLETED")
+
+    assert _has_earlier_incomplete_series_batch(require_series_download(current_id)) is True
+    update_series_download(earlier_later, status="COMPLETED")
+    assert _has_earlier_incomplete_series_batch(require_series_download(current_id)) is False
