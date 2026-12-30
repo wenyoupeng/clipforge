@@ -751,14 +751,22 @@ def _cover_lines(text: str, width: int = 9) -> list[str]:
     return [clean[index : index + width] for index in range(0, len(clean), width)] or ["世界怪事"]
 
 
-def _draw_cover_house(draw: ImageDraw.ImageDraw, width: int, height: int) -> None:
-    center_x = width // 2
-    house_width = int(width * 0.58)
+def _draw_cover_house(
+    draw: ImageDraw.ImageDraw,
+    width: int,
+    height: int,
+    *,
+    center_x: int | None = None,
+    width_ratio: float = 0.58,
+    base_ratio: float = 0.64,
+) -> None:
+    center_x = center_x or width // 2
+    house_width = int(width * width_ratio)
     house_height = int(house_width * 0.58)
     roof_height = int(house_width * 0.34)
     left = center_x - house_width // 2
     right = center_x + house_width // 2
-    base_y = int(height * 0.64)
+    base_y = int(height * base_ratio)
     top_y = base_y - house_height
     roof_top = top_y - roof_height
     draw.polygon([(left - 30, top_y), (center_x, roof_top), (right + 30, top_y)], fill="#ef8354")
@@ -776,7 +784,7 @@ def _draw_cover_house(draw: ImageDraw.ImageDraw, width: int, height: int) -> Non
     draw.rectangle(
         (window_left, window_top, window_left + window, window_top + window), fill="#7cc6ff"
     )
-    label_font = load_font(max(28, width // 28))
+    label_font = load_font(max(24, int(house_width * 0.075)))
     draw.text((left, base_y + 22), "前门在这边", font=label_font, fill="#ffd166")
     right_label = "另一边就是国外"
     label_width, _label_height = _text_size(draw, right_label, label_font)
@@ -789,32 +797,45 @@ def make_curiosity_cover(script: CuriosityScript, target: Path, width: int, heig
     draw.ellipse((-width // 3, -height // 5, width, height // 3), fill="#0d2842")
     draw.ellipse((width // 3, height // 2, width * 4 // 3, height * 5 // 4), fill="#10263c")
     center_x = width // 2
-    category_font = load_font(max(28, width // 28))
-    title_font = load_font(max(64, width // 9))
-    hook_font = load_font(max(32, width // 24))
+    landscape = width > height
+    category_font = load_font(max(28, width // (40 if landscape else 28)))
+    title_font = load_font(max(64, width // (15 if landscape else 9)))
+    hook_font = load_font(max(32, width // (34 if landscape else 24)))
     draw.rounded_rectangle((width // 2 - 190, 60, width // 2 + 190, 126), radius=30, fill="#f5c84c")
     _draw_centered(draw, 72, script.category, category_font, "#111a27", center_x)
-    lines = _cover_lines(script.cover_title, width=4 if width < 1200 else 8)
-    start_y = int(height * 0.14)
+    lines = _cover_lines(script.cover_title, width=4)
+    start_y = int(height * (0.18 if landscape else 0.14))
     for index, line in enumerate(lines[:3]):
-        _draw_centered(
+        line_y = start_y + index * int(title_font.size * 1.2)
+        if landscape:
+            draw.text((110, line_y), line, font=title_font, fill="#ffffff")
+        else:
+            _draw_centered(draw, line_y, line, title_font, "#ffffff", center_x)
+    if landscape:
+        _draw_cover_house(
             draw,
-            start_y + index * int(title_font.size * 1.2),
-            line,
-            title_font,
-            "#ffffff",
-            center_x,
+            width,
+            height,
+            center_x=int(width * 0.72),
+            width_ratio=0.27,
+            base_ratio=0.68,
         )
-    _draw_cover_house(draw, width, height)
+    else:
+        _draw_cover_house(draw, width, height)
     box_top = int(height * 0.74)
+    box_right = width * (0.67 if landscape else 0.91)
     draw.rounded_rectangle(
-        (width * 0.09, box_top, width * 0.91, box_top + 110),
+        (width * 0.06 if landscape else width * 0.09, box_top, box_right, box_top + 110),
         radius=28,
         fill="#132d46",
         outline="#f25f5c",
         width=4,
     )
-    _draw_centered(draw, box_top + 26, script.hook[:28], hook_font, "#ffd166", center_x)
+    if landscape:
+        hook_center = int((width * 0.06 + box_right) / 2)
+        _draw_centered(draw, box_top + 26, script.hook[:28], hook_font, "#ffd166", hook_center)
+    else:
+        _draw_centered(draw, box_top + 26, script.hook[:28], hook_font, "#ffd166", center_x)
     footer_font = load_font(max(24, width // 36))
     _draw_centered(
         draw, height - 92, "自制地图图解 · 这个世界哪里不对劲", footer_font, "#9fb2c8", center_x
