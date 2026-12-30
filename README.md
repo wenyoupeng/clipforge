@@ -158,8 +158,8 @@ PUBLISH_PLATFORMS=
 - 文本模型根据精确剧情时间线生成连续编辑计划，`original` 片段保留原片真实音频，`narration` 片段用 `TTS_VOICE=zh-CN-YunxiNeural` 压缩过渡情节。
 - 切点会自动吸附到邻近字幕起止边界，避免原声从半句中间开始或结束。
 - 视觉模型对分段抽样画面做 `keep/censor/skip` 安全审核；可见血腥、裸露或露骨性内容会删除或马赛克，普通争吵、武器或枪声不会被过度遮挡。
-- 输出 `output/video_16x9.mp4` 和统一连续剧式 `output/cover_16x9.jpg`；审片页可查看每段原声/解说计划并直接播放横屏成片。
-- 当前长视频发布仍需人工下载或后续平台适配；现有三平台真机发布模块仍面向短视频。
+- 输出 `output/video_16x9.mp4`、横屏母版 `output/cover_16x9.jpg`，以及平台竖版封面 `output/cover_9x16.jpg`（抖音/快手）和 `output/cover_3x4.jpg`（小红书）；审片页可查看每段原声/解说计划、下载各尺寸封面并直接播放横屏成片。
+- 长视频任务可在审片页手动触发真机发布：系统使用 `video_16x9.mp4`，抖音/快手优先使用 `cover_9x16.jpg`，小红书使用 `cover_3x4.jpg`；抖音长视频发布会自动上传竖版封面、填写标题/正文并补充 AI 生成声明。快手、小红书和微信视频号仍依赖对应 App 已安装登录及平台长视频权限。
 
 ## 剧集云端下载
 
@@ -167,11 +167,12 @@ PUBLISH_PLATFORMS=
 
 ```env
 TMDB_API_TOKEN=<TMDB API 读取令牌>
+TMDB_PROXY=http://squid:3128
 STREAM_INGEST_PROXY=http://squid:3128
 SERIES_DOWNLOAD_DIR=./data/series
 ```
 
-剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`。
+剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`；若 TMDB 元数据/海报直连失败，可设置 `TMDB_PROXY=http://squid:3128`，系统会先直连、失败后再走该显式代理。
 
 ## 戴尔 Ubuntu 服务器部署/更新
 

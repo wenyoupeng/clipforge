@@ -29,6 +29,7 @@ class Settings(BaseSettings):
 
     ingest_proxy: str = ""
     stream_ingest_proxy: str = ""
+    tmdb_proxy: str = ""
     tmdb_api_token: str = ""
     series_download_dir: Path = Path("data/series")
     ytdlp_cookies_path: str = ""

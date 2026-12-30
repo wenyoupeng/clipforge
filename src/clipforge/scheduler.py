@@ -33,6 +33,7 @@ from clipforge.pipeline.render import render_job
 from clipforge.pipeline.scene import scene_job
 from clipforge.pipeline.tts import tts_job
 from clipforge.publish.adb_publisher import PublishCoordinator
+from clipforge.publish.longform import build_longform_storyboard
 
 logger = logging.getLogger(__name__)
 PIPELINE_STATUSES = {"QUEUED", "INGESTED", "SHOTS_READY", "SCRIPT_READY", "TTS_READY"}
@@ -119,9 +120,10 @@ def _run_render_step(job_id: str, settings: Settings) -> bool:
     longform = is_longform_job(job)
     if longform:
         render_longform_job(job_id)
+        build_longform_storyboard(settings.jobs_dir / job_id)
     else:
         render_job(job_id)
-    platforms = [] if longform else settings.enabled_publish_platforms
+    platforms = settings.enabled_publish_platforms
     direct_publish_allowed = (
         settings.publish_mode == "draft" or settings.allow_unreviewed_direct_publish
     )

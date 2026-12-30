@@ -17,6 +17,7 @@ from clipforge.db import (
     update_job_status,
     update_publish_record,
 )
+from clipforge.pipeline.longform import LongformPlan, LongformSegment, dump_longform_plan
 from clipforge.publish.adb_publisher import ADBPlatformPublisher, PublishCoordinator
 from clipforge.publish.base import PublishPayload
 from clipforge.publish.device import ADBDevice, ElementNotFoundError
@@ -42,6 +43,24 @@ def make_rendered_job() -> str:
     return job_id
 
 
+def make_longform_rendered_job() -> str:
+    job_id = create_job("upload", "episode.mp4", "白莲花度假村 S03E01", pipeline_type="longform")
+    update_job_status(job_id, "RENDERED")
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "video_16x9.mp4").write_bytes(b"video")
+    (output_dir / "cover_9x16.jpg").write_bytes(b"cover916")
+    (output_dir / "cover_3x4.jpg").write_bytes(b"cover34")
+    plan = LongformPlan(
+        series_title="The White Lotus S03E01",
+        cover_title="枪声前的入住日",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+    return job_id
+
+
 def payload_for(job_id: str, mode: str = "draft") -> PublishPayload:
     job_dir = get_settings().jobs_dir / job_id
     return PublishPayload(
@@ -56,8 +75,13 @@ def payload_for(job_id: str, mode: str = "draft") -> PublishPayload:
 class FakeDevice:
     serial = "fake-serial"
 
-    def __init__(self, fail_click_texts: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        fail_click_texts: set[str] | None = None,
+        existing_texts: set[str] | None = None,
+    ) -> None:
         self.fail_click_texts = fail_click_texts or set()
+        self.existing_texts = existing_texts or set()
         self.failed_once: set[str] = set()
         self.clicks: list[dict[str, Any]] = []
         self.inputs: list[tuple[dict[str, Any], str]] = []
@@ -100,7 +124,7 @@ class FakeDevice:
         self.inputs.append((selector, text))
 
     def text_exists(self, text: str, timeout: float = 1.0) -> bool:
-        return False
+        return text in self.existing_texts
 
     def tap_normalized(self, x: float, y: float) -> None:
         self.taps.append((x, y))
@@ -742,9 +766,11 @@ def test_manual_single_platform_resume_does_not_create_unselected_platforms(
         int(record["id"]), scheduled_after=datetime(2000, 1, 1, tzinfo=UTC).isoformat()
     )
 
-    final = PublishCoordinator(publisher=MockPublisher(), sleep_func=lambda _s: None).publish_job(
-        job_id
-    )
+    final = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: datetime(2026, 1, 1, 12, tzinfo=UTC),
+        sleep_func=lambda _s: None,
+    ).publish_job(job_id)
 
     assert final == "COMPLETED"
     assert [record["platform"] for record in list_publish_records(job_id)] == ["douyin"]
@@ -906,3 +932,57 @@ def test_mock_publish_records_include_final_progress_step() -> None:
     record = get_publish_record_for_platform(job_id, "douyin")
     assert record is not None
     assert record["progress_step"] == "已存草稿"
+
+
+def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_copy() -> None:
+    job_id = make_longform_rendered_job()
+    publisher = PublishCoordinator()
+
+    douyin_payload = publisher._payload(job_id, "direct", "douyin")
+    assert douyin_payload.video_path.name == "video_16x9.mp4"
+    assert douyin_payload.cover_path.name == "cover_9x16.jpg"
+    assert "白莲花度假村 S03E01" in douyin_payload.storyboard.douyin_caption
+    assert douyin_payload.storyboard.xhs_title == "S03E01 | 枪声前的入住日"
+
+    xhs_payload = publisher._payload(job_id, "direct", "xiaohongshu")
+    assert xhs_payload.cover_path.name == "cover_3x4.jpg"
+
+    (get_settings().jobs_dir / job_id / "output" / "cover_3x4.jpg").unlink()
+    (get_settings().jobs_dir / job_id / "output" / "cover_16x9.jpg").write_bytes(b"cover169")
+    fallback_payload = publisher._payload(job_id, "direct", "xiaohongshu")
+    assert fallback_payload.cover_path.name == "cover_16x9.jpg"
+
+
+def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() -> None:
+    job_id = make_longform_rendered_job()
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+    device = FakeDevice(existing_texts={"内容由AI生成"})
+    progress: list[str] = []
+
+    publish_douyin(payload, device, progress_callback=progress.append)
+
+    input_texts = [text for _selector, text in device.inputs]
+    assert payload.storyboard.xhs_title in input_texts
+    assert any("#白莲花度假村" in text for text in input_texts)
+    assert (0.166, 0.175) in device.taps
+    pushed_names = [remote_name for _path, remote_name in device.pushed]
+    assert f"clipforge_{job_id}_cover.jpg" in pushed_names
+    clicked_texts = [
+        str(selector.get("text") or selector.get("description") or "") for selector in device.clicks
+    ]
+    assert "编辑封面" in clicked_texts
+    assert "内容由AI生成" in clicked_texts
+    assert clicked_texts.count("发作品") == 2
+    assert "上传竖版封面" in progress
+    assert "确认发布" in progress
+
+
+def test_douyin_direct_publish_fails_when_submit_button_remains() -> None:
+    import pytest
+
+    job_id = make_longform_rendered_job()
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+    device = FakeDevice(existing_texts={"发作品"})
+
+    with pytest.raises(RuntimeError, match="未能确认作品已提交"):
+        publish_douyin(payload, device)

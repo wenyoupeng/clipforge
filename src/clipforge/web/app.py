@@ -536,6 +536,13 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
     cover_filename = (
         "cover_16x9.jpg" if (job_dir / "output" / "cover_16x9.jpg").exists() else "cover_3x4.jpg"
     )
+    platform_covers = []
+    for filename, label in (
+        ("cover_9x16.jpg", "9:16 抖音/快手竖版封面"),
+        ("cover_3x4.jpg", "3:4 小红书竖版封面"),
+    ):
+        if (job_dir / "output" / filename).exists():
+            platform_covers.append({"filename": filename, "label": label})
     longform_plan = (
         load_longform_plan(job_dir / "longform_plan.json")
         if (job_dir / "longform_plan.json").exists()
@@ -557,6 +564,7 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
             "is_longform": str(job.get("pipeline_type") or "short") == "longform",
             "video_filename": video_filename,
             "cover_filename": cover_filename,
+            "platform_covers": platform_covers,
             "has_video": (job_dir / "output" / video_filename).exists(),
             "has_cover": (job_dir / "output" / cover_filename).exists(),
             "phone_screen_url": settings.effective_phone_screen_url,
@@ -597,7 +605,12 @@ def request_publish_endpoint(request: Request, job_id: str, platform: str) -> Re
     if str(job["status"]) not in allowed:
         raise HTTPException(status_code=409, detail="任务尚未渲染完成")
     job_dir = settings.jobs_dir / job_id
-    if not (job_dir / "output" / "video_9x16.mp4").exists():
+    video_name = (
+        "video_16x9.mp4"
+        if str(job.get("pipeline_type") or "short") == "longform"
+        else "video_9x16.mp4"
+    )
+    if not (job_dir / "output" / video_name).exists():
         raise HTTPException(status_code=409, detail="成片不存在")
     ensure_publish_records(job_id, [platform], settings.publish_mode)
     record = get_publish_record_for_platform(job_id, platform)
@@ -636,7 +649,12 @@ def publish_all_endpoint(request: Request, job_id: str) -> RedirectResponse:
     allowed = {"RENDERED", "PUBLISHING", "COMPLETED", "PARTIAL_PUBLISHED", "FAILED"}
     if str(job["status"]) not in allowed:
         raise HTTPException(status_code=409, detail="任务尚未渲染完成")
-    if not (settings.jobs_dir / job_id / "output" / "video_9x16.mp4").exists():
+    video_name = (
+        "video_16x9.mp4"
+        if str(job.get("pipeline_type") or "short") == "longform"
+        else "video_9x16.mp4"
+    )
+    if not (settings.jobs_dir / job_id / "output" / video_name).exists():
         raise HTTPException(status_code=409, detail="成片不存在")
     platforms = settings.enabled_publish_platforms
     if not platforms:
@@ -772,13 +790,16 @@ def _series_download_views() -> list[dict[str, Any]]:
 
 
 def series_page(request: Request) -> HTMLResponse:
+    settings = get_settings()
     downloads = _series_download_views()
     query = request.query_params.get("q", "").strip()
     search_results = []
     search_error = ""
     if query:
         try:
-            search_results = search_tv_series(query, get_settings().tmdb_api_token)
+            search_results = search_tv_series(
+                query, settings.tmdb_api_token, proxy=settings.tmdb_proxy
+            )
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             search_error = f"剧集搜索失败:{exc}"
     return _templates(request).TemplateResponse(
@@ -989,6 +1010,15 @@ def require_editable_job(job_id: str) -> None:
     require_available_ab_source(job_id)
 
 
+def require_short_editable_job(job_id: str) -> None:
+    require_editable_job(job_id)
+    job = require_job(job_id)
+    if str(job.get("pipeline_type") or "short") == "longform":
+        raise HTTPException(
+            status_code=409, detail="长解说任务请在编辑计划中调整,不支持短视频单句重配"
+        )
+
+
 def require_available_ab_source(job_id: str) -> None:
     if not is_content_test_job(job_id):
         return
@@ -1017,7 +1047,7 @@ def update_line_shots_endpoint(
 ) -> RedirectResponse:
     settings = get_settings()
     with REVIEW_EDIT_LOCK:
-        require_editable_job(job_id)
+        require_short_editable_job(job_id)
         job_dir = settings.jobs_dir / job_id
         storyboard_path = job_dir / "storyboard.json"
         shots = load_shots(job_dir / "shots.json")
@@ -1052,7 +1082,7 @@ def regenerate_line_tts_endpoint(
     text: Annotated[str, Form(...)],
 ) -> RedirectResponse:
     with REVIEW_EDIT_LOCK:
-        require_editable_job(job_id)
+        require_short_editable_job(job_id)
         if not text.strip():
             raise HTTPException(status_code=400, detail="文案不能为空")
         regenerate_single_line_tts(job_id, line_id, text.strip())

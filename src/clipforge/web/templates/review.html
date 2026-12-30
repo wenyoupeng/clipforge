@@ -44,7 +44,7 @@
       {% if job.status == 'FAILED' and job.failed_step != 'PUBLISHING' %}
       <form class="inline" method="post" action="/jobs/{{ job_id }}/retry"><button class="warning">从失败步重试</button></form>
       {% endif %}
-      {% if has_video and not is_longform %}
+      {% if has_video %}
       <form class="inline" method="post" action="/jobs/{{ job_id }}/publish-all"><button>一键三平台真机发布</button></form>
       {% endif %}
     </div>
@@ -86,6 +86,18 @@
           <img class="media" src="/files/jobs/{{ job_id }}/output/{{ cover_filename }}" alt="封面" style="max-height:300px;object-fit:cover">
           <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/{{ cover_filename }}" download>下载封面</a></p>
           {% endif %}
+          {% if is_longform and platform_covers %}
+          <h3>平台竖版封面</h3>
+          <div class="grid-2">
+            {% for cover in platform_covers %}
+            <div>
+              <strong class="muted">{{ cover.label }}</strong><br>
+              <img class="media" src="/files/jobs/{{ job_id }}/output/{{ cover.filename }}" alt="{{ cover.label }}" style="max-height:260px;object-fit:cover">
+              <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/{{ cover.filename }}" download>下载</a></p>
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
         </div>
       </div>
       {% else %}
@@ -93,7 +105,7 @@
       {% endif %}
     </section>
 
-    {% if has_video and not is_longform %}
+    {% if has_video %}
     <section class="panel" aria-labelledby="publish-title">
       <div class="panel-header">
         <div>
@@ -170,6 +182,7 @@
     </section>
     {% endif %}
 
+    {% if not is_longform %}
     <section class="panel" aria-labelledby="voice-title">
       <div class="panel-header">
         <div>
@@ -236,6 +249,7 @@
         <div class="empty-state"><strong>分镜尚未生成</strong>后台仍在分析素材，稍后刷新。</div>
       {% endif %}
     </section>
+    {% endif %}
 
     <details class="advanced" {% if not has_video %}open{% endif %}>
       <summary>镜头预览与替换参考</summary>

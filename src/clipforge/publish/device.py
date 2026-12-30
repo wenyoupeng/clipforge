@@ -109,6 +109,20 @@ class ADBDevice:
             raise RuntimeError(f"ADB 设备未就绪: {state}")
         self.adb(["shell", "input", "keyevent", "224"], timeout=10)
         self.adb(["shell", "input", "keyevent", "82"], timeout=10)
+        width, height = self.screen_size()
+        self.adb(
+            [
+                "shell",
+                "input",
+                "swipe",
+                str(width // 2),
+                str(round(height * 0.9)),
+                str(width // 2),
+                str(round(height * 0.1)),
+                "300",
+            ],
+            timeout=10,
+        )
         percent = self.battery_percent()
         if percent < 20:
             notify_low_battery(self.serial, percent)

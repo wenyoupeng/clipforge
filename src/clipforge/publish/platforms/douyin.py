@@ -1,14 +1,19 @@
+import json
 import time
 from typing import Any
 
+from clipforge.db import append_agent_log
 from clipforge.publish.base import PublishPayload, UiDevice, caption_with_hashtags
 from clipforge.publish.device import ElementNotFoundError
 from clipforge.publish.platforms.common import (
     PopupFactory,
     ProgressCallback,
+    StepAction,
+    click_with_rescue,
     default_popup_factory,
     publish_with_flow,
 )
+from clipforge.publish.popup_agent import PopupRescueAgent
 
 PACKAGE = "com.ss.android.ugc.aweme"
 SELECTORS: dict[str, dict[str, Any]] = {
@@ -28,6 +33,15 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "next": {"text": "下一步"},
     "next_editor": {"text": "下一步", "_timeout": 3.0, "_optional": True, "_delay_before": 2.0},
     "caption_input": {"className": "android.widget.EditText"},
+    "title_input": {"text": "添加标题"},
+    "body_input": {"text": "添加作品描述.."},
+    "edit_cover": {"text": "编辑封面", "_timeout": 3.0},
+    "cover_guide_close": {"description": "关闭", "_timeout": 0.8, "_optional": True},
+    "cover_album": {"text": "相册", "_timeout": 3.0},
+    "cover_save": {"text": "保存", "_timeout": 5.0},
+    "input_done": {"text": "完成", "_timeout": 2.0, "_optional": True},
+    "declare_ai": {"text": "内容由AI生成", "_timeout": 1.5, "_optional": True},
+    "publish_confirm": {"text": "发作品", "_timeout": 2.0, "_delay_before": 0.5},
     "save_draft": {
         "text": "存草稿",
         "_restart_package": PACKAGE,
@@ -50,6 +64,59 @@ def ensure_douyin_logged_in(device: UiDevice) -> None:
         time.sleep(1.0)
 
 
+def _set_custom_cover(
+    payload: PublishPayload,
+    device: UiDevice,
+    popup_agent: PopupRescueAgent,
+    progress_callback: ProgressCallback,
+) -> None:
+    if not payload.cover_path.exists():
+        append_agent_log(
+            payload.job_id,
+            0,
+            "douyin_cover_fallback",
+            json.dumps({"platform": "douyin"}, ensure_ascii=False),
+            "竖版封面文件不存在,降级使用视频帧封面",
+            agent_type="platform",
+        )
+        return
+    if progress_callback is not None:
+        progress_callback("上传竖版封面")
+    device.push_media(payload.cover_path, f"clipforge_{payload.job_id}_cover.jpg")
+    try:
+        click_with_rescue(device, SELECTORS, "edit_cover", popup_agent, progress_callback)
+        click_with_rescue(device, SELECTORS, "cover_guide_close", popup_agent, progress_callback)
+        click_with_rescue(device, SELECTORS, "cover_album", popup_agent, progress_callback)
+        time.sleep(1.0)
+        device.tap_normalized(0.166, 0.175)
+        time.sleep(1.2)
+        click_with_rescue(device, SELECTORS, "cover_save", popup_agent, progress_callback)
+        time.sleep(1.5)
+    except ElementNotFoundError as exc:
+        append_agent_log(
+            payload.job_id,
+            0,
+            "douyin_cover_fallback",
+            json.dumps({"platform": "douyin", "error": str(exc)}, ensure_ascii=False),
+            "未找到抖音自定义封面入口,降级使用视频帧封面",
+            agent_type="platform",
+        )
+
+
+def _remove_template_tag(payload: PublishPayload, device: UiDevice) -> None:
+    if device.text_exists("拍同款", timeout=0.4):
+        device.tap_normalized(0.94, 0.756)
+        time.sleep(0.5)
+        append_agent_log(
+            payload.job_id,
+            0,
+            "douyin_template_tag_removed",
+            json.dumps({"platform": "douyin"}, ensure_ascii=False),
+            "已移除发布页自动带入的无关拍同款模板标签",
+            agent_type="platform",
+        )
+
+
 def publish_douyin(
     payload: PublishPayload,
     device: UiDevice,
@@ -58,20 +125,54 @@ def publish_douyin(
 ) -> None:
     caption = caption_with_hashtags(payload.storyboard.douyin_caption, payload.storyboard.hashtags)
     final_key = "save_draft" if payload.mode == "draft" else "publish"
+    is_longform = payload.video_path.name == "video_16x9.mp4"
+
+    def cover_step(popup_agent: PopupRescueAgent) -> None:
+        _set_custom_cover(payload, device, popup_agent, progress_callback)
+
+    def remove_template_step(_popup_agent: PopupRescueAgent) -> None:
+        _remove_template_tag(payload, device)
+
+    def direct_submit_step(popup_agent: PopupRescueAgent) -> None:
+        click_with_rescue(device, SELECTORS, "publish", popup_agent, progress_callback)
+        time.sleep(1.2)
+        if device.text_exists("内容由AI生成", timeout=1.5):
+            click_with_rescue(device, SELECTORS, "declare_ai", popup_agent, progress_callback)
+            time.sleep(0.5)
+            click_with_rescue(device, SELECTORS, "publish_confirm", popup_agent, progress_callback)
+        time.sleep(2.0)
+        if device.text_exists("发作品", timeout=1.0):
+            raise RuntimeError("抖音发布按钮仍存在,未能确认作品已提交")
+
+    steps: list[tuple[str, StepAction]] = [
+        ("plus_tab", None),
+        ("album", None),
+        ("latest_video", None),
+        ("next", None),
+        ("next_editor", None),
+    ]
+    if is_longform:
+        steps.extend(
+            [
+                ("cover", cover_step),
+                ("title_input", payload.storyboard.xhs_title),
+                ("body_input", caption),
+                ("input_done", None),
+                ("remove_template_tag", remove_template_step),
+            ]
+        )
+    else:
+        steps.append(("caption_input", caption))
+    if final_key == "publish":
+        steps.append((final_key, direct_submit_step))
+    else:
+        steps.append((final_key, None))
     publish_with_flow(
         payload,
         "douyin",
         PACKAGE,
         SELECTORS,
-        [
-            ("plus_tab", None),
-            ("album", None),
-            ("latest_video", None),
-            ("next", None),
-            ("next_editor", None),
-            ("caption_input", caption),
-            (final_key, None),
-        ],
+        steps,
         device,
         popup_factory,
         progress_callback,
