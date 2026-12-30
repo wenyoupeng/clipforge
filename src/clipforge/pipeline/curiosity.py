@@ -524,7 +524,7 @@ def _draw_map_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
         draw.ellipse((x - 13, y - 13, x + 13, y + 13), fill="#fff3f3", outline=accent, width=5)
     label_font = load_font(42)
     draw.text((760, 690), "荷兰", font=label_font, fill="#eaf5ff")
-    draw.text((1130, 665), "比利时", font=label_font, fill="#dffff7")
+    draw.text((890, 500), "比利时", font=label_font, fill="#dffff7")
     if scene.visual == "nested_map":
         draw.rounded_rectangle(
             (1280, 285, 1640, 380), radius=22, fill="#071426", outline="#35516f", width=3
