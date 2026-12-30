@@ -737,7 +737,7 @@ def _draw_comparison_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) ->
     )
     _draw_centered(draw, 350, left_title, font, "#d9ecff", 790)
     _draw_centered(draw, 350, right_title, font, "#dffff7", 1410)
-    if front_door:
+    if front_door and not service_cost:
         row_pairs = [("穿过建筑", "需要归属"), ("仍然存在", "看前门判断")]
     else:
         row_pairs = [(text, text) for text in rows]
