@@ -645,7 +645,7 @@ def _draw_map_visual(draw: ImageDraw.ImageDraw, scene: CuriosityScene) -> None:
         )
         draw.text((1364, 394), "荷兰反飞地", font=small, fill="#eaf5ff")
     else:
-        draw.text((890, 500), "比利时", font=label_font, fill="#dffff7")
+        draw.text((1150, 450), "比利时", font=label_font, fill="#dffff7")
     if scene.visual == "cause_map":
         draw.line((760, 350, 1450, 720), fill="#ffd166", width=8)
         draw.text((1340, 700), "产权碎片", font=label_font, fill="#ffd166")
