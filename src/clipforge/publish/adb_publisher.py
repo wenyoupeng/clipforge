@@ -102,6 +102,11 @@ class ADBPlatformPublisher(BasePublisher):
             device.cleanup_old_files(days=3)
         except Exception as exc:
             logger.warning("phone cleanup failed for %s/%s: %s", payload.job_id, platform, exc)
+        try:
+            self._progress("锁定手机屏幕")
+            device.lock_screen()
+        except Exception as exc:
+            logger.warning("phone lock screen failed for %s/%s: %s", payload.job_id, platform, exc)
 
         if risk_result is not None:
             return risk_result

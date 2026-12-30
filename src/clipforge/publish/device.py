@@ -219,6 +219,9 @@ class ADBDevice:
         if len(errors) == len(commands):
             raise RuntimeError("媒体库刷新失败:" + "; ".join(errors))
 
+    def lock_screen(self) -> None:
+        self.adb(["shell", "input", "keyevent", "223"], timeout=10)
+
     def cleanup_old_files(self, days: int = 3) -> None:
         self.adb(
             [

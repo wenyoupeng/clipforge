@@ -97,6 +97,7 @@ class FakeDevice:
         self.screenshots: list[Path] = []
         self.pushed: list[tuple[Path, str]] = []
         self.cleanups: list[int] = []
+        self.lock_count = 0
 
     def ensure_ready(self) -> int:
         return 80
@@ -110,6 +111,9 @@ class FakeDevice:
 
     def cleanup_old_files(self, days: int = 3) -> None:
         self.cleanups.append(days)
+
+    def lock_screen(self) -> None:
+        self.lock_count += 1
 
     def launch_app(self, package: str) -> None:
         self.packages.append(package)
@@ -798,8 +802,10 @@ def test_adb_ready_wake_unlock_and_low_battery_notification(monkeypatch) -> None
         lambda serial, percent: notices.append((serial, percent)) or True,
     )
     assert device.ensure_ready() == 15
+    device.lock_screen()
     assert ["shell", "input", "keyevent", "224"] in calls
     assert ["shell", "input", "keyevent", "82"] in calls
+    assert ["shell", "input", "keyevent", "223"] in calls
     assert notices == [("serial-1", 15)]
 
 
@@ -912,11 +918,13 @@ def test_cleanup_failure_after_successful_flow_does_not_duplicate_post() -> None
             raise RuntimeError("手机存储清理超时")
 
     job_id = make_rendered_job()
-    publisher = ADBPlatformPublisher(device_factory=lambda: CleanupFailDevice())
+    device = CleanupFailDevice()
+    publisher = ADBPlatformPublisher(device_factory=lambda: device)
 
     result = publisher.publish(payload_for(job_id), "douyin")
 
     assert result.status == "DRAFT_SAVED"
+    assert device.lock_count == 1
 
 
 def test_interrupted_running_release_requires_manual_confirmation() -> None:
