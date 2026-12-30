@@ -4,10 +4,12 @@ import pytest
 
 from clipforge.config import get_settings
 from clipforge.db import connect, create_job, init_db, migrate_jobs_table
+from clipforge.llm_client import LLMClient
 from clipforge.pipeline.common import video_info
 from clipforge.pipeline.curiosity import (
     CuriosityScene,
     CuriosityScript,
+    accept_curiosity_script,
     build_curiosity_storyboard,
     curiosity_plan_job,
     curiosity_tts_job,
@@ -47,6 +49,17 @@ def compact_curiosity_script() -> CuriosityScript:
         key_facts=["边界会穿过房屋", "格局来自历史分封"],
         sources=["https://example.com/source-a", "https://example.com/source-b"],
     )
+
+
+def test_quoted_false_acceptance_does_not_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        LLMClient,
+        "chat_text",
+        lambda *args, **kwargs: '{"green":"false","score":20,"summary":"拒绝","issues":[]}',
+    )
+    report = accept_curiosity_script("job-test", compact_curiosity_script())
+    assert not report.green
+    assert report.score == 20
 
 
 def test_fallback_curiosity_script_is_valid_and_has_distributed_viewpoints() -> None:

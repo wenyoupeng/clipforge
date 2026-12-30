@@ -375,6 +375,16 @@ def _curiosity_issues_from_payload(payload: dict[str, Any]) -> list[AcceptanceIs
     return issues
 
 
+def _payload_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int | float):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes", "y"}
+    return False
+
+
 def accept_curiosity_script(
     job_id: str, script: CuriosityScript, *, use_llm: bool = True
 ) -> LongformAcceptance:
@@ -401,7 +411,9 @@ def accept_curiosity_script(
             score = int(float(str(payload.get("score") or 0)))
         except (TypeError, ValueError):
             score = 0
-        green = bool(payload.get("green")) and not any(issue.severity == "red" for issue in issues)
+        green = _payload_bool(payload.get("green")) and not any(
+            issue.severity == "red" for issue in issues
+        )
         return LongformAcceptance(
             green=green,
             score=max(0, min(100, score)),
