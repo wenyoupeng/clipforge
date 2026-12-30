@@ -22,6 +22,12 @@
     <div class="span-8"><label>剧名<input name="q" value="{{ query }}" placeholder="白莲花度假村 / The White Lotus"></label></div>
     <div class="span-4"><button type="submit">搜索剧集</button></div>
   </form>
+  <div class="actions" style="margin-top:10px">
+    <span class="muted">常用方向：</span>
+    <form class="inline" method="post" action="/series/search"><input type="hidden" name="q" value="The White Lotus"><button class="quiet" type="submit">白莲花度假村</button></form>
+    <form class="inline" method="post" action="/series/search"><input type="hidden" name="q" value="Severance"><button class="quiet" type="submit">人生切割术</button></form>
+    <form class="inline" method="post" action="/series/search"><input type="hidden" name="q" value="Shameless"><button class="quiet" type="submit">无耻之徒</button></form>
+  </div>
   {% if search_error %}<p class="bad">{{ search_error }}</p>{% endif %}
   {% if search_results %}
   <div class="grid-3" style="margin-top:14px">
@@ -46,34 +52,18 @@
   {% endif %}
 </section>
 
-<section class="panel">
-  <div class="panel-header">
-    <div>
-      <h2>手动新增下载</h2>
-      <p>常用剧：白莲花度假村 TMDB 111803；人生切割术 95396；无耻之徒(美版) 34307。</p>
-    </div>
-  </div>
+<details class="advanced">
+  <summary>手动新增下载（搜索不到时使用）</summary>
+  <p class="muted">常用剧：白莲花度假村 TMDB 111803；人生切割术 95396；无耻之徒(美版) 34307。</p>
   <form method="post" action="/series/downloads" class="form-grid">
-    <div class="span-4">
-      <label>剧集名称<input name="series_title" placeholder="白莲花度假村 第三季"></label>
-    </div>
-    <div class="span-4">
-      <label>英文 slug<input name="series_slug" required placeholder="white-lotus"></label>
-    </div>
-    <div class="span-4">
-      <label>TMDB ID<input name="tmdb_id" type="number" min="1" required placeholder="111803"></label>
-    </div>
-    <div class="span-3">
-      <label>季<input name="season" type="number" min="1" value="3" required></label>
-    </div>
-    <div class="span-5">
-      <label>集数<input name="episodes" required placeholder="1 或 1-8 或 1,2,5"></label>
-    </div>
-    <div class="span-4">
-      <button type="submit">加入云端下载队列</button>
-    </div>
+    <div class="span-4"><label>剧集名称<input name="series_title" placeholder="白莲花度假村 第三季"></label></div>
+    <div class="span-4"><label>英文 slug<input name="series_slug" required placeholder="white-lotus"></label></div>
+    <div class="span-4"><label>TMDB ID<input name="tmdb_id" type="number" min="1" required placeholder="111803"></label></div>
+    <div class="span-3"><label>季<input name="season" type="number" min="1" value="3" required></label></div>
+    <div class="span-5"><label>集数<input name="episodes" required placeholder="1 或 1-8 或 1,2,5"></label></div>
+    <div class="span-4"><button type="submit">加入云端下载队列</button></div>
   </form>
-</section>
+</details>
 
 <section class="panel flush">
   <div class="panel-header" style="padding:20px 20px 14px;margin-bottom:0">
@@ -92,7 +82,7 @@
         <tr>
           <td>
             <strong>{{ item.series_title or item.series_slug }}</strong><br>
-            <span class="muted mono">S{{ '%02d'|format(item.season) }}E{{ '%02d'|format(item.episode) }} · TMDB {{ item.tmdb_id }}</span>
+            <span class="muted">{{ item.episode_label }} · TMDB {{ item.tmdb_id }}</span>
           </td>
           <td>
             <span class="status-pill {{ item.status }}"><span class="status-dot"></span>{{ item.status_label }}</span><br>

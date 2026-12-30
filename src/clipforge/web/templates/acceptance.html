@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}验收中心 - ClipForge{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>验收中心</h1>
+    <p>独立检查长解说的剧情因果链、跳跃感、结局覆盖和解说承接。红灯任务会阻止自动进入配音渲染和发布。</p>
+  </div>
+</div>
+
+<section class="panel" aria-labelledby="acceptance-summary">
+  <div class="grid-3">
+    <div class="stat"><strong>验收通过</strong><div class="value">{{ counts.green }}</div><small>可以继续制作/发布</small></div>
+    <div class="stat"><strong>验收红灯</strong><div class="value">{{ counts.red }}</div><small>需要重新规划或人工复核</small></div>
+    <div class="stat"><strong>尚未验收</strong><div class="value">{{ counts.missing }}</div><small>旧任务或计划未生成</small></div>
+  </div>
+</section>
+
+<section class="panel flush" aria-labelledby="acceptance-list">
+  <div class="panel-header" style="padding:20px 20px 14px;margin-bottom:0">
+    <div>
+      <h2 id="acceptance-list">长解说验收列表</h2>
+      <p>打开任务可以查看每一段的原始时间线、解说词和独立验收意见。</p>
+    </div>
+  </div>
+  {% if rows %}
+  <div class="table-wrap" style="border-left:0;border-right:0;border-bottom:0;border-radius:0">
+    <table>
+      <thead><tr><th>任务</th><th>验收结果</th><th>主要问题</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td>
+            <strong>{{ row.job.title }}</strong><br>
+            <span class="muted mono">{{ row.job.id }}</span><br>
+            <span class="badge {{ row.job.status }}">{{ row.job.status|status_label }}</span>
+          </td>
+          <td>
+            {% if row.report %}
+              <span class="badge {{ 'status-success' if row.report.green else 'status-danger' }}">{{ '通过' if row.report.green else '未通过' }} · {{ row.report.score }} 分</span><br>
+              <small class="muted">{{ row.report.summary }}</small>
+            {% else %}
+              <span class="badge">未验收</span><br>
+              <small class="muted">{{ '计划已生成' if row.has_plan else '计划未生成' }}</small>
+            {% endif %}
+          </td>
+          <td>
+            {% if row.report and row.report.issues %}
+              {% for issue in row.report.issues[:2] %}
+                <div><span class="badge {{ 'status-danger' if issue.severity == 'red' else 'status-warning' }}">{{ '红灯' if issue.severity == 'red' else '黄灯' }}</span> {{ issue.message }}</div>
+              {% endfor %}
+            {% else %}
+              <span class="muted">无明确问题</span>
+            {% endif %}
+          </td>
+          <td>
+            <div class="actions">
+              <a class="button" href="/jobs/{{ row.job.id }}">打开验收</a>
+              {% if row.has_plan %}
+              <form class="inline" method="post" action="/jobs/{{ row.job.id }}/longform/acceptance"><button class="secondary">重新验收</button></form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state" style="margin:20px"><strong>还没有长解说任务</strong>先到剧集下载页下载一集，完成后导入精剪。</div>
+  {% endif %}
+</section>
+{% endblock %}

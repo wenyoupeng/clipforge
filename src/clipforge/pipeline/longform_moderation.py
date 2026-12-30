@@ -136,6 +136,7 @@ def _apply_assessments(plan: LongformPlan, assessments: dict[str, dict[str, str]
         episode_title=plan.episode_title,
         cover_title=plan.cover_title,
         target_minutes=plan.target_minutes,
+        character_aliases=plan.character_aliases,
         segments=moderated,
     )
 

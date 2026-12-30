@@ -11,7 +11,9 @@ from clipforge.db import (
     SUCCESSFUL_PUBLISH_STATUSES,
     count_publish_success_today,
     ensure_publish_records,
+    get_publish_record_for_platform,
     latest_publish_activity,
+    list_jobs,
     list_publish_records,
     require_job,
     reset_publish_record,
@@ -27,6 +29,7 @@ from clipforge.publish.platforms.common import PopupRiskAbort, ProgressCallback
 from clipforge.publish.platforms.douyin import publish_douyin
 from clipforge.publish.platforms.kuaishou import publish_kuaishou
 from clipforge.publish.platforms.xiaohongshu import publish_xiaohongshu
+from clipforge.publish.series_schedule import parse_longform_episode
 from clipforge.schemas import PublishResult, as_platform, load_storyboard
 
 logger = logging.getLogger(__name__)
@@ -162,6 +165,18 @@ class PublishCoordinator:
         self.now_func = now_func or (lambda: datetime.now().astimezone())
         self.sleep_func = sleep_func
 
+    def _automatic_platforms(self, job_id: str) -> list[str]:
+        platforms = list(self.settings.enabled_publish_platforms)
+        job = require_job(job_id)
+        if (
+            self.settings.series_hourly_publish_episode_count > 0
+            and str(job.get("pipeline_type") or "short") == "longform"
+        ):
+            for platform in self.settings.enabled_series_hourly_publish_platforms:
+                if platform not in platforms:
+                    platforms.append(platform)
+        return platforms
+
     def _window_allows(self, record: dict[str, object], now: datetime) -> bool:
         mode = str(record["mode"])
         strict = mode == "direct" or not self.settings.publish_draft_ignore_window
@@ -224,11 +239,41 @@ class PublishCoordinator:
         scheduled = _parse_iso(str(scheduled_after))
         if scheduled is not None and scheduled > now:
             return True, False
-        latest = latest_publish_activity()
-        latest_at = _parse_iso(str(latest["updated_at"])) if latest is not None else None
-        record_updated = _parse_iso(str(record["updated_at"]))
-        served = latest_at is None or record_updated is None or latest_at < record_updated
-        return False, served
+        return False, False
+
+    def _series_episode_block_until(
+        self, job_id: str, platform: str, now: datetime
+    ) -> datetime | None:
+        job = require_job(job_id)
+        parsed = parse_longform_episode(job)
+        if parsed is None:
+            return None
+        series_key, season, episode = parsed
+        if episode <= 1:
+            return None
+        previous_job: dict[str, Any] | None = None
+        for candidate in list_jobs(limit=1000):
+            candidate_parsed = parse_longform_episode(candidate)
+            if candidate_parsed == (series_key, season, episode - 1):
+                previous_job = candidate
+                break
+        if previous_job is None:
+            return now + timedelta(hours=1)
+        previous_record = get_publish_record_for_platform(str(previous_job["id"]), platform)
+        if previous_record is None:
+            return now + timedelta(hours=1)
+        if str(previous_record["status"]) == "PUBLISHED":
+            previous_updated = _parse_iso(str(previous_record["updated_at"]))
+            if previous_updated is None:
+                return None
+            next_due = previous_updated + timedelta(hours=1)
+            return next_due if next_due > now else None
+        if (
+            str(previous_record["status"]) == "DRAFT_SAVED"
+            and str(previous_record.get("request_source", "auto")) == "manual"
+        ):
+            return None
+        return now + timedelta(hours=1)
 
     def _process_record(self, job_id: str, record: dict[str, Any]) -> None:
         platform = str(record["platform"])
@@ -243,6 +288,18 @@ class PublishCoordinator:
         now = self.now_func()
         waiting, deferral_served = self._schedule_gate(record, now)
         if waiting:
+            return
+        series_block_until = (
+            self._series_episode_block_until(job_id, platform, now)
+            if str(record.get("request_source", "auto")) == "series"
+            else None
+        )
+        if series_block_until is not None:
+            update_publish_record(
+                int(record["id"]),
+                scheduled_after=series_block_until.isoformat(),
+                progress_step="等待上一集发布成功",
+            )
             return
         if not self._window_allows(record, now):
             scheduled_iso = self._window_or_cooldown_iso(now)
@@ -306,11 +363,12 @@ class PublishCoordinator:
             notify_failure(job_id, f"publish_{platform}", result.message)
 
     def publish_job(self, job_id: str, only_platform: str | None = None) -> str:
-        platforms = self.settings.enabled_publish_platforms
+        platforms = self._automatic_platforms(job_id)
         existing_records = list_publish_records(job_id)
         if only_platform is not None:
             platforms = [only_platform]
-            ensure_publish_records(job_id, platforms, self.settings.publish_mode)
+            if get_publish_record_for_platform(job_id, only_platform) is None:
+                ensure_publish_records(job_id, platforms, self.settings.publish_mode)
         else:
             has_automatic_batch = any(
                 str(record.get("request_source", "auto")) == "auto" for record in existing_records
@@ -321,7 +379,7 @@ class PublishCoordinator:
             for record in list_publish_records(job_id):
                 platform = str(record["platform"])
                 if (
-                    str(record.get("request_source", "auto")) == "manual"
+                    str(record.get("request_source", "auto")) in {"manual", "series"}
                     and platform not in platforms
                 ):
                     platforms.append(platform)
@@ -333,12 +391,12 @@ class PublishCoordinator:
         return self._finalize_if_complete(job_id)
 
     def _active_records(self, job_id: str) -> list[dict[str, Any]]:
-        automatic = set(self.settings.enabled_publish_platforms)
+        automatic = set(self._automatic_platforms(job_id))
         return [
             record
             for record in list_publish_records(job_id)
             if str(record["platform"]) in automatic
-            or str(record.get("request_source", "auto")) == "manual"
+            or str(record.get("request_source", "auto")) in {"manual", "series"}
             or str(record["status"]) in SUCCESSFUL_PUBLISH_STATUSES
         ]
 

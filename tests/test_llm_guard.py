@@ -25,3 +25,21 @@ def test_llm_calls_are_recorded_and_hard_capped(isolated_settings) -> None:
     assert len(usage) == 2
     assert {row["stage"] for row in usage} == {"discover_score", "heal"}
     assert all(row["success"] == 1 for row in usage)
+
+
+def test_longform_translation_uses_independent_budget(isolated_settings) -> None:
+    isolated_settings.max_llm_calls_per_job = 1
+    isolated_settings.max_llm_translation_calls_per_job = 2
+    job_id = create_job("upload", "dummy.mp4", "翻译预算测试")
+    client = LLMClient(job_id)
+
+    client.chat_text([{"role": "user", "content": "规划"}], stage="longform_plan")
+    with pytest.raises(LLMBudgetExceeded, match="MAX_LLM_CALLS_PER_JOB"):
+        client.chat_text([{"role": "user", "content": "第二次规划"}], stage="longform_plan")
+
+    client.chat_text([{"role": "user", "content": "第一批字幕"}], stage="longform_translate")
+    client.chat_text([{"role": "user", "content": "第二批字幕"}], stage="longform_translate")
+    with pytest.raises(LLMBudgetExceeded, match="MAX_LLM_TRANSLATION_CALLS_PER_JOB"):
+        client.chat_text([{"role": "user", "content": "第三批字幕"}], stage="longform_translate")
+    assert count_llm_calls(job_id) == 3
+    assert count_llm_calls(job_id, stage="longform_translate") == 2

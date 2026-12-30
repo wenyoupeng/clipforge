@@ -1,5 +1,9 @@
+import json
 from pathlib import Path
 
+import pytest
+
+from clipforge.config import Settings
 from clipforge.pipeline.common import media_duration, run_command
 from clipforge.pipeline.longform import (
     LongformPlan,
@@ -8,6 +12,7 @@ from clipforge.pipeline.longform import (
     dump_longform_plan,
     fallback_longform_plan,
     original_cue_indexes,
+    translate_original_cues,
 )
 from clipforge.pipeline.longform_render import render_longform_job
 from clipforge.pipeline.tts import synthesize_text
@@ -30,9 +35,34 @@ def test_fallback_longform_plan_is_ordered_and_has_original_audio() -> None:
     plan = fallback_longform_plan(1200, "测试剧")
 
     assert any(segment.mode == "original" for segment in plan.segments)
-    starts = [(segment.start, segment.end) for segment in plan.segments]
-    assert starts == sorted(starts)
-    assert all(start < end for start, end in starts)
+    assert plan.segments[0].kind == "cold_open"
+    assert plan.segments[0].duration <= 8
+    story_starts = [
+        (segment.start, segment.end) for segment in plan.segments if segment.kind == "story"
+    ]
+    assert story_starts == sorted(story_starts)
+    assert all(start < end for start, end in story_starts)
+
+
+def test_cold_open_may_duplicate_later_story_segment() -> None:
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=900, end=907, mode="original", kind="cold_open"),
+            LongformSegment(
+                id="LF02",
+                start=0,
+                end=30,
+                mode="narration",
+                narration="先交代人物关系和本集冲突。",
+            ),
+            LongformSegment(id="LF03", start=900, end=960, mode="original"),
+        ],
+    )
+
+    assert plan.segments[0].kind == "cold_open"
+    assert plan.segments[2].start == 900
 
 
 def test_original_cue_indexes_only_include_kept_ranges() -> None:
@@ -50,6 +80,46 @@ def test_original_cue_indexes_only_include_kept_ranges() -> None:
     )
 
     assert original_cue_indexes(entries, plan) == [1]
+
+
+def test_translation_parser_keeps_first_subtitle_cue(isolated_settings, monkeypatch) -> None:
+    isolated_settings.llm_provider = "openai_compat"
+    entries = [(0.0, 2.0, "hello")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=4, mode="original")],
+    )
+
+    def fake_chat_text(*args: object, **kwargs: object) -> str:
+        return json.dumps({"translations": [{"index": 0, "text": "你好"}]})
+
+    monkeypatch.setattr("clipforge.llm_client.LLMClient.chat_text", fake_chat_text)
+
+    assert translate_original_cues("job", entries, plan) == {0: "你好"}
+
+
+def test_render_longform_job_blocks_missing_original_translation(isolated_settings) -> None:
+    from clipforge.config import get_settings
+
+    isolated_settings.llm_provider = "openai_compat"
+    job_id = "lfmissingtranslation"
+    job_dir = get_settings().jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "raw.mp4").write_bytes(b"video")
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:02,000\nhello\n",
+        encoding="utf-8",
+    )
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=4, mode="original")],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+
+    with pytest.raises(RuntimeError, match="中文翻译缺失"):
+        render_longform_job(job_id)
 
 
 def test_render_longform_job_outputs_horizontal_video_and_cover(tmp_path: Path) -> None:
@@ -148,6 +218,7 @@ def test_render_longform_job_removes_rejected_video(tmp_path: Path, monkeypatch)
         segments=[LongformSegment(id="LF01", start=0, end=10, mode="original")],
     )
     dump_longform_plan(job_dir / "longform_plan.json", plan)
+    longform_render.write_segment_subtitles([], {}, plan.segments[0], segments_dir / "LF01.ass")
 
     def fake_concat(_paths: list[Path], output_path: Path) -> None:
         output_path.write_bytes(b"bad-output")
@@ -170,6 +241,7 @@ def test_moderation_assessments_censor_or_skip_segments() -> None:
     plan = LongformPlan(
         series_title="测试剧",
         cover_title="测试",
+        character_aliases={"Timothy": "落魄老爸"},
         segments=[
             LongformSegment(id="LF01", start=0, end=30, mode="original", censor=True),
             LongformSegment(
@@ -196,6 +268,7 @@ def test_moderation_assessments_censor_or_skip_segments() -> None:
     assert [segment.mode for segment in moderated.segments] == ["original", "original"]
     assert moderated.segments[0].censor is False
     assert moderated.segments[1].censor is True
+    assert moderated.character_aliases == {"Timothy": "落魄老爸"}
 
 
 def test_snap_plan_to_subtitles_moves_boundaries_to_cue_edges() -> None:
@@ -357,7 +430,7 @@ def test_poster_cover_uses_series_poster_layout(tmp_path: Path) -> None:
         tmp_path / "missing.mp4",
         plan,
         target,
-        episode_label="S03E01",
+        episode_label="第三季第一集",
         poster_path=poster,
     )
 
@@ -383,7 +456,7 @@ def test_platform_covers_use_vertical_sizes(tmp_path: Path) -> None:
         tmp_path / "missing.mp4",
         plan,
         tmp_path,
-        episode_label="S03E01",
+        episode_label="第三季第一集",
         poster_path=poster,
     )
 
@@ -391,3 +464,221 @@ def test_platform_covers_use_vertical_sizes(tmp_path: Path) -> None:
         assert cover.size == (1080, 1920)
     with Image.open(covers["xiaohongshu_3x4"]) as cover:
         assert cover.size == (1080, 1440)
+
+
+def test_longform_segment_cache_invalidates_when_translations_change(
+    isolated_settings: Settings, monkeypatch
+) -> None:
+    import json
+
+    import clipforge.pipeline.longform_render as render_module
+    from clipforge.pipeline.longform_render import render_longform_job
+
+    job_id = "translation-cache-job"
+    job_dir = isolated_settings.jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "raw.mp4").write_bytes(b"video")
+    (job_dir / "raw.en.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\nhello\n", encoding="utf-8"
+    )
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+    translations_path = job_dir / "longform_translations.json"
+    translations_path.write_text("{}", encoding="utf-8")
+
+    render_calls: list[str] = []
+
+    def fake_render_original(
+        raw_video: Path, segment: LongformSegment, subtitle_path: Path, target: Path
+    ) -> None:
+        render_calls.append(segment.id)
+        target.write_bytes(subtitle_path.read_bytes())
+
+    def fake_concat(segment_paths: list[Path], target: Path) -> None:
+        target.write_bytes(b"video")
+
+    def fake_cover(raw_video: Path, plan_arg: LongformPlan, target: Path, **kwargs: object) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"cover")
+
+    def fake_platform_covers(
+        raw_video: Path, plan_arg: LongformPlan, output_dir: Path, **kwargs: object
+    ) -> dict[str, Path]:
+        covers = {"portrait_9x16": output_dir / "cover_9x16.jpg"}
+        covers["portrait_9x16"].write_bytes(b"cover")
+        return covers
+
+    monkeypatch.setattr(render_module, "render_original_segment", fake_render_original)
+    monkeypatch.setattr(render_module, "_concat_segments", fake_concat)
+    monkeypatch.setattr(render_module, "media_duration", lambda path: 30.0)
+    monkeypatch.setattr(
+        render_module, "_series_cover_context", lambda job, settings: (None, "第一季第一集")
+    )
+    monkeypatch.setattr(render_module, "make_longform_cover", fake_cover)
+    monkeypatch.setattr(render_module, "make_longform_platform_covers", fake_platform_covers)
+
+    render_longform_job(job_id)
+    render_longform_job(job_id)
+    assert render_calls == ["LF01"]
+
+    translations_path.write_text(json.dumps({"0": "你好"}, ensure_ascii=False), encoding="utf-8")
+    render_longform_job(job_id)
+
+    assert render_calls == ["LF01", "LF01"]
+    assert "你好" in (job_dir / "longform_segments" / "LF01.ass").read_text(encoding="utf-8")
+
+
+def test_series_character_aliases_are_saved_and_reused(isolated_settings: Settings) -> None:
+    from clipforge.db import create_job
+    from clipforge.pipeline.longform import (
+        load_series_character_aliases,
+        save_series_character_aliases,
+    )
+
+    episode = (
+        isolated_settings.series_download_dir / "white-lotus" / "S03" / "white-lotus.s03e03.mp4"
+    )
+    episode.parent.mkdir(parents=True)
+    episode.write_bytes(b"video")
+    job_id = create_job("upload", str(episode), "测试剧", pipeline_type="longform")
+
+    save_series_character_aliases(job_id, {"Timothy": "落魄老爸", "Rick": "神秘老头"})
+    save_series_character_aliases(job_id, {"Timothy": "破产富商", "Belinda": "黑人理疗师"})
+
+    assert load_series_character_aliases(job_id) == {
+        "Timothy": "落魄老爸",
+        "Rick": "神秘老头",
+        "Belinda": "黑人理疗师",
+    }
+
+
+def test_plan_prompt_includes_existing_character_aliases() -> None:
+    from clipforge.pipeline.longform import _plan_prompt
+
+    prompt = _plan_prompt("测试剧", 3600, "", existing_aliases={"Timothy": "落魄老爸"})
+
+    assert '"Timothy": "落魄老爸"' in prompt
+
+
+def test_snap_plan_to_subtitles_ignores_cold_open_story_jump() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(0.0, 3.0, "opening"), (30.0, 34.0, "hook"), (35.0, 38.0, "story")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=29.5, end=33.5, mode="original", kind="cold_open"),
+            LongformSegment(id="LF02", start=0.4, end=3.4, mode="original"),
+            LongformSegment(id="LF03", start=34.8, end=38.4, mode="original"),
+        ],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+
+    assert snapped.segments[0].start == 30.0
+    assert snapped.segments[1].start == 0.0
+    assert snapped.segments[1].end == 3.0
+
+
+def test_cold_open_snap_keeps_original_when_boundaries_make_it_too_long() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(30.0, 42.0, "long cue")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=31.0, end=39.0, mode="original", kind="cold_open"),
+            LongformSegment(id="LF02", start=0.0, end=30.0, mode="original"),
+        ],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+
+    assert snapped.segments[0].start == 31.0
+    assert snapped.segments[0].end == 39.0
+
+
+def test_series_slug_named_series_can_store_aliases(isolated_settings: Settings) -> None:
+    from clipforge.db import create_job
+    from clipforge.pipeline.longform import (
+        load_series_character_aliases,
+        save_series_character_aliases,
+    )
+
+    episode = isolated_settings.series_download_dir / "series" / "S01" / "episode.mp4"
+    episode.parent.mkdir(parents=True)
+    episode.write_bytes(b"video")
+    job_id = create_job("upload", str(episode), "测试剧", pipeline_type="longform")
+
+    save_series_character_aliases(job_id, {"Timothy": "落魄老爸"})
+
+    assert load_series_character_aliases(job_id) == {"Timothy": "落魄老爸"}
+
+
+def test_cold_open_snap_does_not_replace_selected_hook() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(30.0, 38.0, "different cue")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(id="LF01", start=35.0, end=43.0, mode="original", kind="cold_open"),
+            LongformSegment(id="LF02", start=0.0, end=30.0, mode="original"),
+        ],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+
+    assert snapped.segments[0].start == 35.0
+    assert snapped.segments[0].end == 43.0
+
+
+def test_cold_open_exact_decimal_boundaries_are_valid() -> None:
+    for end in (4.1, 10.1):
+        plan = LongformPlan(
+            series_title="测试剧",
+            cover_title="测试",
+            segments=[
+                LongformSegment(id="LF01", start=0.1, end=end, mode="original", kind="cold_open"),
+                LongformSegment(id="LF02", start=20.0, end=30.0, mode="original"),
+            ],
+        )
+        assert plan.segments[0].kind == "cold_open"
+
+
+def test_cold_open_snap_preserves_precision_at_duration_boundary() -> None:
+    from clipforge.pipeline.longform import snap_plan_to_subtitles
+
+    entries = [(100.0, 110.0096, "boundary cue")]
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="测试",
+        segments=[
+            LongformSegment(
+                id="LF01", start=100.0, end=110.0096, mode="original", kind="cold_open"
+            ),
+            LongformSegment(id="LF02", start=0.0, end=30.0, mode="original"),
+        ],
+    )
+
+    snapped = snap_plan_to_subtitles(plan, entries)
+    encoded = snapped.model_copy(deep=True)
+    reloaded = LongformPlan.model_validate(encoded.model_dump())
+
+    assert reloaded.segments[0].end == 110.0096
+
+
+def test_corrupt_cached_segment_is_recreated(tmp_path: Path) -> None:
+    from clipforge.pipeline.longform_render import cached_segment_video_valid
+
+    corrupt = tmp_path / "LF01.mp4"
+    corrupt.write_bytes(b"partial ffmpeg output")
+
+    assert cached_segment_video_valid(corrupt, 8.0) is False

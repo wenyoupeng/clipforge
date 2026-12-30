@@ -2,12 +2,12 @@
 {% block title %}ClipForge 审片 {{ job_id }}{% endblock %}
 {% block head %}
 <style>
-  .review-actions { position: sticky; top: 76px; z-index: 8; }
+  .review-actions { position: sticky; top: 14px; z-index: 8; }
   .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
   .line-item { border: 1px solid var(--line); border-radius: 13px; padding: 13px; margin-bottom: 12px; background: #fff; }
   .shots-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
   .shot-preview { border: 1px solid var(--line); border-radius: 11px; padding: 8px; background: #fff; }
-  .side-stack { position: sticky; top: 76px; }
+  .side-stack { position: sticky; top: 14px; }
   @media (max-width: 1200px) { .review-layout { grid-template-columns: 1fr; } .side-stack { position: static; } .shots-grid { grid-template-columns: repeat(2, minmax(0,1fr)); } }
   @media (max-width: 640px) { .review-actions { position: static; } .shots-grid { grid-template-columns: 1fr; } }
 </style>
@@ -30,6 +30,7 @@
       <h2 id="next-action-title">下一步</h2>
       <p class="help">
       {% if job.status == 'FAILED' %}先查看失败原因；如果不是发布失败，可从失败步骤重试。
+      {% elif job.status == 'WAIT_REVIEW' and longform_acceptance and not longform_acceptance.green %}先处理下方剧情验收红灯；通过前不能渲染或发布。
       {% elif job.status == 'WAIT_REVIEW' %}检查口播节奏、镜头和文案；确认后再渲染。
       {% elif job.status == 'RENDERED' %}播放下方的成片并检查封面，满意后推送手机发布。
       {% elif job.status == 'PUBLISHING' %}发布进行中，关注平台进度，必要时打开手机接管。
@@ -57,6 +58,40 @@
   <pre style="background:#fff;color:var(--danger);border:1px solid #f0c8cc">{{ job.error_message }}</pre>
 </section>
 {% endif %}
+
+{% if longform_acceptance %}
+<section class="panel" aria-labelledby="acceptance-title" style="border-color:{{ '#bbe8c9' if longform_acceptance.green else '#f0c8cc' }}">
+  <div class="panel-header">
+    <div>
+      <h2 id="acceptance-title">剧情独立验收</h2>
+      <p>{{ longform_acceptance.summary }}；验收模型会检查因果链、跳脱、结局覆盖和解说承接。</p>
+    </div>
+    <span class="badge {{ 'status-success' if longform_acceptance.green else 'status-danger' }}">{{ '通过' if longform_acceptance.green else '未通过' }} · {{ longform_acceptance.score }} 分</span>
+  </div>
+  {% if longform_acceptance.issues %}
+  <div class="attention-list">
+    {% for issue in longform_acceptance.issues %}
+    <div class="attention-item">
+      <div>
+        <span class="badge {{ 'status-danger' if issue.severity == 'red' else 'status-warning' }}">{{ '必须处理' if issue.severity == 'red' else '需要确认' }}</span>
+        <strong>{{ issue.message }}</strong>
+        <div class="job-meta">{{ issue.check }}{% if issue.segment_id %} · {{ issue.segment_id }}{% endif %}{% if issue.suggestion %} · 建议：{{ issue.suggestion }}{% endif %}</div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="ok">未发现剧情跳脱、结局缺失或解说承接问题。</p>
+  {% endif %}
+  <div class="actions" style="margin-top:14px">
+    <form class="inline" method="post" action="/jobs/{{ job_id }}/longform/acceptance"><button class="secondary">重新独立验收</button></form>
+    {% if not longform_acceptance.green %}
+    <form class="inline" method="post" action="/jobs/{{ job_id }}/longform/replan" onsubmit="return confirm('会删除本次解说音频和成片输出，并带着验收意见重新生成编辑计划。确定继续?')"><button class="warning">按验收意见重新规划</button></form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
 
 <div class="review-layout">
   <div>

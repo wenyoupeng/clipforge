@@ -19,6 +19,8 @@ def isolated_settings(tmp_path, monkeypatch) -> Iterator[Settings]:
     monkeypatch.setenv("PUBLISHER_TYPE", "mock")
     monkeypatch.setenv("PUBLISH_COOLDOWN_MIN_SEC", "0")
     monkeypatch.setenv("PUBLISH_COOLDOWN_MAX_SEC", "0")
+    monkeypatch.setenv("PUBLISH_WINDOW_START", "00:00")
+    monkeypatch.setenv("PUBLISH_WINDOW_END", "23:59")
     monkeypatch.setenv("AUTO_APPROVE_GREEN", "false")
     reset_settings_cache()
     from clipforge.config import get_settings

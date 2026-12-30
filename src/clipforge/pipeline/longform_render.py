@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from clipforge.config import Settings, get_settings
 from clipforge.db import find_series_download_by_file, require_job
+from clipforge.episodes import chinese_episode_label, strip_episode_suffix
 from clipforge.pipeline.analyze import parse_srt_entries
 from clipforge.pipeline.common import (
     ass_time,
@@ -14,7 +15,12 @@ from clipforge.pipeline.common import (
     media_duration,
     run_command,
 )
-from clipforge.pipeline.longform import LongformPlan, LongformSegment, load_longform_plan
+from clipforge.pipeline.longform import (
+    LongformPlan,
+    LongformSegment,
+    load_longform_plan,
+    original_cue_indexes,
+)
 from clipforge.tmdb import ensure_series_poster
 
 OUTPUT_WIDTH = 1920
@@ -351,7 +357,7 @@ def _make_poster_cover(
     draw.text((130, 108), badge, fill="#ffffff", font=label_font)
     draw.text(
         (112, 190),
-        episode_label or "S01E01",
+        episode_label or "第一季第一集",
         fill="#ffd94a",
         font=episode_font,
         stroke_width=5,
@@ -365,7 +371,7 @@ def _make_poster_cover(
         y += 92
     draw.text(
         (114, 986),
-        plan.series_title,
+        strip_episode_suffix(plan.series_title),
         fill="#ffd94a",
         font=series_font,
         stroke_width=2,
@@ -432,7 +438,9 @@ def _make_frame_cover(
             (106, y), line, fill="#ffffff", font=title_font, stroke_width=4, stroke_fill="#000000"
         )
         y += 82
-    draw.text((108, 1018), plan.series_title, fill="#ffd94a", font=series_font)
+    draw.text(
+        (108, 1018), strip_episode_suffix(plan.series_title), fill="#ffd94a", font=series_font
+    )
     canvas.save(target, quality=93)
 
 
@@ -458,7 +466,7 @@ def _draw_vertical_cover_text(
     draw.text((left + 14, 63), badge, fill="#ffffff", font=label_font)
     draw.text(
         (left, text_top),
-        episode_label or "S01E01",
+        episode_label or "第一季第一集",
         fill="#ffd94a",
         font=episode_font,
         stroke_width=4,
@@ -473,7 +481,7 @@ def _draw_vertical_cover_text(
     if show_series_title:
         draw.text(
             (left, height - 82),
-            plan.series_title,
+            strip_episode_suffix(plan.series_title),
             fill="#ffd94a",
             font=series_font,
             stroke_width=2,
@@ -620,7 +628,7 @@ def _series_cover_context(job_id: str, settings: Settings) -> tuple[Path | None,
     item = find_series_download_by_file(str(job.get("source_value") or ""))
     if item is None:
         return None, "连续剧精剪"
-    episode_label = f"S{int(item['season']):02d}E{int(item['episode']):02d}"
+    episode_label = chinese_episode_label(int(item["season"]), int(item["episode"]))
     try:
         poster = ensure_series_poster(
             int(item["tmdb_id"]),
@@ -657,6 +665,13 @@ def expected_segment_duration(segment: LongformSegment) -> float:
     return float(segment.audio_duration or segment.duration)
 
 
+def cached_segment_video_valid(segment_path: Path, expected: float) -> bool:
+    try:
+        return abs(media_duration(segment_path) - expected) <= 1.5
+    except RuntimeError:
+        return False
+
+
 def render_longform_job(job_id: str) -> dict[str, str]:
     settings = get_settings()
     job_dir = settings.jobs_dir / job_id
@@ -671,6 +686,14 @@ def render_longform_job(job_id: str) -> dict[str, str]:
         else []
     )
     translations = load_translations(job_dir)
+    if entries and settings.llm_provider != "mock":
+        missing_indexes = [
+            index for index in original_cue_indexes(entries, plan) if index not in translations
+        ]
+        if missing_indexes:
+            raise RuntimeError(
+                "原声字幕中文翻译缺失 " f"{len(missing_indexes)} 条,已停止渲染避免成片出现英文字幕"
+            )
     segments_dir = job_dir / "longform_segments"
     output_dir = job_dir / "output"
     segments_dir.mkdir(parents=True, exist_ok=True)
@@ -680,8 +703,13 @@ def render_longform_job(job_id: str) -> dict[str, str]:
         segment_path = segments_dir / f"{segment.id}.mp4"
         ass_path = segments_dir / f"{segment.id}.ass"
         expected = expected_segment_duration(segment)
-        if not segment_path.exists() or abs(media_duration(segment_path) - expected) > 1.5:
-            write_segment_subtitles(entries, translations, segment, ass_path)
+        previous_ass = ass_path.read_text(encoding="utf-8") if ass_path.exists() else None
+        write_segment_subtitles(entries, translations, segment, ass_path)
+        subtitles_changed = ass_path.read_text(encoding="utf-8") != previous_ass
+        needs_render = not segment_path.exists() or subtitles_changed
+        if not needs_render and not cached_segment_video_valid(segment_path, expected):
+            needs_render = True
+        if needs_render:
             if segment.mode == "original":
                 render_original_segment(raw_video, segment, ass_path, segment_path)
             else:

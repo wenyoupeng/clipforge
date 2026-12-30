@@ -4,26 +4,27 @@
 <div class="page-heading">
   <div>
     <h1>任务台</h1>
-    <p>从海外素材到成片发布的主控台。先看“需要你处理”，再直接验收成片或接管手机。</p>
+    <p>主流程只有四步：下载剧集、导入精剪、独立验收、审片发布。需要人工处理的任务会直接浮到最上面。</p>
   </div>
   <div class="actions">
-    <a class="button secondary" href="/discover">管理抓源池</a>
-    <a class="button secondary" href="/phone">手机实时屏幕</a>
+    <a class="button" href="/series">开始下载剧集</a>
+    <a class="button secondary" href="/acceptance">验收中心</a>
+    <a class="button quiet" href="/phone">手机实时屏幕</a>
   </div>
 </div>
 
-<section class="panel" aria-labelledby="workflow-title">
+<section class="panel" aria-labelledby="flow-title">
   <div class="panel-header">
     <div>
-      <h2 id="workflow-title">流水线总览</h2>
-      <p>每个数字代表当前停留在对应阶段的任务数。</p>
+      <h2 id="flow-title">四步出片</h2>
+      <p>不用理解后台状态机，按顺序点入口即可；每一步都能回到这里。</p>
     </div>
   </div>
-  <div class="workflow">
-    <div class="workflow-step"><strong>素材制作中</strong><div class="count">{{ workflow_counts.making }}</div><small>下载、切镜、文案、配音</small></div>
-    <div class="workflow-step"><strong>等待审片</strong><div class="count">{{ workflow_counts.review }}</div><small>需要人工确认或微调</small></div>
-    <div class="workflow-step"><strong>成片可发布</strong><div class="count">{{ workflow_counts.ready }}</div><small>可播放、改文案、推手机</small></div>
-    <div class="workflow-step"><strong>发布进行中</strong><div class="count">{{ workflow_counts.publishing }}</div><small>关注进度与风控救火</small></div>
+  <div class="flow-strip">
+    <a class="flow-card" href="/series"><span class="flow-index">1</span><strong>找剧并下载</strong><small>搜索剧集、选择集数，服务器自动下载视频和字幕。</small></a>
+    <a class="flow-card" href="/series"><span class="flow-index">2</span><strong>导入精剪</strong><small>下载完成后一键生成长解说计划、旁白和封面。</small></a>
+    <a class="flow-card" href="/acceptance"><span class="flow-index">3</span><strong>剧情独立验收</strong><small>独立模型检查连贯性、跳脱、结局覆盖和承接。</small></a>
+    <a class="flow-card" href="#jobs-title"><span class="flow-index">4</span><strong>审片并发布</strong><small>播放成片、检查封面文案，再推到真机平台。</small></a>
   </div>
 </section>
 
@@ -31,8 +32,8 @@
 <section class="panel" aria-labelledby="attention-title">
   <div class="panel-header">
     <div>
-      <h2 id="attention-title">需要你处理</h2>
-      <p>优先显示失败、待审和刚做好的成片，不用在长列表里找。</p>
+      <h2 id="attention-title">现在需要你处理</h2>
+      <p>失败、验收红灯、待审和刚做好的成片优先排列，不需要翻任务列表。</p>
     </div>
   </div>
   <div class="attention-list">
@@ -50,17 +51,55 @@
 </section>
 {% endif %}
 
-<section class="panel" aria-labelledby="system-title">
+<section class="panel" aria-labelledby="jobs-title" id="jobs-title">
   <div class="panel-header">
     <div>
-      <h2 id="system-title">系统状态</h2>
-      <p>只保留会影响自动化的关键状态，异常会直接标红。</p>
-    </div>
-    <div class="actions">
-      {% if health.phone_screen_url %}<a class="button secondary" href="{{ health.phone_screen_url }}" target="_blank" rel="noopener">投屏新窗口</a>{% endif %}
+      <h2>任务列表</h2>
+      <p>封面、状态、发布进度和下一步动作放在同一行；打开详情即可验收或处理异常。</p>
     </div>
   </div>
-  <div class="grid-4">
+  {% if jobs %}
+  <div class="job-list">
+    {% for job in jobs %}
+      {% set media = media_by_job.get(job.id, {}) %}
+      <article class="job-card">
+        <div>
+          {% if media.has_cover %}<img class="job-thumb {{ 'landscape' if media.is_longform }}" src="/files/jobs/{{ job.id }}/output/{{ media.cover_name }}" alt="封面">{% elif media.has_video %}<video class="job-thumb {{ 'landscape' if media.is_longform }}" preload="none" src="/files/jobs/{{ job.id }}/output/{{ media.video_name }}"></video>{% else %}<div class="job-thumb {{ 'landscape' if media.is_longform }}" aria-hidden="true"></div>{% endif %}
+        </div>
+        <div>
+          <h3 class="job-title">{{ job.title }}</h3>
+          <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}{% if media.is_longform %} · <span class="badge">横屏长解说</span>{% endif %}</div>
+          <div style="margin-top:8px"><span class="badge {{ job.status }}">{{ job.status|status_label }}</span></div>
+          <div class="publish-badges">
+            {% for record in publish_by_job.get(job.id, []) %}
+              <span class="badge {{ record.status }}" title="{{ record.progress_step }}">{{ platform_names[record.platform] }} · {{ record.progress_step or (record.status|publish_status_label) }}</span>
+            {% else %}<span class="muted">发布记录未创建</span>{% endfor %}
+          </div>
+          {% if job.error_message %}
+          <details class="advanced" style="margin-bottom:0"><summary class="bad">{{ job.failed_step|status_label }}失败</summary><pre>{{ job.error_message }}</pre></details>
+          {% endif %}
+        </div>
+        <div class="actions job-actions" style="justify-content:flex-end">
+          <a class="button" href="/jobs/{{ job.id }}">{{ action_by_job.get(job.id, '审片/发布') }}</a>
+          {% if job.status == 'FAILED' and job.failed_step != 'PUBLISHING' %}
+          <form class="inline" method="post" action="/jobs/{{ job.id }}/retry"><button class="secondary">从失败步重试</button></form>
+          {% endif %}
+        </div>
+      </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <strong>还没有任务</strong>
+    建议从剧集下载开始；短视频链接和本地上传仍在下方高级入口。
+    <p><a class="button" href="/series">去下载剧集</a></p>
+  </div>
+  {% endif %}
+</section>
+
+<details class="advanced">
+  <summary>系统状态与真机快捷操作</summary>
+  <div class="grid-4" style="margin-top:14px">
     <div class="stat">
       <strong>LLM 网关</strong>
       {% if health.gateway.online is not none %}<span class="{{ 'ok' if health.gateway.online else 'bad' }}">{{ '连通' if health.gateway.online else '离线' }}</span>{% else %}<span class="{{ 'ok' if health.gateway.configured else 'bad' }}">{{ '已配置' if health.gateway.configured else '未配置' }}</span>{% endif %}<br>
@@ -93,16 +132,11 @@
       <small>磁盘剩余 {{ health.disk.free_gb }}GB</small>
     </div>
   </div>
-</section>
+</details>
 
-<section class="panel" aria-labelledby="new-job-title">
-  <div class="panel-header">
-    <div>
-      <h2 id="new-job-title">新建任务</h2>
-      <p>优先用链接；本地素材也可以直接上传。入库后后台会自动制作。</p>
-    </div>
-  </div>
-  <div class="grid-2">
+<details class="advanced">
+  <summary>高级入口：手动创建短视频任务</summary>
+  <div class="grid-2" style="margin-top:14px">
     <form method="post" action="/jobs/url" class="input-panel">
       <h3 style="margin-top:0">从视频链接开始</h3>
       <div class="form-grid">
@@ -120,63 +154,7 @@
       </div>
     </form>
   </div>
-</section>
-
-<section class="panel" aria-labelledby="jobs-title">
-  <div class="panel-header">
-    <div>
-      <h2 id="jobs-title">任务列表</h2>
-      <p>封面、状态、发布进度和下一步动作放在同一行，打开详情即可验收或处理异常。</p>
-    </div>
-  </div>
-  {% if jobs %}
-  <div class="job-list">
-    {% for job in jobs %}
-      {% set media = media_by_job.get(job.id, {}) %}
-      <article class="job-card">
-        <div>
-          {% if media.has_cover %}<img class="job-thumb" src="/files/jobs/{{ job.id }}/output/cover_3x4.jpg" alt="封面">{% elif media.has_video %}<video class="job-thumb" preload="none" src="/files/jobs/{{ job.id }}/output/video_9x16.mp4"></video>{% else %}<div class="job-thumb" aria-hidden="true"></div>{% endif %}
-        </div>
-        <div>
-          <h3 class="job-title">{{ job.title }}</h3>
-          <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}</div>
-          <div style="margin-top:8px"><span class="badge {{ job.status }}">{{ job.status|status_label }}</span></div>
-          <div class="publish-badges">
-            {% for record in publish_by_job.get(job.id, []) %}
-              <span class="badge {{ record.status }}" title="{{ record.progress_step }}">{{ platform_names[record.platform] }} · {{ record.progress_step or (record.status|publish_status_label) }}</span>
-            {% else %}<span class="muted">发布记录未创建</span>{% endfor %}
-          </div>
-          {% if job.error_message %}
-          <details class="advanced" style="margin-bottom:0"><summary class="bad">{{ job.failed_step|status_label }}失败</summary><pre>{{ job.error_message }}</pre></details>
-          {% endif %}
-        </div>
-        <div class="actions job-actions" style="justify-content:flex-end">
-          <a class="button" href="/jobs/{{ job.id }}">{{ action_by_job.get(job.id, '审片/发布') }}</a>
-          {% if job.status == 'FAILED' and job.failed_step != 'PUBLISHING' %}
-          <form class="inline" method="post" action="/jobs/{{ job.id }}/retry"><button class="secondary">从失败步重试</button></form>
-          {% endif %}
-        </div>
-      </article>
-    {% endfor %}
-  </div>
-  {% else %}
-  <div class="empty-state">
-    <strong>还没有任务</strong>
-    先在上方贴一个海外视频链接，或到抓源池导入推荐源让系统自动找素材。
-    <p><a class="button" href="/discover">去抓源池</a></p>
-  </div>
-  {% endif %}
-</section>
-
-<section class="panel" aria-labelledby="xianyu-title">
-  <div class="integration-hero">
-    <div>
-      <h2 id="xianyu-title">闲鱼助手扩展区</h2>
-      <p class="help">已为后续的闲鱼自动回复、采货、订单与客服自动化预留入口；当前不采集账号、不影响视频流水线。</p>
-    </div>
-    <a class="button secondary" href="/xianyu">查看规划</a>
-  </div>
-</section>
+</details>
 {% endblock %}
 
 {% block scripts %}

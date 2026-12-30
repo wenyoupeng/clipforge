@@ -28,12 +28,14 @@ from clipforge.pipeline.longform import (
     longform_tts_job,
     validate_longform_plan_ready,
 )
+from clipforge.pipeline.longform_acceptance import load_longform_acceptance
 from clipforge.pipeline.longform_render import render_longform_job
 from clipforge.pipeline.render import render_job
 from clipforge.pipeline.scene import scene_job
 from clipforge.pipeline.tts import tts_job
 from clipforge.publish.adb_publisher import PublishCoordinator
 from clipforge.publish.longform import build_longform_storyboard
+from clipforge.publish.series_schedule import schedule_completed_series_publish
 
 logger = logging.getLogger(__name__)
 PIPELINE_STATUSES = {"QUEUED", "INGESTED", "SHOTS_READY", "SCRIPT_READY", "TTS_READY"}
@@ -70,6 +72,14 @@ def _run_longform_pipeline_step(job: dict[str, Any], settings: Settings) -> bool
         longform_plan_job(job_id)
         update_job_status(job_id, "SCRIPT_READY")
     elif status == "SCRIPT_READY":
+        acceptance_path = settings.jobs_dir / job_id / "longform_acceptance.json"
+        if acceptance_path.exists():
+            report = load_longform_acceptance(acceptance_path)
+            if not report.green:
+                update_job_status(job_id, "WAIT_REVIEW")
+                base_url = settings.public_base_url.rstrip("/")
+                notify_wait_review(job_id, f"{base_url}/jobs/{job_id}")
+                return True
         plan = longform_tts_job(job_id)
         validate_longform_plan_ready(plan)
         update_job_status(job_id, "TTS_READY")
@@ -124,6 +134,8 @@ def _run_render_step(job_id: str, settings: Settings) -> bool:
     else:
         render_job(job_id)
     platforms = settings.enabled_publish_platforms
+    if longform and settings.series_hourly_publish_episode_count > 0:
+        platforms = []
     direct_publish_allowed = (
         settings.publish_mode == "draft" or settings.allow_unreviewed_direct_publish
     )
@@ -151,6 +163,11 @@ def _process_job(job_id: str, only_platform: str | None = None) -> bool:
             if _run_render_step(job_id, settings):
                 return True
         elif status == "PUBLISHING":
+            if is_longform_job(job):
+                acceptance_path = settings.jobs_dir / job_id / "longform_acceptance.json"
+                if acceptance_path.exists() and not load_longform_acceptance(acceptance_path).green:
+                    update_job_status(job_id, "WAIT_REVIEW")
+                    return True
             result = PublishCoordinator().publish_job(job_id, only_platform=only_platform)
             if result == "PUBLISHING":
                 return True
@@ -310,6 +327,10 @@ class ClipForgeScheduler:
                     cleanup_old_job_files()
                 except Exception:
                     logger.exception("scheduled cleanup failed")
+            try:
+                schedule_completed_series_publish()
+            except Exception:
+                logger.exception("series hourly publish scheduling failed")
             self._scan_publish_jobs(settings)
             if self._stop_event.wait(tick_seconds):
                 break

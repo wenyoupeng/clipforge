@@ -2,7 +2,7 @@
 
 ClipForge 是运行在单台 Ubuntu 24.04 纯 CPU 服务器上的海外短视频二创系统：支持法庭/执法、剧情反转、真人秀冲突、解压修复、动物奇闻等内容方向，可下载并智能剪辑、节奏自愈/可选免审，再把成片推送到一台闲置安卓真机，按安全策略发布到抖音、快手、小红书。
 
-v2 全链路：`discover 自动抓源 → AI 选题 → 切镜/分镜/配音 → 有界自愈 → 人工审片或全绿灯免审 → FFmpeg 9:16 渲染 → 三平台独立发布 → 飞书通知与磁盘清理`。在方向未验证前可设置 `AUTOMATION_PAUSED=true` 暂停定时抓源和后台发布扫描，只用 `/ab` 页手工生成少量 A/B 样片。
+v2 全链路：`discover 自动抓源 → AI 选题 → 切镜/分镜/配音 → 有界自愈 → 人工审片或全绿灯免审 → FFmpeg 9:16 渲染 → 三平台独立发布 → 飞书通知与磁盘清理`。在方向未验证前可设置 `AUTOMATION_PAUSED=true` 暂停定时抓源和普通后台发布扫描，只用 `/ab` 页手工生成少量 A/B 样片；连续剧小时发布是独立显式排期，不受该开关暂停。
 
 ## 架构约束
 
@@ -58,7 +58,7 @@ LLM_MODEL=codex/gpt-6.1-sol
 LLM_TEXT_MODEL=codex/gpt-6.1-sol
 ```
 
-临时使用 `https://api.aipilot.wiki/v1` 联调时，`.env.example` 默认选用该网关已验证支持图片输入和 JSON 输出的 `codex/gpt-6.1-sol`。如需更换模型，只改 `.env` 的 `LLM_MODEL` / `LLM_VISION_MODEL` / `LLM_TEXT_MODEL` 后重启 Compose，不需要改代码。
+临时使用 `https://api.aipilot.wiki/v1` 联调时，`.env.example` 默认选用该网关已验证支持图片输入和 JSON 输出的 `codex/gpt-6.1-sol`。如需更换模型，可在管理台「集成中心 → 模型平台配置」直接保存文本、视觉、验收和兜底模型；网页配置优先于 `.env`，留空则回退到 `LLM_MODEL` / `LLM_VISION_MODEL` / `LLM_TEXT_MODEL`。所有 OpenAI 兼容调用失败时会自动重试兜底模型，默认 `devin/swe-2-1`。
 
 云端验收和无 Key 本地开发使用：
 
@@ -155,11 +155,14 @@ PUBLISH_PLATFORMS=
 剧集下载完成后，在「剧集下载」队列点击「导入并精剪长解说」即可创建长视频任务。长解说流水线与短视频分镜分离：
 
 - 输入使用云端下载的 16:9 单集和英文 `.srt` 字幕，任务类型为 `pipeline_type=longform`。
-- 文本模型根据精确剧情时间线生成连续编辑计划，`original` 片段保留原片真实音频，`narration` 片段用 `TTS_VOICE=zh-CN-YunxiNeural` 压缩过渡情节。
+- 文本模型根据精确剧情时间线生成连续编辑计划：第一段是 4-10 秒不泄底的原声冷开场，正片再按时间线完整讲清因果；`original` 片段保留原片真实音频，`narration` 片段用 `TTS_VOICE=zh-CN-YunxiNeural` 压缩过渡情节。重要角色会生成并跨集复用中文代称，避免观众反复记英文长名。
 - 切点会自动吸附到邻近字幕起止边界，避免原声从半句中间开始或结束。
 - 视觉模型对分段抽样画面做 `keep/censor/skip` 安全审核；可见血腥、裸露或露骨性内容会删除或马赛克，普通争吵、武器或枪声不会被过度遮挡。
-- 输出 `output/video_16x9.mp4`、横屏母版 `output/cover_16x9.jpg`，以及平台竖版封面 `output/cover_9x16.jpg`（抖音/快手）和 `output/cover_3x4.jpg`（小红书）；审片页可查看每段原声/解说计划、下载各尺寸封面并直接播放横屏成片。
-- 长视频任务可在审片页手动触发真机发布：系统使用 `video_16x9.mp4`，抖音/快手优先使用 `cover_9x16.jpg`，小红书使用 `cover_3x4.jpg`；抖音长视频发布会自动上传竖版封面、填写标题/正文并补充 AI 生成声明。快手、小红书和微信视频号仍依赖对应 App 已安装登录及平台长视频权限。
+- 编辑计划生成后会先经过「剧情独立验收」：确定性规则检查冷开场、全片时间覆盖、结尾缺失、连续解说过长和空泛解说，再由独立验收模型核对因果链、人物代称、关键原声留白、跳脱感和过度压缩。长剧集按 60 秒窗口压缩完整字幕时间线，避免只验收前半集。红灯会阻止自动配音渲染、手动渲染和发布，可在审片页重新验收或按验收意见重新规划。
+- 输出 `output/video_16x9.mp4`、横屏母版 `output/cover_16x9.jpg`，以及平台竖版封面 `output/cover_9x16.jpg`（抖音/快手）和 `output/cover_3x4.jpg`（小红书）；「验收中心」汇总所有长解说红灯/绿灯，审片页可查看每段原声/解说计划、下载各尺寸封面并直接播放横屏成片。
+- 原声字幕会分批译成中文并使用独立 LLM 调用预算；渲染前发现任何原声字幕缺翻译会直接停止，避免成片前半中文、后半英文。
+- 长视频任务可在审片页手动触发真机发布：系统使用 `video_16x9.mp4`，抖音/快手优先使用 `cover_9x16.jpg`，小红书使用 `cover_3x4.jpg`；抖音长视频发布会自动上传竖版封面、填写标题/正文并补充 AI 生成声明。快手真机链路已按实际界面适配相册选片、竖版封面导入、中文文案粘贴和公开发布；小红书和微信视频号仍依赖对应 App 已安装登录及平台长视频权限。
+- 整季连续剧小时发布：设置 `SERIES_HOURLY_PUBLISH_EPISODE_COUNT=8` 后，系统会等同一季第 1-8 集全部完成剪辑才排期，默认 `SERIES_HOURLY_PUBLISH_PLATFORMS=douyin,kuaishou`，每个平台按集数顺序一小时一集，同小时平台之间按 `SERIES_HOURLY_PUBLISH_PLATFORM_GAP_MINUTES` 错开；已成功平台记录会跳过，不会重复发布。
 
 ## 剧集云端下载
 
@@ -170,9 +173,10 @@ TMDB_API_TOKEN=<TMDB API 读取令牌>
 TMDB_PROXY=http://squid:3128
 STREAM_INGEST_PROXY=http://squid:3128
 SERIES_DOWNLOAD_DIR=./data/series
+SERIES_AUTO_IMPORT=true
 ```
 
-剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`；若 TMDB 元数据/海报直连失败，可设置 `TMDB_PROXY=http://squid:3128`，系统会先直连、失败后再走该显式代理。
+剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，并使用 `curl-cffi` 模拟 Chrome TLS/HTTP 指纹绕过 Cloudflare 对普通 HTTP 客户端的拦截，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。`SERIES_AUTO_IMPORT=true` 时，下载且音画校验完成会自动创建对应长解说精剪任务并进入主 Worker；设为 `false` 则仍需在剧集下载页手动导入。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`；若 TMDB 元数据/海报直连失败，可设置 `TMDB_PROXY=http://squid:3128`，系统会先直连、失败后再走该显式代理。
 
 ## 戴尔 Ubuntu 服务器部署/更新
 

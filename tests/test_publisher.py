@@ -14,6 +14,7 @@ from clipforge.db import (
     list_agent_logs,
     list_publish_records,
     mark_publish_record_manual,
+    mark_publish_record_series,
     update_job_status,
     update_publish_record,
 )
@@ -43,8 +44,13 @@ def make_rendered_job() -> str:
     return job_id
 
 
-def make_longform_rendered_job() -> str:
-    job_id = create_job("upload", "episode.mp4", "白莲花度假村 S03E01", pipeline_type="longform")
+def make_longform_rendered_job(episode: int = 1) -> str:
+    job_id = create_job(
+        "upload",
+        f"data/series/demo/S01/demo.s01e{episode:02d}.mp4",
+        f"白莲花度假村 第一季第{episode}集",
+        pipeline_type="longform",
+    )
     update_job_status(job_id, "RENDERED")
     job_dir = get_settings().jobs_dir / job_id
     output_dir = job_dir / "output"
@@ -81,10 +87,11 @@ class FakeDevice:
         existing_texts: set[str] | None = None,
     ) -> None:
         self.fail_click_texts = fail_click_texts or set()
-        self.existing_texts = existing_texts or set()
+        self.existing_texts = {"发布"} if existing_texts is None else set(existing_texts)
         self.failed_once: set[str] = set()
         self.clicks: list[dict[str, Any]] = []
         self.inputs: list[tuple[dict[str, Any], str]] = []
+        self.input_timeouts: list[float] = []
         self.packages: list[str] = []
         self.taps: list[tuple[float, float]] = []
         self.screenshots: list[Path] = []
@@ -119,9 +126,20 @@ class FakeDevice:
             self.failed_once.add(text)
             raise ElementNotFoundError(f"missing {text}")
         self.clicks.append(selector)
+        if selector.get("resourceId") == "com.smile.gifmaker:id/publish_button":
+            self.existing_texts.discard("发布")
 
     def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
         self.inputs.append((selector, text))
+        self.input_timeouts.append(timeout)
+
+    def press_back(self) -> None:
+        self.taps.append((-1.0, -1.0))
+
+    def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+        if selector.get("resourceId") == "com.smile.gifmaker:id/publish_button":
+            return "发布" in self.existing_texts
+        return True
 
     def text_exists(self, text: str, timeout: float = 1.0) -> bool:
         return text in self.existing_texts
@@ -195,6 +213,50 @@ def test_failed_platform_can_be_retried_independently() -> None:
     assert all(record["attempts"] == 1 for record in others)
 
 
+def test_existing_direct_record_mode_is_preserved_for_platform_scan(isolated_settings) -> None:
+    isolated_settings.publish_mode = "draft"
+    job_id = make_rendered_job()
+    ensure_publish_records(job_id, ["douyin"], "direct")
+
+    final = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: datetime(2025, 1, 1, 10, 0, tzinfo=UTC),
+    ).publish_job(job_id, only_platform="douyin")
+
+    assert final == "COMPLETED"
+    evidence = json.loads(
+        (get_settings().jobs_dir / job_id / "output" / "publish_mock" / "douyin.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert evidence["mode"] == "direct"
+    record = get_publish_record_for_platform(job_id, "douyin")
+    assert record is not None
+    assert record["mode"] == "direct"
+    assert record["status"] == "PUBLISHED"
+
+
+def test_series_only_platforms_do_not_apply_to_short_jobs(isolated_settings) -> None:
+    isolated_settings.publish_platforms = ""
+    isolated_settings.series_hourly_publish_episode_count = 2
+    isolated_settings.series_hourly_publish_platforms = "douyin,kuaishou"
+    short_job = make_rendered_job()
+    longform_job = make_longform_rendered_job()
+    coordinator = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: datetime(2025, 1, 1, 10, 0, tzinfo=UTC),
+    )
+
+    assert coordinator.publish_job(short_job) == "RENDERED"
+    assert list_publish_records(short_job) == []
+
+    coordinator.publish_job(longform_job)
+    assert {str(record["platform"]) for record in list_publish_records(longform_job)} == {
+        "douyin",
+        "kuaishou",
+    }
+
+
 def test_publish_window_quota_and_cooldown(isolated_settings) -> None:
     isolated_settings.publish_mode = "direct"
     isolated_settings.publish_window_start = "09:00"
@@ -228,6 +290,111 @@ def test_publish_window_quota_and_cooldown(isolated_settings) -> None:
     assert record["status"] == "PENDING"
     assert "发布上限" in str(record["error_message"])
     assert sleeps == []
+
+
+def test_series_schedule_due_record_still_respects_publish_cooldown(isolated_settings) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 1800
+    isolated_settings.publish_cooldown_max_sec = 1800
+    now = datetime.now().astimezone()
+    first = make_rendered_job()
+    coordinator = PublishCoordinator(
+        publisher=MockPublisher(), now_func=lambda: now, sleep_func=lambda _seconds: None
+    )
+    assert coordinator.publish_job(first) == "COMPLETED"
+
+    series_job = make_longform_rendered_job()
+    ensure_publish_records(series_job, ["douyin"], "direct")
+    record = get_publish_record_for_platform(series_job, "douyin")
+    assert record is not None
+    mark_publish_record_series(int(record["id"]))
+    update_publish_record(
+        int(record["id"]), scheduled_after=(now - timedelta(minutes=1)).isoformat()
+    )
+
+    assert coordinator.publish_job(series_job, only_platform="douyin") == "PUBLISHING"
+    updated = get_publish_record_for_platform(series_job, "douyin")
+    assert updated is not None
+    assert updated["status"] == "PENDING"
+    assert not (
+        get_settings().jobs_dir / series_job / "output" / "publish_mock" / "douyin.json"
+    ).exists()
+
+
+def test_series_release_waits_for_previous_episode_success(isolated_settings) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 0
+    isolated_settings.publish_cooldown_max_sec = 0
+    current = [datetime.now().astimezone()]
+    coordinator = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: current[0],
+        sleep_func=lambda _seconds: None,
+    )
+    second = make_longform_rendered_job(episode=2)
+    first = make_longform_rendered_job(episode=1)
+    for job_id in (first, second):
+        ensure_publish_records(job_id, ["douyin"], "direct")
+        record = get_publish_record_for_platform(job_id, "douyin")
+        assert record is not None
+        mark_publish_record_series(int(record["id"]))
+    second_record = get_publish_record_for_platform(second, "douyin")
+    assert second_record is not None
+    update_publish_record(
+        int(second_record["id"]),
+        scheduled_after=(current[0] - timedelta(minutes=1)).isoformat(),
+    )
+
+    assert coordinator.publish_job(second, only_platform="douyin") == "PUBLISHING"
+    blocked = get_publish_record_for_platform(second, "douyin")
+    assert blocked is not None
+    assert blocked["status"] == "PENDING"
+    assert blocked["progress_step"] == "等待上一集发布成功"
+    assert not (
+        get_settings().jobs_dir / second / "output" / "publish_mock" / "douyin.json"
+    ).exists()
+
+    assert coordinator.publish_job(first, only_platform="douyin") == "COMPLETED"
+    assert coordinator.publish_job(second, only_platform="douyin") == "PUBLISHING"
+    blocked_after_success = get_publish_record_for_platform(second, "douyin")
+    assert blocked_after_success is not None
+    assert blocked_after_success["status"] == "PENDING"
+    assert datetime.fromisoformat(str(blocked_after_success["scheduled_after"])) > current[
+        0
+    ] + timedelta(minutes=59)
+    assert not (
+        get_settings().jobs_dir / second / "output" / "publish_mock" / "douyin.json"
+    ).exists()
+    current[0] = current[0] + timedelta(hours=1, seconds=1)
+    assert coordinator.publish_job(second, only_platform="douyin") == "COMPLETED"
+
+
+def test_manual_draft_previous_episode_does_not_deadlock_series(isolated_settings) -> None:
+    isolated_settings.publish_mode = "direct"
+    isolated_settings.publish_platforms = "douyin"
+    isolated_settings.publish_cooldown_min_sec = 0
+    isolated_settings.publish_cooldown_max_sec = 0
+    first = make_longform_rendered_job(episode=1)
+    second = make_longform_rendered_job(episode=2)
+    ensure_publish_records(first, ["douyin"], "draft")
+    first_record = get_publish_record_for_platform(first, "douyin")
+    assert first_record is not None
+    mark_publish_record_manual(int(first_record["id"]))
+    update_publish_record(int(first_record["id"]), status="DRAFT_SAVED")
+    ensure_publish_records(second, ["douyin"], "direct")
+    second_record = get_publish_record_for_platform(second, "douyin")
+    assert second_record is not None
+    mark_publish_record_series(int(second_record["id"]))
+
+    final = PublishCoordinator(
+        publisher=MockPublisher(),
+        now_func=lambda: datetime.now().astimezone(),
+        sleep_func=lambda _seconds: None,
+    ).publish_job(second, only_platform="douyin")
+
+    assert final == "COMPLETED"
 
 
 def test_adb_device_shell_sequences_cover_media_refresh_and_cleanup(monkeypatch) -> None:
@@ -294,6 +461,28 @@ def test_push_media_refreshes_timestamp_and_requires_target_to_be_newest(
     assert any("content://media/external/images/media" in args for args in calls)
 
 
+def test_push_media_reuses_same_size_remote_file(monkeypatch, tmp_path) -> None:
+    device = ADBDevice("serial-1")
+    calls: list[list[str]] = []
+    source = tmp_path / "video.mp4"
+    source.write_bytes(b"video")
+
+    def fake_adb(args: list[str], timeout: int = 30) -> str:
+        calls.append(args)
+        if args[:2] == ["shell", "stat"]:
+            return str(source.stat().st_size)
+        if "query" in args:
+            return "Row: 0 _display_name=clipforge_job.mp4, date_added=20, date_modified=200\n"
+        return "ok"
+
+    monkeypatch.setattr(device, "adb", fake_adb)
+    monkeypatch.setattr("clipforge.publish.device.time.sleep", lambda _seconds: None)
+
+    device.push_media(source, "clipforge_job.mp4")
+
+    assert not any(args and args[0] == "push" for args in calls)
+
+
 def test_push_media_fails_closed_when_newer_media_exists(monkeypatch) -> None:
     device = ADBDevice("serial-1")
 
@@ -347,7 +536,8 @@ def test_input_text_uses_named_paste_keyevent(monkeypatch) -> None:
     assert u2.keyevents == ["KEYCODE_PASTE"]
 
 
-def test_platform_flows_use_uiautomator_text_entry() -> None:
+def test_platform_flows_use_uiautomator_text_entry(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.kuaishou.time.sleep", lambda _seconds: None)
     job_id = make_rendered_job()
     payload = payload_for(job_id)
     douyin_device = FakeDevice()
@@ -363,7 +553,8 @@ def test_platform_flows_use_uiautomator_text_entry() -> None:
     publish_kuaishou(direct_payload, kuaishou_device)
     assert kuaishou_device.packages == ["com.smile.gifmaker"]
     assert "快手测试文案" in kuaishou_device.inputs[0][1]
-    assert kuaishou_device.clicks[-1].get("text") == "发布"
+    assert kuaishou_device.input_timeouts[0] == 180.0
+    assert kuaishou_device.clicks[-1].get("resourceId") == "com.smile.gifmaker:id/publish_button"
 
     xhs_device = FakeDevice()
     publish_xiaohongshu(payload, xhs_device)
@@ -371,6 +562,29 @@ def test_platform_flows_use_uiautomator_text_entry() -> None:
     assert "测试封面标题" in input_texts
     assert any("测试正文" in text and "#测试" in text for text in input_texts)
     assert xhs_device.clicks[-1].get("text") == "存草稿"
+
+
+def test_kuaishou_reopens_camera_when_album_entry_is_interrupted(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.kuaishou.time.sleep", lambda _seconds: None)
+    job_id = make_rendered_job()
+    payload = payload_for(job_id, mode="direct")
+    device = FakeDevice(fail_click_texts={"相册"})
+
+    class UnknownPopup:
+        def rescue(self, _step: str, _error: Exception) -> PopupAction:
+            return PopupAction(action="UNKNOWN", reason="test")
+
+    publish_kuaishou(payload, device, popup_factory=lambda *_args: UnknownPopup())
+
+    camera_clicks = [
+        selector
+        for selector in device.clicks
+        if selector.get("resourceId") == "com.smile.gifmaker:id/shoot_container"
+    ]
+    album_clicks = [selector for selector in device.clicks if selector.get("text") == "相册"]
+    assert len(camera_clicks) == 2
+    assert len(album_clicks) == 1
+    assert device.clicks[-1].get("resourceId") == "com.smile.gifmaker:id/publish_button"
 
 
 def test_douyin_coordinate_fallbacks_use_visible_page_guards() -> None:
@@ -941,8 +1155,8 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
     douyin_payload = publisher._payload(job_id, "direct", "douyin")
     assert douyin_payload.video_path.name == "video_16x9.mp4"
     assert douyin_payload.cover_path.name == "cover_9x16.jpg"
-    assert "白莲花度假村 S03E01" in douyin_payload.storyboard.douyin_caption
-    assert douyin_payload.storyboard.xhs_title == "S03E01 | 枪声前的入住日"
+    assert "白莲花度假村 第三季第一集" in douyin_payload.storyboard.douyin_caption
+    assert douyin_payload.storyboard.xhs_title == "第三季第一集 | 枪声前的入住日"
 
     xhs_payload = publisher._payload(job_id, "direct", "xiaohongshu")
     assert xhs_payload.cover_path.name == "cover_3x4.jpg"
@@ -956,7 +1170,14 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
 def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() -> None:
     job_id = make_longform_rendered_job()
     payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
-    device = FakeDevice(existing_texts={"内容由AI生成"})
+
+    class CoverNextDevice(FakeDevice):
+        def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+            if selector.get("text") == "保存":
+                return False
+            return super().element_exists(selector, timeout)
+
+    device = CoverNextDevice(existing_texts={"内容由AI生成"})
     progress: list[str] = []
 
     publish_douyin(payload, device, progress_callback=progress.append)
@@ -971,10 +1192,36 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
         str(selector.get("text") or selector.get("description") or "") for selector in device.clicks
     ]
     assert "编辑封面" in clicked_texts
+    assert "保存" not in clicked_texts
+    assert clicked_texts.count("下一步") >= 3
     assert "内容由AI生成" in clicked_texts
     assert clicked_texts.count("发作品") == 2
     assert "上传竖版封面" in progress
     assert "确认发布" in progress
+
+
+def test_douyin_cover_waits_for_late_save_button(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.douyin.time.sleep", lambda _seconds: None)
+    job_id = make_longform_rendered_job()
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+
+    class DelayedSaveDevice(FakeDevice):
+        def __init__(self) -> None:
+            super().__init__(existing_texts={"内容由AI生成"})
+            self.save_checks = 0
+
+        def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+            if selector.get("text") == "保存":
+                self.save_checks += 1
+                return self.save_checks >= 2
+            return super().element_exists(selector, timeout)
+
+    device = DelayedSaveDevice()
+    publish_douyin(payload, device)
+
+    clicked_texts = [str(selector.get("text") or "") for selector in device.clicks]
+    assert "保存" in clicked_texts
+    assert device.save_checks == 2
 
 
 def test_douyin_direct_publish_fails_when_submit_button_remains() -> None:
@@ -986,3 +1233,9 @@ def test_douyin_direct_publish_fails_when_submit_button_remains() -> None:
 
     with pytest.raises(RuntimeError, match="未能确认作品已提交"):
         publish_douyin(payload, device)
+
+
+def test_longform_publish_copy_accepts_chinese_episode_label() -> None:
+    from clipforge.publish.longform import _series_and_episode
+
+    assert _series_and_episode("白莲花度假村 第三季第一集") == ("白莲花度假村", "第三季第一集")

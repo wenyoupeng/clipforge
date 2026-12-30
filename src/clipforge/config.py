@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     llm_vision_model: str = ""
     llm_text_model: str = ""
     max_llm_calls_per_job: int = 12
+    max_llm_translation_calls_per_job: int = 10
 
     tts_provider: Literal["edge_tts", "dashscope_cosyvoice", "openai_tts", "mock"] = "edge_tts"
     tts_voice: str = "zh-CN-YunxiNeural"
@@ -32,6 +33,7 @@ class Settings(BaseSettings):
     tmdb_proxy: str = ""
     tmdb_api_token: str = ""
     series_download_dir: Path = Path("data/series")
+    series_auto_import: bool = True
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
     max_video_seconds: float = 1500.0
@@ -56,6 +58,9 @@ class Settings(BaseSettings):
     publish_cooldown_min_sec: int = 900
     publish_cooldown_max_sec: int = 1800
     daily_publish_limit_per_platform: int = 2
+    series_hourly_publish_episode_count: int = 0
+    series_hourly_publish_platforms: str = "douyin,kuaishou"
+    series_hourly_publish_platform_gap_minutes: int = 10
     adb_serial: str = ""
     ws_scrcpy_url: str = ""
     phone_screen_url: str = ""
@@ -107,6 +112,16 @@ class Settings(BaseSettings):
         aliases = {"xhs": "xiaohongshu"}
         platforms: list[str] = []
         for raw in self.publish_platforms.split(","):
+            platform = aliases.get(raw.strip().lower(), raw.strip().lower())
+            if platform in {"douyin", "kuaishou", "xiaohongshu"} and platform not in platforms:
+                platforms.append(platform)
+        return platforms
+
+    @property
+    def enabled_series_hourly_publish_platforms(self) -> list[str]:
+        aliases = {"xhs": "xiaohongshu"}
+        platforms: list[str] = []
+        for raw in self.series_hourly_publish_platforms.split(","):
             platform = aliases.get(raw.strip().lower(), raw.strip().lower())
             if platform in {"douyin", "kuaishou", "xiaohongshu"} and platform not in platforms:
                 platforms.append(platform)

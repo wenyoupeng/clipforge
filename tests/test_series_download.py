@@ -314,3 +314,44 @@ def test_remote_hls_subtitle_command_uses_proxy(
     assert result is not None
     assert "-http_proxy" in commands[0]
     assert "http://squid:3128" in commands[0]
+
+
+def test_vidrift_direct_uses_browser_tls_impersonation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clipforge.pipeline.series_download import EmbedSource, sniff_vidrift_direct
+
+    html = """<script>var embedMeta = {\"bigbangUrl\":\"https://cdn.example/index.m3u8\",\"bigbangSubtitles\":[{\"lang\":\"en\",\"url\":\"https://cdn.example/en.m3u8\"}]};</script>"""
+    calls: list[dict[str, object]] = []
+
+    class FakeResponse:
+        text = html
+
+        def raise_for_status(self) -> None:
+            return None
+
+    session_kwargs: list[dict[str, object]] = []
+
+    class FakeSession:
+        def __init__(self, **kwargs: object) -> None:
+            session_kwargs.append(kwargs)
+
+        def __enter__(self) -> "FakeSession":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def get(self, url: str, **kwargs: object) -> FakeResponse:
+            calls.append({"url": url, **kwargs})
+            return FakeResponse()
+
+    monkeypatch.setattr("clipforge.pipeline.series_download.curl_requests.Session", FakeSession)
+
+    streams = sniff_vidrift_direct(
+        EmbedSource(source="vidrift", url="https://embed.example/tv/1/1/1"), proxy="http://proxy"
+    )
+
+    assert streams.video_m3u8 == "https://cdn.example/index.m3u8"
+    assert session_kwargs[0]["impersonate"] == "chrome131"
+    assert session_kwargs[0]["trust_env"] is False
+    assert calls[0]["proxy"] == "http://proxy"
+    assert calls[0]["allow_redirects"] is True

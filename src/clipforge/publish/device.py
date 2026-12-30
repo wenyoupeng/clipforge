@@ -136,7 +136,14 @@ class ADBDevice:
     def push_media(self, local_path: Path, remote_name: str) -> str:
         remote_path = f"/sdcard/DCIM/Camera/{remote_name}"
         self.adb(["shell", "mkdir", "-p", "/sdcard/DCIM/Camera"], timeout=10)
-        self.adb(["push", str(local_path), remote_path], timeout=300)
+        needs_push = True
+        try:
+            size_output = self.adb(["shell", "stat", "-c", "%s", remote_path], timeout=10).strip()
+            needs_push = int(size_output) != local_path.stat().st_size
+        except (RuntimeError, ValueError, OSError):
+            needs_push = True
+        if needs_push:
+            self.adb(["push", str(local_path), remote_path], timeout=300)
         self.adb(["shell", "touch", remote_path], timeout=10)
         self.refresh_media(remote_path)
         self.wait_until_latest_media(remote_name)
@@ -291,12 +298,26 @@ class ADBDevice:
         if not exists:
             raise ElementNotFoundError(f"输入框不存在: {selector}")
         element.click()
+        time.sleep(0.4)
         element.clear_text()
         try:
             device.set_clipboard(text)
             device.keyevent("KEYCODE_PASTE")
+            time.sleep(0.5)
         except Exception as exc:
             raise RuntimeError("剪贴板输入失败,请确认 uiautomator2 服务在线") from exc
+
+    def press_back(self) -> None:
+        self.adb(["shell", "input", "keyevent", "KEYCODE_BACK"], timeout=10)
+        time.sleep(0.5)
+
+    def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+        device = self._u2()
+        element = device(**self._selector_kwargs(selector))
+        try:
+            return bool(element.wait(timeout=timeout))
+        except Exception:
+            return False
 
     def text_exists(self, text: str, timeout: float = 1.0) -> bool:
         device = self._u2()

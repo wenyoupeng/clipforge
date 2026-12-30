@@ -1,18 +1,26 @@
 import re
 from pathlib import Path
 
+from clipforge.episodes import chinese_episode_label
 from clipforge.pipeline.longform import load_longform_plan
 from clipforge.schemas import Line, ShotAnnotation, Storyboard, dump_storyboard, load_storyboard
 
-_EPISODE_PATTERN = re.compile(r"S\d{2}E\d{2}", re.IGNORECASE)
+_EPISODE_PATTERN = re.compile(r"S(\d{1,2})E(\d{1,3})", re.IGNORECASE)
+_CHINESE_EPISODE_PATTERN = re.compile(
+    r"第[零一二三四五六七八九十百\d]+季第[零一二三四五六七八九十百\d]+集"
+)
 
 
 def _series_and_episode(series_title: str) -> tuple[str, str]:
     match = _EPISODE_PATTERN.search(series_title)
-    if match is None:
+    if match is not None:
+        series = series_title[: match.start()].strip(" -_|") or series_title.strip()
+        return series, chinese_episode_label(int(match.group(1)), int(match.group(2)))
+    chinese_match = _CHINESE_EPISODE_PATTERN.search(series_title)
+    if chinese_match is None:
         return series_title.strip() or "海外剧集", "本集"
-    series = series_title[: match.start()].strip(" -_|") or series_title.strip()
-    return series, match.group(0).upper()
+    series = series_title[: chinese_match.start()].strip(" -_|") or series_title.strip()
+    return series, chinese_match.group(0)
 
 
 def build_longform_storyboard(job_dir: Path) -> Storyboard:

@@ -1026,4 +1026,4 @@ def test_completed_series_download_imports_as_longform_job() -> None:
         job = require_job(job_id)
         assert job["pipeline_type"] == "longform"
         assert job["source_value"] == str(video)
-        assert "S03E01" in job["title"]
+        assert "第三季第一集" in job["title"]

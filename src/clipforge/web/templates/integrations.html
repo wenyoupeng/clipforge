@@ -11,6 +11,37 @@
 {% if notice %}<div class="panel" style="border-color:#bbe8c9;background:var(--success-soft)"><strong class="ok">{{ notice }}</strong></div>{% endif %}
 {% if error %}<div class="panel" style="border-color:#f0c8cc;background:var(--danger-soft)"><strong class="bad">{{ error }}</strong></div>{% endif %}
 
+<section class="panel" aria-labelledby="models-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="models-title">模型平台配置</h2>
+      <p>网页配置优先于环境变量；留空表示跟随环境变量。调用失败时自动使用兜底模型，默认 <span class="mono">devin/swe-2-1</span>。</p>
+    </div>
+  </div>
+  <div class="grid-4" style="margin-bottom:16px">
+    {% for key in ['text','vision','acceptance','fallback'] %}
+    <div class="stat">
+      <strong>{{ models[key].label }}</strong>
+      <div class="value" style="font-size:16px;word-break:break-all">{{ models[key].value }}</div>
+      <small>{{ models[key].source }}</small>
+    </div>
+    {% endfor %}
+  </div>
+  <form method="post" action="/integrations/models" class="form-grid">
+    <label class="span-6">文本模型<input name="llm_text_model" list="model-options" value="{{ models.text.override }}" placeholder="跟随环境变量,例如 codex/gpt-6.1-sol"></label>
+    <label class="span-6">视觉模型<input name="llm_vision_model" list="model-options" value="{{ models.vision.override }}" placeholder="跟随环境变量,例如 codex/gpt-6.1-sol"></label>
+    <label class="span-6">验收模型<input name="llm_acceptance_model" list="model-options" value="{{ models.acceptance.override }}" placeholder="跟随文本模型,建议独立配置"></label>
+    <label class="span-6">兜底模型<input name="llm_fallback_model" list="model-options" value="{{ models.fallback.override }}" placeholder="devin/swe-2-1"></label>
+    <datalist id="model-options">
+      {% for model in available_models %}<option value="{{ model }}">{% endfor %}
+    </datalist>
+    <div class="span-12 actions">
+      <button>保存模型配置</button>
+      <span class="muted">验收模型用于剧情独立验收；和编导模型分开配置，能减少“自己审自己”。</span>
+    </div>
+  </form>
+</section>
+
 <section class="panel" aria-labelledby="feishu-title">
   <div class="integration-hero">
     <div>

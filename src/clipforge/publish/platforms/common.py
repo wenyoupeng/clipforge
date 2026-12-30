@@ -34,6 +34,11 @@ STEP_LABELS = {
     "title_input": "填写标题",
     "body_input": "填写正文",
     "cover": "设置封面",
+    "camera_permissions": "处理相机麦克风权限",
+    "media_permissions": "处理相册权限",
+    "album_next": "进入视频编辑页",
+    "editor_next": "进入发布页",
+    "dismiss_keyboard": "收起输入法",
     "save_draft": "保存草稿",
     "publish": "确认发布",
 }
@@ -101,9 +106,10 @@ def input_with_rescue(
     progress_callback: ProgressCallback = None,
 ) -> None:
     selector = selectors[key]
+    timeout = float(selector.get("_timeout", 8.0))
     while True:
         try:
-            device.input_text(selector, text)
+            device.input_text(selector, text, timeout=timeout)
             return
         except ElementNotFoundError as exc:
             if progress_callback is not None:

@@ -33,12 +33,13 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "next": {"text": "下一步"},
     "next_editor": {"text": "下一步", "_timeout": 3.0, "_optional": True, "_delay_before": 2.0},
     "caption_input": {"className": "android.widget.EditText"},
-    "title_input": {"text": "添加标题"},
-    "body_input": {"text": "添加作品描述.."},
-    "edit_cover": {"text": "编辑封面", "_timeout": 3.0},
+    "title_input": {"text": "添加标题", "_timeout": 30.0},
+    "body_input": {"text": "添加作品描述..", "_timeout": 30.0},
+    "edit_cover": {"text": "编辑封面", "_timeout": 60.0},
     "cover_guide_close": {"description": "关闭", "_timeout": 0.8, "_optional": True},
     "cover_album": {"text": "相册", "_timeout": 3.0},
     "cover_save": {"text": "保存", "_timeout": 5.0},
+    "cover_next": {"text": "下一步", "_timeout": 3.0},
     "input_done": {"text": "完成", "_timeout": 2.0, "_optional": True},
     "declare_ai": {"text": "内容由AI生成", "_timeout": 1.5, "_optional": True},
     "publish_confirm": {"text": "发作品", "_timeout": 2.0, "_delay_before": 0.5},
@@ -83,16 +84,29 @@ def _set_custom_cover(
     if progress_callback is not None:
         progress_callback("上传竖版封面")
     device.push_media(payload.cover_path, f"clipforge_{payload.job_id}_cover.jpg")
+    cover_editor_opened = False
     try:
         click_with_rescue(device, SELECTORS, "edit_cover", popup_agent, progress_callback)
+        cover_editor_opened = True
         click_with_rescue(device, SELECTORS, "cover_guide_close", popup_agent, progress_callback)
         click_with_rescue(device, SELECTORS, "cover_album", popup_agent, progress_callback)
         time.sleep(1.0)
         device.tap_normalized(0.166, 0.175)
         time.sleep(1.2)
-        click_with_rescue(device, SELECTORS, "cover_save", popup_agent, progress_callback)
+        save_visible = False
+        for _ in range(8):
+            if device.element_exists(SELECTORS["cover_save"], timeout=0.5):
+                save_visible = True
+                break
+            time.sleep(0.3)
+        if save_visible:
+            click_with_rescue(device, SELECTORS, "cover_save", popup_agent, progress_callback)
+        else:
+            click_with_rescue(device, SELECTORS, "cover_next", popup_agent, progress_callback)
         time.sleep(1.5)
     except ElementNotFoundError as exc:
+        if cover_editor_opened:
+            device.press_back()
         append_agent_log(
             payload.job_id,
             0,
