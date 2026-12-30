@@ -628,13 +628,19 @@ def _series_cover_context(job_id: str, settings: Settings) -> tuple[Path | None,
     item = find_series_download_by_file(str(job.get("source_value") or ""))
     if item is None:
         return None, "连续剧精剪"
-    episode_label = chinese_episode_label(int(item["season"]), int(item["episode"]))
+    media_type = str(item.get("media_type") or "tv")
+    episode_label = (
+        "电影解说"
+        if media_type == "movie"
+        else chinese_episode_label(int(item["season"]), int(item["episode"]))
+    )
     try:
         poster = ensure_series_poster(
             int(item["tmdb_id"]),
             settings.tmdb_api_token,
             settings.data_dir / "series-posters",
             proxy=settings.tmdb_proxy,
+            media_type=media_type,
         )
     except (httpx.HTTPError, RuntimeError, OSError):
         poster = None

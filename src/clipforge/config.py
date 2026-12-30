@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     tmdb_api_token: str = ""
     series_download_dir: Path = Path("data/series")
     series_auto_import: bool = True
+    series_download_start_time: str = "21:00"
+    series_download_end_time: str = "09:00"
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
     max_video_seconds: float = 1500.0
@@ -78,7 +80,13 @@ class Settings(BaseSettings):
     def expand_path(cls, value: Path) -> Path:
         return value.expanduser()
 
-    @field_validator("publish_window_start", "publish_window_end", mode="after")
+    @field_validator(
+        "publish_window_start",
+        "publish_window_end",
+        "series_download_start_time",
+        "series_download_end_time",
+        mode="after",
+    )
     @classmethod
     def validate_clock_time(cls, value: str) -> str:
         try:

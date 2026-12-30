@@ -355,3 +355,15 @@ def test_vidrift_direct_uses_browser_tls_impersonation(monkeypatch: pytest.Monke
     assert session_kwargs[0]["trust_env"] is False
     assert calls[0]["proxy"] == "http://proxy"
     assert calls[0]["allow_redirects"] is True
+
+
+def test_movie_embed_uses_movie_endpoint_and_output_name() -> None:
+    from clipforge.pipeline.series_download import embed_sources, media_base_name, media_output_dir
+
+    assert embed_sources(1400940, 0, 1, media_type="movie")[0].url.startswith(
+        "https://embed.vidrift.net/embed/movie/1400940"
+    )
+    assert media_base_name("clayface", 0, 1, "movie") == "clayface.movie"
+    assert media_output_dir(Path("data/series"), "clayface", 0, "movie") == Path(
+        "data/series/clayface/movie"
+    )

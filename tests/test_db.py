@@ -1,3 +1,5 @@
+from datetime import UTC
+
 import pytest
 
 from clipforge.db import (
@@ -54,7 +56,7 @@ def test_worker_requeues_unfinished_jobs() -> None:
     worker = JobWorker()
 
     assert worker.requeue_unfinished_jobs() == 1
-    assert worker._queue.get_nowait() == (queued_id, None)
+    assert worker._queue.get_nowait()[2:] == (queued_id, None)
 
 
 def test_invalid_source_type_rejected() -> None:
@@ -150,7 +152,7 @@ def test_watch_source_and_candidate_crud() -> None:
 
 
 def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import datetime, timedelta
 
     from clipforge.config import get_settings
     from clipforge.scheduler import cleanup_old_job_files
@@ -179,7 +181,7 @@ def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None
 
 
 def test_cleanup_removes_intermediates_for_old_rendered_ab_samples() -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import datetime, timedelta
 
     from clipforge.config import get_settings
     from clipforge.db import create_content_test
@@ -240,7 +242,7 @@ def test_mvp_storyboard_without_kuaishou_caption_remains_loadable(tmp_path) -> N
 
 
 def test_cleanup_preserves_failed_job_files_for_breakpoint_retry(tmp_path) -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import datetime, timedelta
 
     from clipforge.config import get_settings
     from clipforge.scheduler import cleanup_old_job_files

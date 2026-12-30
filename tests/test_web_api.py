@@ -985,7 +985,7 @@ def test_series_search_page_uses_tmdb_results(monkeypatch: pytest.MonkeyPatch) -
     from clipforge.tmdb import SeriesSearchResult
 
     monkeypatch.setattr(
-        "clipforge.web.app.search_tv_series",
+        "clipforge.web.app.search_media",
         lambda query, token, proxy="": [
             SeriesSearchResult(
                 tmdb_id=111803,
@@ -994,7 +994,16 @@ def test_series_search_page_uses_tmdb_results(monkeypatch: pytest.MonkeyPatch) -
                 first_air_date="2021-07-11",
                 overview="测试简介",
                 poster_url="",
-            )
+            ),
+            SeriesSearchResult(
+                tmdb_id=1400940,
+                name="泥面人",
+                original_name="Clayface",
+                first_air_date="2026-10-19",
+                overview="电影简介",
+                poster_url="",
+                media_type="movie",
+            ),
         ],
     )
     app = create_app(autostart_worker=False)
@@ -1006,6 +1015,8 @@ def test_series_search_page_uses_tmdb_results(monkeypatch: pytest.MonkeyPatch) -
         assert "白莲花度假村" in page.text
         assert "The White Lotus" in page.text
         assert 'value="the-white-lotus"' in page.text
+        assert "泥面人" in page.text
+        assert "加入电影候选" in page.text
 
 
 def test_completed_series_download_imports_as_longform_job() -> None:
@@ -1027,3 +1038,89 @@ def test_completed_series_download_imports_as_longform_job() -> None:
         assert job["pipeline_type"] == "longform"
         assert job["source_value"] == str(video)
         assert "第三季第一集" in job["title"]
+
+
+def test_manual_series_import_waits_for_complete_batch() -> None:
+    from clipforge.config import get_settings
+    from clipforge.db import enqueue_series_download, update_series_download
+
+    video = get_settings().series_download_dir / "white-lotus" / "S03" / "white-lotus.s03e01.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"video")
+    first_id = enqueue_series_download(111803, "white-lotus", 3, 1, series_title="白莲花度假村")
+    enqueue_series_download(111803, "white-lotus", 3, 2, series_title="白莲花度假村")
+    update_series_download(first_id, status="COMPLETED", file_path=str(video))
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(f"/series/downloads/{first_id}/import", follow_redirects=False)
+        assert response.status_code == 409
+        assert "整批完成后才能剪辑" in response.text
+
+
+def test_entire_tv_series_enqueue_uses_tmdb_season_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clipforge.db import list_series_downloads
+
+    monkeypatch.setattr(
+        "clipforge.web.app.tv_series_episode_plan",
+        lambda tmdb_id, token, proxy="": [(1, 2), (2, 1)],
+    )
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            "/series/downloads",
+            data={
+                "series_title": "测试剧",
+                "series_slug": "test-show",
+                "tmdb_id": "123",
+                "media_type": "tv",
+                "entire_series": "1",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+    rows = list_series_downloads()
+    assert len(rows) == 3
+    assert {(row["season"], row["episode"]) for row in rows} == {(1, 1), (1, 2), (2, 1)}
+    assert all(row["media_type"] == "tv" for row in rows)
+
+
+def test_movie_search_result_can_join_download_queue() -> None:
+    from clipforge.db import list_series_downloads
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            "/series/downloads",
+            data={
+                "series_title": "泥面人",
+                "series_slug": "clayface",
+                "tmdb_id": "1400940",
+                "media_type": "movie",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+    row = list_series_downloads()[0]
+    assert row["media_type"] == "movie"
+    assert (row["season"], row["episode"]) == (0, 1)
+
+
+def test_prioritize_completed_batch_imports_it_immediately() -> None:
+    from clipforge.config import get_settings
+    from clipforge.db import enqueue_series_download, require_job, update_series_download
+
+    video = get_settings().series_download_dir / "clayface" / "movie" / "clayface.movie.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"video")
+    download_id = enqueue_series_download(
+        1400940, "clayface", 0, 1, series_title="泥面人", media_type="movie"
+    )
+    update_series_download(download_id, status="COMPLETED", file_path=str(video))
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/series/downloads/{download_id}/prioritize", follow_redirects=False
+        )
+        assert response.status_code == 303
+        job_id = str(response.headers["location"]).rsplit("/", 1)[-1]
+        assert require_job(job_id)["title"] == "泥面人 电影解说"
