@@ -59,6 +59,7 @@ def make_full_plan() -> LongformPlan:
                 end=end,
                 mode=mode,
                 narration=narration_text(narration_index) if mode == "narration" else "",
+                viewpoint=mode == "narration",
                 reason="测试",
             )
         )
@@ -112,6 +113,64 @@ def test_structural_acceptance_requires_independent_viewpoints() -> None:
 
     assert any(
         issue.check == "independent_viewpoint" and issue.severity == "red" for issue in issues
+    )
+
+
+def test_tagged_analysis_counts_without_keyword_matching() -> None:
+    plan = make_full_plan().model_copy(
+        update={
+            "segments": [
+                segment.model_copy(
+                    update={
+                        "narration": (
+                            f"这段在{segment.start:.0f}秒暴露了人物把体面临场看得比亲情更重,所以后面的冲突并不是偶然失控。"
+                            if segment.mode == "narration"
+                            else ""
+                        ),
+                        "viewpoint": segment.mode == "narration",
+                    }
+                )
+                for segment in make_full_plan().segments
+            ]
+        }
+    )
+
+    issues = structural_acceptance(plan, 3600)
+
+    assert not [issue for issue in issues if issue.check.startswith("viewpoint")]
+    assert not [issue for issue in issues if issue.check == "independent_viewpoint"]
+
+
+def test_opening_only_viewpoints_are_rejected() -> None:
+    segments = []
+    for segment in make_full_plan().segments:
+        if segment.mode != "narration":
+            segments.append(segment)
+            continue
+        if segment.start < 3600 * 0.4:
+            segments.append(
+                segment.model_copy(
+                    update={
+                        "narration": f"这段在{segment.start:.0f}秒暴露了人物把体面临场看得比亲情更重,所以后面的冲突并不是偶然失控。",
+                        "viewpoint": True,
+                    }
+                )
+            )
+        else:
+            segments.append(
+                segment.model_copy(
+                    update={
+                        "narration": "这一段只复述人物继续行动,以及事情随后继续发展。",
+                        "viewpoint": False,
+                    }
+                )
+            )
+    plan = make_full_plan().model_copy(update={"segments": segments})
+
+    issues = structural_acceptance(plan, 3600)
+
+    assert any(
+        issue.check == "viewpoint_distribution" and issue.severity == "red" for issue in issues
     )
 
 

@@ -682,3 +682,11 @@ def test_corrupt_cached_segment_is_recreated(tmp_path: Path) -> None:
     corrupt.write_bytes(b"partial ffmpeg output")
 
     assert cached_segment_video_valid(corrupt, 8.0) is False
+
+
+def test_short_fallback_plan_has_scaled_viewpoint_output() -> None:
+    from clipforge.pipeline.longform_acceptance import _viewpoint_issues
+
+    plan = fallback_longform_plan(300, "测试剧")
+
+    assert not _viewpoint_issues(plan, 300)

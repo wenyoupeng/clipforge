@@ -37,6 +37,7 @@ class LongformSegment(BaseModel):
     mode: SegmentMode
     kind: SegmentKind = "story"
     narration: str = ""
+    viewpoint: bool = False
     reason: str = ""
     censor: bool = False
     audio_path: str | None = None
@@ -150,6 +151,7 @@ def fallback_longform_plan(duration: float, series_title: str) -> LongformPlan:
                     end=round(narration_end, 3),
                     mode="narration",
                     narration=insight_templates[narration_index % len(insight_templates)],
+                    viewpoint=True,
                     reason="mock 过渡解说",
                 )
             )
@@ -262,7 +264,7 @@ def _plan_prompt(
 - LF02 起的 story 片段必须按原片时间升序、不能重叠;可以跳过拖沓情节,但每跳过一段影响理解的因果必须用解说补齐;开头必须建立人物和本集冲突,结尾必须收束本集结果,并用一句话引出后续悬念。
 - original 片段保留原片真实音频,只选重要对白、冲突、反转、情绪高潮、核心金句、强音效动作戏和结局;原声时长占成片约 45%-65%。情绪爆发、毒舌金句、反转揭晓和动作音效必须优先原声,不要用解说盖住。
 - narration 片段只在过渡情节使用中文解说,解说要短、具体、口语化,每段 35-90 字,负责交代人物关系和因果,不要复述每一句台词;连续解说不能超过 2 段,关键反转前后要给原声留 2-3 秒呼吸感。
-- 解说必须有自己的独立见解,不能只是剧情复读:至少 2 段 narration 要输出明确观点,例如“真正的问题不是…而是…”“关键不在…而在…”“这说明…”“讽刺的是…”,观点要基于已发生剧情,分布在开场后和中后段,不要堆在一起。
+- 解说必须有自己的独立见解,不能只是剧情复读:至少 2 段 narration 要输出明确观点并标记 "viewpoint":true;若全片只有 1 段 narration,这一段也必须是观点输出。观点要基于已发生剧情,分布在开场后和中后段,至少 1 段必须出现在原片 40% 进度之后,不要堆在开头。可以使用“真正的问题不是…而是…”“关键不在…而在…”“这说明…”等自然表达,但不要机械重复模板。
 - 每段 narration 要么是必要因果桥,要么是重点剪辑后的观点输出;删掉没信息量的过渡句。original 片段的 reason 必须说清为什么这是重点戏(冲突升级、人物揭露、伏笔、反转或结局)。
 - 人物不要反复念英文长名。为重要角色建立 2-4 字中文代称(职业、关系或外形特征,如“落魄老爸”“毒舌闺蜜”“酒店经理”),解说里首次可写“原名(代称)”,之后统一用代称。已有代称必须原样复用:{alias_text}
 - 血腥暴力、性行为、裸露和露骨黄色内容尽量直接跳过;如果对主线不可跳过,把 censor 设为 true,不要描写刺激性细节。仅出现枪声、武器、争吵、拥抱或亲吻时不得标记 censor。
@@ -282,6 +284,7 @@ def _plan_prompt(
       "mode":"narration",
       "kind":"story",
       "narration":"中文解说词",
+      "viewpoint":true,
       "reason":"为什么保留/压缩这段",
       "censor":false
     }},
