@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from clipforge.db import enqueue_series_download, list_jobs, require_series_download
-from clipforge.movie_parts import movie_part_source_value, rebased_srt
+from clipforge.movie_parts import movie_part_label, movie_part_source_value, rebased_srt
 from clipforge.series_import import import_series_download_jobs
 
 
@@ -71,6 +71,18 @@ def test_legacy_whole_movie_job_blocks_duplicate_part_import(tmp_path: Path) -> 
     assert import_series_download_jobs(item) == [legacy_job_id]
     assert import_series_download_jobs(item, reuse_existing=False) == []
     assert len([job for job in list_jobs(limit=20) if job["source_value"] == str(video)]) == 1
+
+    part_job_ids = [
+        create_job(
+            "upload",
+            movie_part_source_value(str(video), part),
+            f"泥面人 电影解说 {movie_part_label(part)}",
+            pipeline_type="longform",
+        )
+        for part in (1, 2, 3)
+    ]
+    assert import_series_download_jobs(item) == part_job_ids
+    assert import_series_download_jobs(item, reuse_existing=False) == []
 
 
 def test_movie_parts_are_recognized_as_a_three_episode_series(tmp_path: Path) -> None:
