@@ -462,6 +462,14 @@ def test_platform_covers_use_vertical_sizes(tmp_path: Path) -> None:
 
     with Image.open(covers["portrait_9x16"]) as cover:
         assert cover.size == (1080, 1920)
+        profile_crop = cover.convert("RGB").crop((0, 240, 1080, 1680))
+        title_band = profile_crop.crop((100, 0, 1080, 300))
+        gold_pixels = sum(
+            1
+            for red, green, blue in title_band.getdata()
+            if red > 180 and green > 140 and blue < 120
+        )
+        assert gold_pixels > 500
     with Image.open(covers["xiaohongshu_3x4"]) as cover:
         assert cover.size == (1080, 1440)
 
