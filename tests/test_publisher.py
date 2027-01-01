@@ -644,6 +644,11 @@ def test_douyin_recovery_prompt_is_dismissed_before_publish() -> None:
         def text_exists(self, text: str, timeout: float = 1.0) -> bool:
             return text == "继续编辑作品吗" and self.prompt_visible
 
+        def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
+            super().click(selector, timeout)
+            if selector.get("text") == "存草稿":
+                self.prompt_visible = False
+
         def tap_normalized(self, x: float, y: float) -> None:
             super().tap_normalized(x, y)
             self.prompt_visible = False
@@ -662,9 +667,47 @@ def test_douyin_stale_recovery_prompt_falls_back_to_save_draft_button() -> None:
 
     job_id = make_rendered_job()
     device = RecoveryDevice(fail_click_texts={"存草稿"})
-    publish_douyin(payload_for(job_id), device)
+    with pytest.raises(RuntimeError, match="继续编辑提示未关闭"):
+        publish_douyin(payload_for(job_id), device)
 
     assert device.taps[0] == (0.32, 0.463)
+
+
+def test_douyin_delayed_recovery_prompt_is_dismissed_before_plus_tab() -> None:
+    class DelayedRecoveryDevice(FakeDevice):
+        def __init__(self) -> None:
+            super().__init__()
+            self.prompt_checks = 0
+            self.prompt_visible = False
+            self.prompt_was_shown = False
+
+        def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+            if selector.get("description") == "拍摄\uff0c按钮":
+                return self.prompt_was_shown and not self.prompt_visible
+            return super().element_exists(selector, timeout)
+
+        def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+            if text == "继续编辑作品吗":
+                self.prompt_checks += 1
+                if self.prompt_checks >= 3 and not self.prompt_was_shown:
+                    self.prompt_visible = True
+                return self.prompt_visible
+            return super().text_exists(text, timeout)
+
+        def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
+            if selector.get("text") == "存草稿" and self.prompt_visible:
+                self.clicks.append(selector)
+                self.prompt_visible = False
+                self.prompt_was_shown = True
+                return
+            super().click(selector, timeout)
+
+    job_id = make_rendered_job()
+    device = DelayedRecoveryDevice()
+    publish_douyin(payload_for(job_id), device)
+
+    assert device.clicks[0].get("text") == "存草稿"
+    assert any(selector.get("description") == "拍摄\uff0c按钮" for selector in device.clicks)
 
 
 def test_douyin_login_required_has_clear_error() -> None:

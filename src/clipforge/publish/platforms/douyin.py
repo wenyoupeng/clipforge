@@ -19,7 +19,7 @@ PACKAGE = "com.ss.android.ugc.aweme"
 SELECTORS: dict[str, dict[str, Any]] = {
     "plus_tab": {
         "description": "拍摄\uff0c按钮",
-        "_timeout": 2.0,
+        "_timeout": 5.0,
         "_fallback_tap": (0.5, 0.948),
         "_fallback_requires": ("首页", "朋友", "消息", "我"),
     },
@@ -58,14 +58,22 @@ SELECTORS: dict[str, dict[str, Any]] = {
 
 
 def ensure_douyin_logged_in(device: UiDevice) -> None:
-    if device.text_exists("登录后即可拍摄视频", timeout=1.5):
-        raise RuntimeError("抖音未登录,请先在手机实时屏幕中登录账号后重试")
-    if device.text_exists("继续编辑作品吗", timeout=0.8):
-        try:
-            device.click({"text": "存草稿"}, timeout=1.5)
-        except ElementNotFoundError:
-            device.tap_normalized(0.32, 0.463)
-        time.sleep(1.0)
+    deadline = time.monotonic() + 6.0
+    while time.monotonic() < deadline:
+        if device.text_exists("登录后即可拍摄视频", timeout=0.8):
+            raise RuntimeError("抖音未登录,请先在手机实时屏幕中登录账号后重试")
+        if device.text_exists("继续编辑作品吗", timeout=0.5):
+            try:
+                device.click({"text": "存草稿"}, timeout=1.5)
+            except ElementNotFoundError:
+                device.tap_normalized(0.32, 0.463)
+            time.sleep(1.0)
+            continue
+        if device.element_exists({"description": "拍摄\uff0c按钮"}, timeout=0.2):
+            return
+        time.sleep(0.5)
+    if device.text_exists("继续编辑作品吗", timeout=0.5):
+        raise RuntimeError("抖音继续编辑提示未关闭,已停止发布避免误入旧草稿")
 
 
 def _set_custom_cover(
