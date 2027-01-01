@@ -101,6 +101,62 @@ def _alias_issues(plan: LongformPlan) -> list[AcceptanceIssue]:
     ]
 
 
+OPINION_MARKERS = (
+    "真正的问题",
+    "关键不在",
+    "关键不是",
+    "这说明",
+    "讽刺的是",
+    "本质上",
+    "意味着",
+    "值得注意",
+    "看似",
+    "其实",
+    "更像是",
+)
+
+
+def has_independent_viewpoint(segment: LongformSegment) -> bool:
+    compact = " ".join(segment.narration.split())
+    return len(compact) >= 35 and (
+        segment.viewpoint or any(marker in compact for marker in OPINION_MARKERS)
+    )
+
+
+def _viewpoint_issues(plan: LongformPlan, duration: float) -> list[AcceptanceIssue]:
+    narration_count = sum(
+        1 for segment in plan.segments if segment.mode == "narration" and segment.narration.strip()
+    )
+    if narration_count == 0:
+        return []
+    viewpoint_segments = [
+        segment
+        for segment in plan.segments
+        if segment.mode == "narration" and has_independent_viewpoint(segment)
+    ]
+    viewpoint_texts = {" ".join(segment.narration.split()) for segment in viewpoint_segments}
+    required = min(2, narration_count)
+    if len(viewpoint_texts) < required:
+        return [
+            AcceptanceIssue(
+                severity="red",
+                check="independent_viewpoint",
+                message="解说缺少足够的独立观点输出,成品容易只是剧情复述",
+                suggestion="至少在开场后和中后段各加入一段基于剧情的明确判断,并在编辑计划中标记 viewpoint",
+            )
+        ]
+    if required >= 2 and not any(segment.start >= duration * 0.4 for segment in viewpoint_segments):
+        return [
+            AcceptanceIssue(
+                severity="red",
+                check="viewpoint_distribution",
+                message="独立观点都集中在开头,中后段缺少重点剪辑后的判断输出",
+                suggestion="把至少一段 viewpoint 解说放到原片 40% 进度之后,围绕人物动机、矛盾本质或行为代价展开",
+            )
+        ]
+    return []
+
+
 def _coverage_issues(plan: LongformPlan, duration: float) -> list[AcceptanceIssue]:
     zone_count = 5
     covered = set()
@@ -261,6 +317,7 @@ def structural_acceptance(plan: LongformPlan, duration: float) -> list[Acceptanc
         previous_end = max(previous_end, segment.end)
     issues.extend(_coverage_issues(plan, duration))
     issues.extend(_narration_issues(plan))
+    issues.extend(_viewpoint_issues(plan, duration))
     return issues
 
 
@@ -302,6 +359,7 @@ def _acceptance_prompt(
 - 人物是否使用稳定、好记的中文代称,而不是反复念英文长名。
 - 情绪爆发、核心金句、反转揭晓和动作音效是否保留原声;解说是否盖住这些关键瞬间。
 - 是否为了压缩时长删掉理解主线必需的因果;宁可稍长,也不能让观众看不懂。
+- 解说是否只有剧情复述而缺少独立观点;重点剪辑后是否讲清人物动机、矛盾本质或行为代价;观点是否分布在开头之后和中后段,而不是全部堆在开场。
 - 不要把正常删减拖沓情节误判为跳脱;只有影响理解时才报 red。
 评分 0-100;green 只有观众不按暂停也能理解本集主线时才为 true。
 只返回 JSON,不要 Markdown:

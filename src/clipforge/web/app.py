@@ -39,10 +39,14 @@ from clipforge.db import (
     list_jobs,
     list_jobs_by_status,
     list_publish_records,
+    list_series_download_batch,
     list_series_downloads,
     list_watch_sources,
     mark_publish_record_manual,
+    parse_iso_datetime,
     prepare_retry,
+    prioritize_series_download_batch,
+    requeue_series_download,
     require_candidate,
     require_job,
     require_series_download,
@@ -88,11 +92,11 @@ from clipforge.pipeline.series_download import parse_episode_ranges
 from clipforge.pipeline.tts import regenerate_single_line_tts
 from clipforge.pipeline.validator import validate_storyboard_timing
 from clipforge.publish.device import ADBDevice
-from clipforge.scheduler import ClipForgeScheduler
+from clipforge.scheduler import EDITING_PRIORITY_STATUSES, ClipForgeScheduler
 from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_storyboard
-from clipforge.series_import import import_series_download_job
-from clipforge.series_worker import SeriesDownloadWorker
-from clipforge.tmdb import search_tv_series
+from clipforge.series_import import find_series_download_job, import_series_download_job
+from clipforge.series_worker import SeriesDownloadWorker, series_download_window_open
+from clipforge.tmdb import search_media, tv_series_episode_plan
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 REVIEW_EDIT_LOCK = threading.Lock()
@@ -957,16 +961,97 @@ def _series_file_view(path_text: str) -> dict[str, str]:
 
 
 def _series_download_views() -> list[dict[str, Any]]:
-    rows = list_series_downloads()
+    rows = list_series_downloads(limit=100000)
     for item in rows:
         item["status_label"] = series_status_label(item.get("status"))
-        item["episode_label"] = chinese_episode_label(int(item["season"]), int(item["episode"]))
+        if str(item.get("media_type") or "tv") == "movie":
+            item["episode_label"] = "电影"
+        else:
+            item["episode_label"] = chinese_episode_label(int(item["season"]), int(item["episode"]))
         video = _series_file_view(str(item.get("file_path") or ""))
         item["file_url"] = video.get("url", "")
         item["size_label"] = video.get("size_label", "")
         subtitle = _series_file_view(str(item.get("subtitle_path") or ""))
         item["subtitle_url"] = subtitle.get("url", "")
+        media_type = str(item.get("media_type") or "tv")
+        batch = list_series_download_batch(
+            int(item["tmdb_id"]), str(item["series_slug"]), media_type=media_type
+        )
+        incomplete_count = sum(1 for row in batch if str(row["status"]) != "COMPLETED")
+        item["batch_incomplete_count"] = incomplete_count
+        item["batch_ready"] = incomplete_count == 0
+        due = parse_iso_datetime(str(item.get("scheduled_after") or ""))
+        item["starts_after"] = due is not None and due > datetime.now().astimezone()
+        settings = get_settings()
+        item["waiting_night"] = str(item["status"]) == "QUEUED" and not series_download_window_open(
+            settings.series_download_start_time, settings.series_download_end_time
+        )
     return rows
+
+
+def _series_batch_views(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[tuple[int, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        key = (
+            int(row["tmdb_id"]),
+            str(row.get("media_type") or "tv"),
+        )
+        grouped.setdefault(key, []).append(row)
+    batches: list[dict[str, Any]] = []
+    for (tmdb_id, media_type), items in grouped.items():
+        slug = str(items[0].get("series_slug") or "")
+        items.sort(key=lambda item: (int(item.get("season") or 0), int(item.get("episode") or 0)))
+        total = len(items)
+        completed = sum(1 for item in items if item["status"] == "COMPLETED")
+        running_rows = [item for item in items if item["status"] == "RUNNING"]
+        queued = sum(1 for item in items if item["status"] == "QUEUED")
+        failed = sum(1 for item in items if item["status"] == "FAILED")
+        if running_rows:
+            status = "RUNNING"
+            progress = str(running_rows[0].get("progress_step") or "下载中")
+        elif queued:
+            status = "QUEUED"
+            progress = (
+                "白天仅候补\uff0c21:00 后自动下载"
+                if any(item.get("waiting_night") for item in items)
+                else "排队等待下载"
+            )
+        elif failed:
+            status = "FAILED"
+            progress = "有下载失败\uff0c可在明细中重试"
+        elif completed == total:
+            status = "COMPLETED"
+            progress = "整批下载完成"
+        else:
+            status = "QUEUED"
+            progress = "等待处理"
+        batches.append(
+            {
+                "key": f"{media_type}-{tmdb_id}-{slug}",
+                "tmdb_id": tmdb_id,
+                "series_slug": slug,
+                "media_type": media_type,
+                "media_label": "电影" if media_type == "movie" else "电视剧",
+                "title": str(items[0].get("series_title") or slug),
+                "rows": items,
+                "total": total,
+                "completed": completed,
+                "queued": queued,
+                "failed": failed,
+                "status": status,
+                "status_label": series_status_label(status),
+                "progress_step": progress,
+                "batch_ready": completed == total,
+                "representative_id": items[0]["id"],
+                "priority": max(int(item.get("priority") or 0) for item in items),
+                "queue_order": min(int(item.get("queue_order") or 0) for item in items),
+                "updated_at": max(str(item.get("updated_at") or "") for item in items),
+            }
+        )
+    return sorted(
+        batches,
+        key=lambda item: (-int(item["priority"]), int(item["queue_order"])),
+    )
 
 
 def series_page(request: Request) -> HTMLResponse:
@@ -977,9 +1062,7 @@ def series_page(request: Request) -> HTMLResponse:
     search_error = ""
     if query:
         try:
-            search_results = search_tv_series(
-                query, settings.tmdb_api_token, proxy=settings.tmdb_proxy
-            )
+            search_results = search_media(query, settings.tmdb_api_token, proxy=settings.tmdb_proxy)
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             search_error = f"剧集搜索失败:{exc}"
     return _templates(request).TemplateResponse(
@@ -987,6 +1070,7 @@ def series_page(request: Request) -> HTMLResponse:
         "series.html",
         {
             "downloads": downloads,
+            "batches": _series_batch_views(downloads),
             "active_count": sum(1 for item in downloads if item["status"] in {"QUEUED", "RUNNING"}),
             "notice": request.query_params.get("notice", ""),
             "error": request.query_params.get("error", ""),
@@ -1008,21 +1092,86 @@ def enqueue_series_downloads_endpoint(
     tmdb_id: Annotated[int, Form(...)] = 0,
     season: Annotated[int, Form(...)] = 1,
     episodes: Annotated[str, Form(...)] = "",
+    media_type: Annotated[str, Form()] = "tv",
+    entire_series: Annotated[str, Form()] = "",
 ) -> RedirectResponse:
+    settings = get_settings()
     try:
-        episode_numbers = parse_episode_ranges(episodes)
-        for episode in episode_numbers:
+        if media_type == "movie":
             enqueue_series_download(
                 tmdb_id,
                 series_slug,
-                season,
-                episode,
+                0,
+                1,
                 series_title=series_title,
+                media_type="movie",
             )
-    except (TypeError, ValueError) as exc:
+            count = 1
+        elif entire_series == "1":
+            plan = tv_series_episode_plan(
+                tmdb_id, settings.tmdb_api_token, proxy=settings.tmdb_proxy
+            )
+            count = 0
+            for season_number, episode_count in plan:
+                for episode in range(1, episode_count + 1):
+                    enqueue_series_download(
+                        tmdb_id,
+                        series_slug,
+                        season_number,
+                        episode,
+                        series_title=series_title,
+                        media_type="tv",
+                    )
+                    count += 1
+        else:
+            episode_numbers = parse_episode_ranges(episodes)
+            for episode in episode_numbers:
+                enqueue_series_download(
+                    tmdb_id,
+                    series_slug,
+                    season,
+                    episode,
+                    series_title=series_title,
+                    media_type="tv",
+                )
+            count = len(episode_numbers)
+    except (TypeError, ValueError, RuntimeError, httpx.HTTPError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    notice = quote(f"已加入 {len(episode_numbers)} 个剧集下载任务")
+    label = "电影" if media_type == "movie" else "剧集"
+    notice = quote(f"已加入 {count} 个{label}下载任务\uff0c21:00 后按队列自动下载")
     return _redirect(f"/series?notice={notice}")
+
+
+def _has_earlier_incomplete_series_batch(item: dict[str, Any]) -> bool:
+    current_order = min(
+        int(row.get("queue_order") or 0)
+        for row in list_series_download_batch(
+            int(item["tmdb_id"]),
+            str(item["series_slug"]),
+            media_type=str(item.get("media_type") or "tv"),
+        )
+    )
+    rows = sorted(
+        list_series_downloads(limit=100000), key=lambda row: int(row.get("queue_order") or 0)
+    )
+    current_key = (
+        int(item["tmdb_id"]),
+        str(item.get("media_type") or "tv"),
+    )
+    batches: dict[tuple[int, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        key = (
+            int(row["tmdb_id"]),
+            str(row.get("media_type") or "tv"),
+        )
+        batches.setdefault(key, []).append(row)
+    for key, batch in batches.items():
+        if key == current_key:
+            continue
+        first_order = min(int(row.get("queue_order") or 0) for row in batch)
+        if first_order < current_order and any(str(row["status"]) != "COMPLETED" for row in batch):
+            return True
+    return False
 
 
 def import_series_download_endpoint(request: Request, download_id: str) -> RedirectResponse:
@@ -1032,11 +1181,72 @@ def import_series_download_endpoint(request: Request, download_id: str) -> Redir
     file_path = str(item.get("file_path") or "")
     if not file_path or not Path(file_path).exists():
         raise HTTPException(status_code=404, detail="剧集文件不存在")
-    job_id = import_series_download_job(item)
-    if job_id is None:
+    batch = list_series_download_batch(
+        int(item["tmdb_id"]),
+        str(item["series_slug"]),
+        media_type=str(item.get("media_type") or "tv"),
+    )
+    incomplete_count = sum(1 for row in batch if str(row["status"]) != "COMPLETED")
+    if incomplete_count:
+        raise HTTPException(
+            status_code=409,
+            detail=f"整部还有 {incomplete_count} 个文件未下载完成\uff0c整批完成后才能剪辑",
+        )
+    prioritized = max(int(row.get("priority") or 0) for row in batch) > 0
+    if not prioritized and _has_earlier_incomplete_series_batch(item):
+        raise HTTPException(
+            status_code=409, detail="先加入队列的内容尚未下载完成\uff0c不能跳过剪辑顺序"
+        )
+    first_job_id = ""
+    for row in batch:
+        job_id = import_series_download_job(row)
+        if job_id is None:
+            continue
+        if not first_job_id:
+            first_job_id = job_id
+        _worker(request).submit(job_id)
+    if not first_job_id:
         raise HTTPException(status_code=404, detail="剧集文件不存在")
-    _worker(request).submit(job_id)
-    return _redirect(f"/jobs/{job_id}")
+    return _redirect(f"/jobs/{first_job_id}")
+
+
+def prioritize_series_download_endpoint(request: Request, download_id: str) -> RedirectResponse:
+    item = require_series_download(download_id)
+    media_type = str(item.get("media_type") or "tv")
+    count = prioritize_series_download_batch(
+        int(item["tmdb_id"]),
+        str(item["series_slug"]),
+        media_type,
+    )
+    batch = list_series_download_batch(
+        int(item["tmdb_id"]), str(item["series_slug"]), media_type=media_type
+    )
+    batch_complete = bool(batch) and all(str(row["status"]) == "COMPLETED" for row in batch)
+    first_job_id = ""
+    job_ids: set[str] = set()
+    for row in batch:
+        job_id = (
+            import_series_download_job(row)
+            if batch_complete and str(row["status"]) == "COMPLETED"
+            else find_series_download_job(row)
+        )
+        if job_id and str(require_job(job_id)["status"]) in EDITING_PRIORITY_STATUSES:
+            first_job_id = first_job_id or job_id
+            job_ids.add(job_id)
+            _worker(request).submit(job_id)
+    if batch and job_ids:
+        _worker(request).reprioritize_jobs(
+            job_ids, max(int(row.get("priority") or 0) for row in batch)
+        )
+    if batch_complete and first_job_id:
+        return _redirect(f"/jobs/{first_job_id}")
+    notice = quote(f"已将 {count} 个下载任务插队到最前")
+    return _redirect(f"/series?notice={notice}")
+
+
+def retry_series_download_endpoint(download_id: str) -> RedirectResponse:
+    requeue_series_download(download_id)
+    return _redirect(f"/series?notice={quote('已重新加入下载队列')}")
 
 
 def xianyu_page(request: Request) -> HTMLResponse:
@@ -1365,6 +1575,14 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/series/search", search_series_endpoint, methods=["POST"])
     app.add_api_route(
         "/series/downloads/{download_id}/import", import_series_download_endpoint, methods=["POST"]
+    )
+    app.add_api_route(
+        "/series/downloads/{download_id}/prioritize",
+        prioritize_series_download_endpoint,
+        methods=["POST"],
+    )
+    app.add_api_route(
+        "/series/downloads/{download_id}/retry", retry_series_download_endpoint, methods=["POST"]
     )
     app.add_api_route("/xianyu", xianyu_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/ab", ab_page, methods=["GET"], response_class=HTMLResponse)

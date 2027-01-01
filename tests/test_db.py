@@ -1,3 +1,5 @@
+from datetime import UTC
+
 import pytest
 
 from clipforge.db import (
@@ -54,7 +56,7 @@ def test_worker_requeues_unfinished_jobs() -> None:
     worker = JobWorker()
 
     assert worker.requeue_unfinished_jobs() == 1
-    assert worker._queue.get_nowait() == (queued_id, None)
+    assert worker._queue.get_nowait()[2:] == (queued_id, None)
 
 
 def test_invalid_source_type_rejected() -> None:
@@ -150,7 +152,7 @@ def test_watch_source_and_candidate_crud() -> None:
 
 
 def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import datetime, timedelta
 
     from clipforge.config import get_settings
     from clipforge.scheduler import cleanup_old_job_files
@@ -179,7 +181,7 @@ def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None
 
 
 def test_cleanup_removes_intermediates_for_old_rendered_ab_samples() -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import datetime, timedelta
 
     from clipforge.config import get_settings
     from clipforge.db import create_content_test
@@ -240,7 +242,7 @@ def test_mvp_storyboard_without_kuaishou_caption_remains_loadable(tmp_path) -> N
 
 
 def test_cleanup_preserves_failed_job_files_for_breakpoint_retry(tmp_path) -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import datetime, timedelta
 
     from clipforge.config import get_settings
     from clipforge.scheduler import cleanup_old_job_files
@@ -376,3 +378,58 @@ def test_series_download_second_duplicate_slug_uses_tmdb_suffix() -> None:
     slugs = [row["series_slug"] for row in rows]
     assert len(slugs) == len(set(slugs))
     assert "same-name-tmdb333333" in slugs
+
+
+def test_init_db_upgrades_legacy_watch_sources_after_queue_backfill() -> None:
+    from clipforge.db import connect, init_db
+
+    with connect() as conn:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("DROP TABLE watch_sources")
+        conn.execute(
+            """
+            CREATE TABLE watch_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss')),
+                url TEXT NOT NULL,
+                category_tag TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_fetched_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO watch_sources (name, source_type, url, created_at)
+            VALUES ('旧源', 'rss', 'https://example.com/feed', 'now')
+            """
+        )
+        conn.execute("PRAGMA foreign_keys=ON")
+
+    init_db()
+
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO watch_sources (name, source_type, url, created_at)
+            VALUES ('新源', 'dailymotion_api', 'https://api.dailymotion.com/videos', 'now')
+            """
+        )
+        names = [row["name"] for row in conn.execute("SELECT name FROM watch_sources ORDER BY id")]
+    assert names == ["旧源", "新源"]
+
+
+def test_worker_requeues_unfinished_jobs_beyond_newest_100() -> None:
+    queued_id = create_job("url", "https://example.com/oldest-pending", "最早待恢复")
+    for index in range(105):
+        rendered_id = create_job("url", f"https://example.com/done-{index}", f"已完成{index}")
+        update_job_status(rendered_id, "RENDERED")
+    from clipforge.worker import JobWorker
+
+    worker = JobWorker()
+
+    assert worker.requeue_unfinished_jobs() == 1
+    assert worker._queue.get_nowait()[2:] == (queued_id, None)

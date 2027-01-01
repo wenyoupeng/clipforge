@@ -176,3 +176,113 @@ def test_invalid_tmdb_proxy_is_runtime_error(monkeypatch: pytest.MonkeyPatch) ->
     credentials = {"token": "token-value"}
     with pytest.raises(RuntimeError, match="TMDB_PROXY 配置无效"):
         _tmdb_get("https://api.themoviedb.org/3/tv/1", **credentials, proxy="bad-proxy")
+
+
+def test_search_media_finds_movies_and_marks_media_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clipforge.tmdb import search_media
+
+    calls: list[str] = []
+
+    def fake_get(url: str, **kwargs: object) -> FakeResponse:
+        calls.append(url)
+        return FakeResponse(
+            {
+                "results": [
+                    {
+                        "id": 1400940,
+                        "media_type": "movie",
+                        "title": "泥面人",
+                        "original_title": "Clayface",
+                        "release_date": "2026-10-19",
+                        "overview": "DC 电影",
+                        "poster_path": "/clayface.jpg",
+                    },
+                    {
+                        "id": 111803,
+                        "media_type": "tv",
+                        "name": "白莲花度假村",
+                        "original_name": "The White Lotus",
+                        "first_air_date": "2021-07-11",
+                    },
+                    {"id": 99, "media_type": "person", "name": "无关人员"},
+                ]
+            }
+        )
+
+    monkeypatch.setattr("clipforge.tmdb.httpx.get", fake_get)
+    results = search_media("泥面人-cache-check", "token-value")
+
+    assert [item.media_type for item in results] == ["movie", "tv"]
+    assert results[0].tmdb_id == 1400940
+    assert results[0].name == "泥面人"
+    assert results[0].first_air_date == "2026-10-19"
+    assert len(calls) == 2
+    assert all("/search/multi" in url for url in calls)
+
+
+def test_search_media_uses_short_lived_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clipforge.tmdb import search_media
+
+    calls: list[str] = []
+
+    def fake_get(url: str, **kwargs: object) -> FakeResponse:
+        calls.append(url)
+        return FakeResponse({"results": []})
+
+    monkeypatch.setattr("clipforge.tmdb.httpx.get", fake_get)
+    assert search_media("unique-cache-query", "token-value") == []
+    assert search_media("unique-cache-query", "token-value") == []
+    assert len(calls) == 2
+
+
+def test_tv_series_episode_plan_excludes_specials_and_empty_seasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from clipforge.tmdb import tv_series_episode_plan
+
+    monkeypatch.setattr(
+        "clipforge.tmdb.httpx.get",
+        lambda *args, **kwargs: FakeResponse(
+            {
+                "seasons": [
+                    {"season_number": 0, "episode_count": 3},
+                    {"season_number": 2, "episode_count": 8},
+                    {"season_number": 1, "episode_count": 10},
+                    {"season_number": 3, "episode_count": 0},
+                ]
+            }
+        ),
+    )
+
+    assert tv_series_episode_plan(111803, "token-value") == [(1, 10), (2, 8)]
+
+
+def test_movie_poster_uses_movie_endpoint_and_separate_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from clipforge.tmdb import ensure_series_poster
+
+    calls: list[str] = []
+
+    class Response:
+        def __init__(self, payload: dict[str, object] | None = None, content: bytes = b"") -> None:
+            self.payload = payload or {}
+            self.content = content
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self.payload
+
+    def fake_get(url: str, **kwargs: object) -> Response:
+        calls.append(url)
+        if url.endswith("/movie/1400940"):
+            return Response({"poster_path": "/movie.jpg"})
+        return Response(content=b"x" * 11_000)
+
+    monkeypatch.setattr("clipforge.tmdb.httpx.get", fake_get)
+    target = ensure_series_poster(1400940, "token-value", tmp_path, media_type="movie")
+
+    assert target == tmp_path / "movie-1400940.jpg"
+    assert calls[0].endswith("/movie/1400940")

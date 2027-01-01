@@ -19,7 +19,11 @@ from clipforge.pipeline.longform_acceptance import (
 
 
 def narration_text(index: int) -> str:
-    return f"第{index}段交代人物因前一事件产生的选择,以及这个选择怎样引向下一冲突。"
+    if index % 2:
+        return (
+            f"真正的问题不是表面争吵,而是第{index}段人物都在逃避代价;这个选择会把下一冲突彻底点燃。"
+        )
+    return f"关键不在谁先发火,而在第{index}段里谁掌握秘密;这说明前面的妥协其实是在积累反转。"
 
 
 def make_full_plan() -> LongformPlan:
@@ -55,6 +59,7 @@ def make_full_plan() -> LongformPlan:
                 end=end,
                 mode=mode,
                 narration=narration_text(narration_index) if mode == "narration" else "",
+                viewpoint=mode == "narration",
                 reason="测试",
             )
         )
@@ -84,6 +89,89 @@ def test_structural_acceptance_allows_full_episode_coverage() -> None:
     issues = structural_acceptance(make_full_plan(), 3600)
 
     assert not [issue for issue in issues if issue.severity == "red"]
+
+
+def test_structural_acceptance_requires_independent_viewpoints() -> None:
+    plan = make_full_plan().model_copy(
+        update={
+            "segments": [
+                segment.model_copy(
+                    update={
+                        "narration": (
+                            f"第{segment.id}段只复述人物做了什么,以及事情怎样继续发展。"
+                            if segment.mode == "narration"
+                            else ""
+                        )
+                    }
+                )
+                for segment in make_full_plan().segments
+            ]
+        }
+    )
+
+    issues = structural_acceptance(plan, 3600)
+
+    assert any(
+        issue.check == "independent_viewpoint" and issue.severity == "red" for issue in issues
+    )
+
+
+def test_tagged_analysis_counts_without_keyword_matching() -> None:
+    plan = make_full_plan().model_copy(
+        update={
+            "segments": [
+                segment.model_copy(
+                    update={
+                        "narration": (
+                            f"这段在{segment.start:.0f}秒暴露了人物把体面临场看得比亲情更重,所以后面的冲突并不是偶然失控。"
+                            if segment.mode == "narration"
+                            else ""
+                        ),
+                        "viewpoint": segment.mode == "narration",
+                    }
+                )
+                for segment in make_full_plan().segments
+            ]
+        }
+    )
+
+    issues = structural_acceptance(plan, 3600)
+
+    assert not [issue for issue in issues if issue.check.startswith("viewpoint")]
+    assert not [issue for issue in issues if issue.check == "independent_viewpoint"]
+
+
+def test_opening_only_viewpoints_are_rejected() -> None:
+    segments = []
+    for segment in make_full_plan().segments:
+        if segment.mode != "narration":
+            segments.append(segment)
+            continue
+        if segment.start < 3600 * 0.4:
+            segments.append(
+                segment.model_copy(
+                    update={
+                        "narration": f"这段在{segment.start:.0f}秒暴露了人物把体面临场看得比亲情更重,所以后面的冲突并不是偶然失控。",
+                        "viewpoint": True,
+                    }
+                )
+            )
+        else:
+            segments.append(
+                segment.model_copy(
+                    update={
+                        "narration": "这一段只复述人物继续行动,以及事情随后继续发展。",
+                        "viewpoint": False,
+                    }
+                )
+            )
+    plan = make_full_plan().model_copy(update={"segments": segments})
+
+    issues = structural_acceptance(plan, 3600)
+
+    assert any(
+        issue.check == "viewpoint_distribution" and issue.severity == "red" for issue in issues
+    )
 
 
 def test_missing_cold_open_is_red() -> None:

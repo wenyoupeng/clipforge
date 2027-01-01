@@ -47,6 +47,15 @@ def today_prefix() -> str:
     return datetime.now().astimezone().date().isoformat()
 
 
+def parse_iso_datetime(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
 class ClosingConnection(sqlite3.Connection):
     def __exit__(
         self,
@@ -236,6 +245,11 @@ def init_db() -> None:
         _ensure_column(conn, "publish_records", "progress_step", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "agent_logs", "screenshot_path", "TEXT")
         _ensure_column(conn, "agent_logs", "agent_type", "TEXT NOT NULL DEFAULT 'heal'")
+        _ensure_column(conn, "series_downloads", "scheduled_after", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "series_downloads", "media_type", "TEXT NOT NULL DEFAULT 'tv'")
+        _ensure_column(conn, "series_downloads", "priority", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "series_downloads", "queue_order", "INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE series_downloads SET queue_order = rowid WHERE queue_order = 0")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_logs_job ON agent_logs(job_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status)")
@@ -250,6 +264,7 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_content_test_variants_test "
             "ON content_test_variants(test_id)"
         )
+        conn.commit()
         migrate_watch_sources_table(conn)
 
 
@@ -493,11 +508,16 @@ def enqueue_series_download(
     episode: int,
     *,
     series_title: str = "",
+    media_type: str = "tv",
 ) -> str:
     slug = series_slug.strip().lower()
     if not slug:
         raise ValueError("series_slug cannot be empty")
-    if season < 1 or episode < 1:
+    if media_type not in {"tv", "movie"}:
+        raise ValueError("media_type must be tv or movie")
+    if media_type == "movie":
+        season, episode = 0, 1
+    elif season < 1 or episode < 1:
         raise ValueError("season and episode must be positive")
     now = local_now()
     with connect() as conn:
@@ -537,16 +557,32 @@ def enqueue_series_download(
                 else f"{base_slug}-tmdb{tmdb_id}-{suffix}"
             )
         download_id = uuid.uuid4().hex[:12]
+        queue_order = int(
+            conn.execute(
+                "SELECT COALESCE(MAX(queue_order), 0) + 1 FROM series_downloads"
+            ).fetchone()[0]
+        )
         conn.execute(
             """
             INSERT INTO series_downloads (
                 id, tmdb_id, series_slug, series_title, season, episode, status,
                 progress_step, file_path, subtitle_path, source, error_message,
-                created_at, updated_at
+                media_type, queue_order, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', '', '', '', '', '', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', '', '', '', '', '', ?, ?, ?, ?)
             """,
-            (download_id, tmdb_id, slug, series_title.strip(), season, episode, now, now),
+            (
+                download_id,
+                tmdb_id,
+                slug,
+                series_title.strip(),
+                season,
+                episode,
+                media_type,
+                queue_order,
+                now,
+                now,
+            ),
         )
         return download_id
 
@@ -591,6 +627,7 @@ def update_series_download(download_id: str, **fields: object) -> None:
         "subtitle_path",
         "source",
         "error_message",
+        "scheduled_after",
     }
     unknown = sorted(set(fields) - allowed)
     if unknown:
@@ -633,19 +670,77 @@ def update_series_download(download_id: str, **fields: object) -> None:
                     "UPDATE series_downloads SET error_message = ?, updated_at = ? WHERE id = ?",
                     (value, now, download_id),
                 )
+            elif name == "scheduled_after":
+                conn.execute(
+                    "UPDATE series_downloads SET scheduled_after = ?, updated_at = ? WHERE id = ?",
+                    (value, now, download_id),
+                )
 
 
 def next_queued_series_download() -> dict[str, Any] | None:
     with connect() as conn:
-        row = conn.execute(
+        rows = conn.execute(
             """
             SELECT * FROM series_downloads
             WHERE status = 'QUEUED'
-            ORDER BY created_at ASC, id ASC
-            LIMIT 1
+            ORDER BY priority DESC, queue_order ASC, created_at ASC, episode ASC, id ASC
             """
-        ).fetchone()
-    return dict(row) if row is not None else None
+        ).fetchall()
+    now = datetime.now().astimezone()
+    for row in rows:
+        item = dict(row)
+        due = parse_iso_datetime(str(item.get("scheduled_after") or ""))
+        if due is None or due <= now:
+            return item
+    return None
+
+
+def list_series_download_batch(
+    tmdb_id: int, series_slug: str, season: int | None = None, media_type: str = "tv"
+) -> list[dict[str, Any]]:
+    del series_slug, season
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM series_downloads
+            WHERE tmdb_id = ? AND media_type = ?
+            ORDER BY queue_order ASC, season ASC, episode ASC
+            """,
+            (tmdb_id, media_type),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def prioritize_series_download_batch(tmdb_id: int, series_slug: str, media_type: str = "tv") -> int:
+    del series_slug
+    with connect() as conn:
+        next_priority = int(
+            conn.execute("SELECT COALESCE(MAX(priority), 0) + 1 FROM series_downloads").fetchone()[
+                0
+            ]
+        )
+        cursor = conn.execute(
+            """
+            UPDATE series_downloads
+            SET priority = ?, updated_at = ?
+            WHERE tmdb_id = ? AND media_type = ?
+              AND status IN ('QUEUED', 'FAILED', 'COMPLETED')
+            """,
+            (next_priority, local_now(), tmdb_id, media_type),
+        )
+    return int(cursor.rowcount or 0)
+
+
+def requeue_series_download(download_id: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE series_downloads
+            SET status = 'QUEUED', progress_step = '', error_message = '', updated_at = ?
+            WHERE id = ? AND status = 'FAILED'
+            """,
+            (local_now(), download_id),
+        )
 
 
 def requeue_interrupted_series_downloads() -> int:

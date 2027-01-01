@@ -1,3 +1,4 @@
+import heapq
 import logging
 import queue
 import shutil
@@ -10,6 +11,7 @@ from typing import Any
 from clipforge.config import Settings, get_settings
 from clipforge.db import (
     ensure_publish_records,
+    find_series_download_by_file,
     is_content_test_job,
     list_jobs,
     list_jobs_by_status,
@@ -40,6 +42,7 @@ from clipforge.publish.series_schedule import schedule_completed_series_publish
 logger = logging.getLogger(__name__)
 PIPELINE_STATUSES = {"QUEUED", "INGESTED", "SHOTS_READY", "SCRIPT_READY", "TTS_READY"}
 TERMINAL_STATUSES = {"WAIT_REVIEW", "RENDERED", "COMPLETED", "PARTIAL_PUBLISHED", "FAILED"}
+EDITING_PRIORITY_STATUSES = PIPELINE_STATUSES | {"RENDERING"}
 
 
 def process_job(job_id: str, only_platform: str | None = None) -> bool:
@@ -216,10 +219,11 @@ def cleanup_old_job_files(retention_days: int | None = None) -> int:
 
 class ClipForgeScheduler:
     def __init__(self) -> None:
-        self._queue: queue.Queue[tuple[str, str | None]] = queue.Queue()
+        self._queue: queue.PriorityQueue[tuple[int, int, str, str | None]] = queue.PriorityQueue()
         self._queued: set[tuple[str, str | None]] = set()
         self._active: set[tuple[str, str | None]] = set()
         self._queue_lock = threading.Lock()
+        self._submit_sequence = 0
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._periodic_thread: threading.Thread | None = None
@@ -230,7 +234,8 @@ class ClipForgeScheduler:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop_event.clear()
-        self._queue = queue.Queue()
+        self._queue = queue.PriorityQueue()
+        self._submit_sequence = 0
         with self._queue_lock:
             self._queued.clear()
             self._active.clear()
@@ -244,12 +249,28 @@ class ClipForgeScheduler:
 
     def requeue_unfinished_jobs(self) -> int:
         active_statuses = PIPELINE_STATUSES | {"RENDERING", "PUBLISHING"}
+        jobs: list[dict[str, Any]] = []
+        for status in sorted(active_statuses):
+            jobs.extend(list_jobs_by_status(status))
+        jobs.sort(key=lambda job: (str(job.get("created_at") or ""), str(job.get("id") or "")))
         count = 0
-        for job in reversed(list_jobs()):
-            if str(job["status"]) in active_statuses:
-                self.submit(str(job["id"]))
-                count += 1
+        for job in jobs:
+            self.submit(str(job["id"]))
+            count += 1
         return count
+
+    def _submit_priority(self, job_id: str) -> int:
+        try:
+            job = require_job(job_id)
+            if not is_longform_job(job):
+                return 0
+            item = find_series_download_by_file(str(job.get("source_value") or ""))
+            if item is None:
+                return 0
+            priority = int(item.get("priority") or 0)
+            return -priority if priority > 0 else 0
+        except (KeyError, TypeError, ValueError):
+            return 0
 
     def submit(self, job_id: str, only_platform: str | None = None) -> None:
         key = (job_id, only_platform)
@@ -257,7 +278,22 @@ class ClipForgeScheduler:
             if key in self._queued or key in self._active:
                 return
             self._queued.add(key)
-        self._queue.put(key)
+            self._submit_sequence += 1
+            sequence = self._submit_sequence
+        self._queue.put((self._submit_priority(job_id), sequence, job_id, only_platform))
+
+    def reprioritize_jobs(self, job_ids: set[str], priority: int) -> None:
+        if priority <= 0:
+            return
+        with self._queue.mutex:
+            entries = []
+            for _priority, sequence, job_id, only_platform in self._queue.queue:
+                entries.append(
+                    (-priority if job_id in job_ids else _priority, sequence, job_id, only_platform)
+                )
+            self._queue.queue.clear()
+            self._queue.queue.extend(entries)
+            heapq.heapify(self._queue.queue)
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -269,7 +305,7 @@ class ClipForgeScheduler:
     def _run(self) -> None:
         while not self._stop_event.is_set():
             try:
-                job_id, only_platform = self._queue.get(timeout=0.2)
+                _priority, _sequence, job_id, only_platform = self._queue.get(timeout=0.2)
             except queue.Empty:
                 continue
             with self._queue_lock:

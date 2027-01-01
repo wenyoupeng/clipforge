@@ -10,6 +10,10 @@ from PIL import ImageFont
 from clipforge.config import get_settings
 
 
+class CommandTimeoutError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class CommandResult:
     args: list[str]
@@ -18,7 +22,7 @@ class CommandResult:
     stderr: str
 
 
-async def _exec_bytes(command: list[str], timeout: int) -> tuple[int, bytes, bytes]:
+async def _exec_bytes(command: list[str], timeout: float) -> tuple[int, bytes, bytes]:
     process = await asyncio.create_subprocess_exec(
         *command,
         stdout=asyncio.subprocess.PIPE,
@@ -29,7 +33,7 @@ async def _exec_bytes(command: list[str], timeout: int) -> tuple[int, bytes, byt
     except TimeoutError as exc:
         process.kill()
         await process.wait()
-        raise RuntimeError(f"command timed out after {timeout}s: {command[0]}") from exc
+        raise CommandTimeoutError(f"command timed out after {timeout}s: {command[0]}") from exc
     return process.returncode or 0, stdout, stderr
 
 
@@ -50,7 +54,7 @@ def _run_coro_in_thread(coro: Any) -> Any:
     return values.get("result")
 
 
-def run_process_bytes(command: list[str], *, timeout: int = 600) -> tuple[int, bytes, bytes]:
+def run_process_bytes(command: list[str], *, timeout: float = 600) -> tuple[int, bytes, bytes]:
     coro = _exec_bytes(command, timeout)
     try:
         asyncio.get_running_loop()
@@ -59,7 +63,7 @@ def run_process_bytes(command: list[str], *, timeout: int = 600) -> tuple[int, b
     return _run_coro_in_thread(coro)
 
 
-def run_command(command: list[str], *, timeout: int = 600) -> CommandResult:
+def run_command(command: list[str], *, timeout: float = 600) -> CommandResult:
     returncode, stdout_bytes, stderr_bytes = run_process_bytes(command, timeout=timeout)
     result = CommandResult(
         args=command,

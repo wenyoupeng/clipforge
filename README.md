@@ -155,10 +155,10 @@ PUBLISH_PLATFORMS=
 剧集下载完成后，在「剧集下载」队列点击「导入并精剪长解说」即可创建长视频任务。长解说流水线与短视频分镜分离：
 
 - 输入使用云端下载的 16:9 单集和英文 `.srt` 字幕，任务类型为 `pipeline_type=longform`。
-- 文本模型根据精确剧情时间线生成连续编辑计划：第一段是 4-10 秒不泄底的原声冷开场，正片再按时间线完整讲清因果；`original` 片段保留原片真实音频，`narration` 片段用 `TTS_VOICE=zh-CN-YunxiNeural` 压缩过渡情节。重要角色会生成并跨集复用中文代称，避免观众反复记英文长名。
+- 文本模型根据精确剧情时间线生成连续编辑计划：第一段是 4-10 秒不泄底的原声冷开场，正片再按时间线完整讲清因果；`original` 片段保留原片真实音频，`narration` 片段用 `TTS_VOICE=zh-CN-YunxiNeural` 压缩过渡情节，并要求观点型解说显式标记 `viewpoint`，至少两段输出基于剧情的独立判断且覆盖中后段，而不是只复述剧情。重要角色会生成并跨集复用中文代称，避免观众反复记英文长名。
 - 切点会自动吸附到邻近字幕起止边界，避免原声从半句中间开始或结束。
 - 视觉模型对分段抽样画面做 `keep/censor/skip` 安全审核；可见血腥、裸露或露骨性内容会删除或马赛克，普通争吵、武器或枪声不会被过度遮挡。
-- 编辑计划生成后会先经过「剧情独立验收」：确定性规则检查冷开场、全片时间覆盖、结尾缺失、连续解说过长和空泛解说，再由独立验收模型核对因果链、人物代称、关键原声留白、跳脱感和过度压缩。长剧集按 60 秒窗口压缩完整字幕时间线，避免只验收前半集。红灯会阻止自动配音渲染、手动渲染和发布，可在审片页重新验收或按验收意见重新规划。
+- 编辑计划生成后会先经过「剧情独立验收」：确定性规则检查冷开场、全片时间覆盖、结尾缺失、连续解说过长、空泛解说和独立观点不足或全部堆在开头，再由独立验收模型核对因果链、人物代称、关键原声留白、重点剪辑、观点输出、跳脱感和过度压缩。长剧集按 60 秒窗口压缩完整字幕时间线，避免只验收前半集。红灯会阻止自动配音渲染、手动渲染和发布，可在审片页重新验收或按验收意见重新规划。
 - 输出 `output/video_16x9.mp4`、横屏母版 `output/cover_16x9.jpg`，以及平台竖版封面 `output/cover_9x16.jpg`（抖音/快手）和 `output/cover_3x4.jpg`（小红书）；「验收中心」汇总所有长解说红灯/绿灯，审片页可查看每段原声/解说计划、下载各尺寸封面并直接播放横屏成片。
 - 原声字幕会分批译成中文并使用独立 LLM 调用预算；渲染前发现任何原声字幕缺翻译会直接停止，避免成片前半中文、后半英文。
 - 长视频任务可在审片页手动触发真机发布：系统使用 `video_16x9.mp4`，抖音/快手优先使用 `cover_9x16.jpg`，小红书使用 `cover_3x4.jpg`；抖音长视频发布会自动上传竖版封面、填写标题/正文并补充 AI 生成声明。快手真机链路已按实际界面适配相册选片、竖版封面导入、中文文案粘贴和公开发布；小红书和微信视频号仍依赖对应 App 已安装登录及平台长视频权限。
@@ -166,7 +166,7 @@ PUBLISH_PLATFORMS=
 
 ## 剧集云端下载
 
-管理台顶部新增「剧集下载」。配置 `TMDB_API_TOKEN`（TMDB API 读取令牌，Bearer 方式）后可按中文/英文剧名搜索剧集；也可以手动填写 TMDB ID、季和集数。下载任务进入独立后台队列，不阻塞短视频 Worker，页面会显示解析、视频流、英文音轨、字幕、合并和校验状态。
+管理台顶部新增「候选下载」。配置 `TMDB_API_TOKEN`（TMDB API 读取令牌，Bearer 方式）后可按中文/英文名称并行搜索 TMDB，并带 6 小时内存缓存减少重复查询等待；电视剧可一键整部入队，电影（例如「泥面人」）可作为单文件候选入队。也可以手动填写 TMDB ID、季和集数。下载任务进入独立后台队列，不阻塞短视频 Worker，页面会显示解析、视频流、英文音轨、字幕、合并和校验状态。
 
 ```env
 TMDB_API_TOKEN=<TMDB API 读取令牌>
@@ -174,9 +174,11 @@ TMDB_PROXY=http://squid:3128
 STREAM_INGEST_PROXY=http://squid:3128
 SERIES_DOWNLOAD_DIR=./data/series
 SERIES_AUTO_IMPORT=true
+SERIES_DOWNLOAD_START_TIME=21:00
+SERIES_DOWNLOAD_END_TIME=09:00
 ```
 
-剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，并使用 `curl-cffi` 模拟 Chrome TLS/HTTP 指纹绕过 Cloudflare 对普通 HTTP 客户端的拦截，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。`SERIES_AUTO_IMPORT=true` 时，下载且音画校验完成会自动创建对应长解说精剪任务并进入主 Worker；设为 `false` 则仍需在剧集下载页手动导入。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`；若 TMDB 元数据/海报直连失败，可设置 `TMDB_PROXY=http://squid:3128`，系统会先直连、失败后再走该显式代理。
+剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，并使用 `curl-cffi` 模拟 Chrome TLS/HTTP 指纹绕过 Cloudflare 对普通 HTTP 客户端的拦截，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。候选下载只在 `SERIES_DOWNLOAD_START_TIME`-`SERIES_DOWNLOAD_END_TIME`（默认 21:00-次日 09:00，按服务器 `TZ`，生产为 Asia/Shanghai）执行；白天可以搜索并把电视剧/电影加入候选，但不会启动新下载。到达 09:00 后正在下载的任务会暂停回队列，下一个夜间时段自动续下。搜索结果的电视剧可一键下载 TMDB 正式季的全部集数，电影作为单文件候选入队；队列按点击下载顺序执行，可在页面将整个候选插队优先。`SERIES_AUTO_IMPORT=true` 时，同一部剧/电影的全部文件下载完成后才按点击顺序批量创建长解说精剪任务并进入主 Worker；设为 `false` 时，手动导入按钮也会等整部下载完成且不违反剪辑顺序后才开放。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`；若 TMDB 元数据/海报直连失败，可设置 `TMDB_PROXY=http://squid:3128`，系统会先直连、失败后再走该显式代理。
 
 ## 戴尔 Ubuntu 服务器部署/更新
 
@@ -189,6 +191,7 @@ cd /opt/apps/clipforge
 git pull --ff-only
 cp .env.example .env  # 首次部署才执行；已有 .env 不要覆盖密钥
 # 按服务器实际网络设置:DOCKER_EXTERNAL_NETWORK=devpilot_default 或 devpilot
+# 生产 .env 中设置 CLIPFORGE_HOST_PORT=18081,避免 compose 文件更新后端口回退
 sudo docker compose up -d --build
 curl -I http://127.0.0.1:18081/
 sudo home-site add clip 18081

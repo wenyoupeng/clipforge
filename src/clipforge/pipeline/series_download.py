@@ -5,6 +5,7 @@ import json
 import re
 import socket
 import sys
+import time
 from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
@@ -16,11 +17,61 @@ from urllib.parse import urlsplit
 import httpx
 from curl_cffi import requests as curl_requests
 
-from clipforge.pipeline.common import _run_coro_in_thread, run_command, video_info
+from clipforge.pipeline.common import (
+    CommandTimeoutError,
+    _run_coro_in_thread,
+    run_command,
+    video_info,
+)
 
 ProgressCallback = Callable[[str], None]
 
 MAX_EPISODES_PER_REQUEST = 200
+
+
+class DownloadWindowPaused(RuntimeError):
+    pass
+
+
+def _deadline_timeout(default: float, deadline_ts: float | None) -> tuple[float, bool]:
+    if deadline_ts is None:
+        return default, False
+    remaining = max(0.1, deadline_ts - time.time())
+    return min(default, remaining), remaining < default
+
+
+def _raise_if_deadline_reached(deadline_ts: float | None) -> None:
+    if deadline_ts is not None and time.time() >= deadline_ts:
+        raise DownloadWindowPaused("已到达下载时段结束时间")
+
+
+def _run_command_stream_with_deadline(
+    command: list[str],
+    *,
+    default_timeout: float,
+    deadline_ts: float | None,
+    on_line: ProgressCallback | None = None,
+) -> str:
+    timeout, capped = _deadline_timeout(default_timeout, deadline_ts)
+    try:
+        return run_command_stream(command, timeout=timeout, on_line=on_line)
+    except CommandTimeoutError as exc:
+        if capped:
+            raise DownloadWindowPaused("下载时段结束\uff0c任务暂停到下一时段继续") from exc
+        raise
+
+
+def _run_command_with_deadline(
+    command: list[str], *, default_timeout: float, deadline_ts: float | None
+) -> None:
+    timeout, capped = _deadline_timeout(default_timeout, deadline_ts)
+    try:
+        run_command(command, timeout=timeout)
+    except CommandTimeoutError as exc:
+        if capped:
+            raise DownloadWindowPaused("下载时段结束\uff0c任务暂停到下一时段继续") from exc
+        raise
+
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -30,7 +81,7 @@ USER_AGENT = (
 
 
 async def _exec_stream(
-    command: list[str], timeout: int, on_line: ProgressCallback | None
+    command: list[str], timeout: float, on_line: ProgressCallback | None
 ) -> tuple[int, str]:
     process = await asyncio.create_subprocess_exec(
         *command,
@@ -58,7 +109,7 @@ async def _exec_stream(
         process.kill()
         await process.wait()
         await reader
-        raise RuntimeError(f"command timed out after {timeout}s: {command[0]}") from exc
+        raise CommandTimeoutError(f"command timed out after {timeout}s: {command[0]}") from exc
     await reader
     return process.returncode or 0, "\n".join(tail)
 
@@ -66,7 +117,7 @@ async def _exec_stream(
 def run_command_stream(
     command: list[str],
     *,
-    timeout: int,
+    timeout: float,
     on_line: ProgressCallback | None = None,
 ) -> str:
     coro = _exec_stream(command, timeout, on_line)
@@ -131,16 +182,17 @@ class EpisodeDownloadResult:
     source: str
 
 
-def embed_sources(tmdb_id: int, season: int, episode: int) -> list[EmbedSource]:
-    return [
-        EmbedSource(
-            source="vidrift",
-            url=(
-                f"https://embed.vidrift.net/embed/tv/{tmdb_id}/{season}/{episode}"
-                "?title=true&hide=next%2Cepisodes%2Ccast"
-            ),
-        ),
-    ]
+def embed_sources(
+    tmdb_id: int, season: int, episode: int, *, media_type: str = "tv"
+) -> list[EmbedSource]:
+    if media_type == "movie":
+        url = f"https://embed.vidrift.net/embed/movie/{tmdb_id}?title=true"
+    else:
+        url = (
+            f"https://embed.vidrift.net/embed/tv/{tmdb_id}/{season}/{episode}"
+            "?title=true&hide=next%2Cepisodes%2Ccast"
+        )
+    return [EmbedSource(source="vidrift", url=url)]
 
 
 def validate_series_slug(series_slug: str) -> str:
@@ -155,9 +207,21 @@ def episode_base_name(series_slug: str, season: int, episode: int) -> str:
     return f"{slug}.s{season:02d}e{episode:02d}"
 
 
+def media_base_name(series_slug: str, season: int, episode: int, media_type: str) -> str:
+    if media_type == "movie":
+        return f"{validate_series_slug(series_slug)}.movie"
+    return episode_base_name(series_slug, season, episode)
+
+
 def episode_output_dir(root: Path, series_slug: str, season: int) -> Path:
     slug = validate_series_slug(series_slug)
     return root / slug / f"S{season:02d}"
+
+
+def media_output_dir(root: Path, series_slug: str, season: int, media_type: str) -> Path:
+    if media_type == "movie":
+        return root / validate_series_slug(series_slug) / "movie"
+    return episode_output_dir(root, series_slug, season)
 
 
 def parse_embed_meta(html: str) -> dict[str, Any]:
@@ -275,8 +339,9 @@ def capture_episode_streams(
     episode: int,
     *,
     proxy: str = "",
+    media_type: str = "tv",
 ) -> EpisodeStreams:
-    sources = embed_sources(tmdb_id, season, episode)
+    sources = embed_sources(tmdb_id, season, episode, media_type=media_type)
     vidrift = sources[0]
     try:
         return validate_episode_streams(sniff_vidrift_direct(vidrift, proxy=proxy), proxy=proxy)
@@ -291,6 +356,7 @@ def _download_video(
     *,
     proxy: str = "",
     progress_callback: ProgressCallback | None = None,
+    deadline_ts: float | None = None,
 ) -> Path:
     origin = "/".join(streams.embed_url.split("/", 3)[:3]) + "/"
     video_template = str(out_dir / f"{base}.video.%(ext)s")
@@ -307,7 +373,7 @@ def _download_video(
     ]
     if proxy:
         common_args.extend(["--proxy", proxy])
-    run_command_stream(
+    _run_command_stream_with_deadline(
         [
             *common_args,
             "-f",
@@ -316,12 +382,13 @@ def _download_video(
             video_template,
             streams.video_m3u8,
         ],
-        timeout=6 * 3600,
+        default_timeout=6 * 3600,
+        deadline_ts=deadline_ts,
         on_line=progress_lines(progress_callback, "下载视频流"),
     )
     audio_error: RuntimeError | None = None
     try:
-        run_command_stream(
+        _run_command_stream_with_deadline(
             [
                 *common_args,
                 "-f",
@@ -330,9 +397,12 @@ def _download_video(
                 audio_template,
                 streams.video_m3u8,
             ],
-            timeout=1800,
+            default_timeout=1800,
+            deadline_ts=deadline_ts,
             on_line=progress_lines(progress_callback, "下载英文音轨"),
         )
+    except DownloadWindowPaused:
+        raise
     except RuntimeError as exc:
         audio_error = exc
     video_parts = sorted(out_dir.glob(f"{base}.video.*"))
@@ -349,7 +419,9 @@ def _download_video(
             raise FileNotFoundError("yt-dlp 未产出剧集音频流") from audio_error
         if progress_callback is not None:
             progress_callback("整理合并流视频")
-        run_command(
+        merge_target = target.with_name(f"{target.name}.merge.mp4")
+        merge_target.unlink(missing_ok=True)
+        _run_command_with_deadline(
             [
                 "ffmpeg",
                 "-y",
@@ -366,17 +438,21 @@ def _download_video(
                 "192k",
                 "-movflags",
                 "+faststart",
-                str(target),
+                str(merge_target),
             ],
-            timeout=1800,
+            default_timeout=1800,
+            deadline_ts=deadline_ts,
         )
-        video_part.unlink(missing_ok=True)
-        if not target.exists():
+        if not merge_target.exists():
             raise FileNotFoundError("ffmpeg 未产出整理后的剧集 mp4")
+        merge_target.replace(target)
+        video_part.unlink(missing_ok=True)
         return target
     if progress_callback is not None:
         progress_callback("合并音视频")
-    run_command(
+    merge_target = target.with_name(f"{target.name}.merge.mp4")
+    merge_target.unlink(missing_ok=True)
+    _run_command_with_deadline(
         [
             "ffmpeg",
             "-y",
@@ -399,19 +475,26 @@ def _download_video(
             "192k",
             "-movflags",
             "+faststart",
-            str(target),
+            str(merge_target),
         ],
-        timeout=1800,
+        default_timeout=1800,
+        deadline_ts=deadline_ts,
     )
+    if not merge_target.exists():
+        raise FileNotFoundError("ffmpeg 未产出合并后的剧集 mp4")
+    merge_target.replace(target)
     video_part.unlink(missing_ok=True)
     audio_part.unlink(missing_ok=True)
-    if not target.exists():
-        raise FileNotFoundError("ffmpeg 未产出合并后的剧集 mp4")
     return target
 
 
 def _download_subtitle(
-    streams: EpisodeStreams, out_dir: Path, base: str, *, proxy: str = ""
+    streams: EpisodeStreams,
+    out_dir: Path,
+    base: str,
+    *,
+    proxy: str = "",
+    deadline_ts: float | None = None,
 ) -> Path | None:
     if not streams.subtitle_m3u8:
         return None
@@ -422,9 +505,10 @@ def _download_subtitle(
     if subtitle_input.lower().split("?", 1)[0].endswith(".vtt"):
         temp_vtt = out_dir / f"{base}.en.vtt"
         try:
+            timeout, capped = _deadline_timeout(120, deadline_ts)
             request_kwargs: dict[str, Any] = {
                 "headers": {"User-Agent": USER_AGENT, "Referer": origin},
-                "timeout": 120,
+                "timeout": timeout,
                 "follow_redirects": True,
                 "trust_env": False,
             }
@@ -434,6 +518,10 @@ def _download_subtitle(
             response.raise_for_status()
             temp_vtt.write_bytes(response.content)
             subtitle_input = str(temp_vtt)
+        except httpx.TimeoutException as exc:
+            if capped:
+                raise DownloadWindowPaused("下载时段结束\uff0c字幕下载暂停到下一时段继续") from exc
+            return None
         except (httpx.HTTPError, OSError):
             return None
     try:
@@ -457,13 +545,72 @@ def _download_subtitle(
                 str(target),
             ]
         )
-        run_command(command, timeout=900)
+        _run_command_with_deadline(command, default_timeout=900, deadline_ts=deadline_ts)
+    except DownloadWindowPaused:
+        raise
     except RuntimeError:
         return None
     finally:
         if temp_vtt is not None:
             temp_vtt.unlink(missing_ok=True)
     return target if target.exists() and target.stat().st_size > 100 else None
+
+
+def _cached_episode_result(
+    series_slug: str,
+    season: int,
+    episode: int,
+    target: Path,
+    out_dir: Path,
+    base: str,
+    *,
+    proxy: str,
+    deadline_ts: float | None,
+) -> EpisodeDownloadResult | None:
+    if not target.exists() or target.stat().st_size <= 100 * 1024 * 1024:
+        return None
+    try:
+        duration, width, height, has_audio = video_info(target)
+    except (RuntimeError, OSError, ValueError):
+        target.unlink()
+        return None
+    if not has_audio:
+        target.unlink()
+        return None
+    subtitle = out_dir / f"{base}.en.srt"
+    metadata_path = out_dir / f"{base}.source.json"
+    if not subtitle.exists() and metadata_path.exists():
+        cached_streams: EpisodeStreams | None
+        try:
+            cached_streams = validate_episode_streams(
+                EpisodeStreams(**json.loads(metadata_path.read_text(encoding="utf-8"))),
+                proxy=proxy,
+            )
+        except (TypeError, ValueError, json.JSONDecodeError):
+            cached_streams = None
+        if cached_streams is not None and cached_streams.subtitle_m3u8:
+            _raise_if_deadline_reached(deadline_ts)
+            downloaded_subtitle = _download_subtitle(
+                cached_streams,
+                out_dir,
+                base,
+                proxy=proxy,
+                deadline_ts=deadline_ts,
+            )
+            if downloaded_subtitle is not None:
+                subtitle = downloaded_subtitle
+    return EpisodeDownloadResult(
+        series_slug=series_slug,
+        season=season,
+        episode=episode,
+        file_path=str(target),
+        subtitle_path=str(subtitle) if subtitle.exists() else None,
+        duration=duration,
+        width=width,
+        height=height,
+        has_audio=True,
+        source="cached",
+    )
 
 
 def download_series_episode(
@@ -475,46 +622,61 @@ def download_series_episode(
     root: Path,
     proxy: str = "",
     progress_callback: ProgressCallback | None = None,
+    media_type: str = "tv",
+    deadline_ts: float | None = None,
 ) -> EpisodeDownloadResult:
-    out_dir = episode_output_dir(root, series_slug, season)
+    out_dir = media_output_dir(root, series_slug, season, media_type)
     out_dir.mkdir(parents=True, exist_ok=True)
-    base = episode_base_name(series_slug, season, episode)
+    base = media_base_name(series_slug, season, episode, media_type)
     target = out_dir / f"{base}.mp4"
-    if target.exists() and target.stat().st_size > 100 * 1024 * 1024:
-        try:
-            duration, width, height, has_audio = video_info(target)
-        except (RuntimeError, OSError, ValueError):
-            target.unlink()
-        else:
-            if has_audio:
-                subtitle = out_dir / f"{base}.en.srt"
-                return EpisodeDownloadResult(
-                    series_slug=series_slug,
-                    season=season,
-                    episode=episode,
-                    file_path=str(target),
-                    subtitle_path=str(subtitle) if subtitle.exists() else None,
-                    duration=duration,
-                    width=width,
-                    height=height,
-                    has_audio=True,
-                    source="cached",
-                )
-            target.unlink()
+    media_suffixes = {".mp4", ".mkv", ".webm", ".m4a", ".mp3", ".aac"}
+    leftover_parts = [
+        path
+        for pattern in (f"{base}.video.*", f"{base}.audio.*")
+        for path in out_dir.glob(pattern)
+        if path.suffix in media_suffixes
+    ]
+    if target.exists() and leftover_parts:
+        target.unlink()
+    cached_result = _cached_episode_result(
+        series_slug,
+        season,
+        episode,
+        target,
+        out_dir,
+        base,
+        proxy=proxy,
+        deadline_ts=deadline_ts,
+    )
+    if cached_result is not None:
+        return cached_result
 
+    _raise_if_deadline_reached(deadline_ts)
     if progress_callback is not None:
         progress_callback("解析播放地址")
-    streams = capture_episode_streams(tmdb_id, season, episode, proxy=proxy)
+    if media_type == "tv":
+        streams = capture_episode_streams(tmdb_id, season, episode, proxy=proxy)
+    else:
+        streams = capture_episode_streams(
+            tmdb_id, season, episode, proxy=proxy, media_type=media_type
+        )
     metadata_path = out_dir / f"{base}.source.json"
     metadata_path.write_text(
         json.dumps(asdict(streams), ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    _raise_if_deadline_reached(deadline_ts)
     video_path = _download_video(
-        streams, out_dir, base, proxy=proxy, progress_callback=progress_callback
+        streams,
+        out_dir,
+        base,
+        proxy=proxy,
+        progress_callback=progress_callback,
+        deadline_ts=deadline_ts,
     )
+    _raise_if_deadline_reached(deadline_ts)
     if progress_callback is not None:
         progress_callback("下载英文字幕")
-    subtitle_path = _download_subtitle(streams, out_dir, base, proxy=proxy)
+    subtitle_path = _download_subtitle(streams, out_dir, base, proxy=proxy, deadline_ts=deadline_ts)
     if progress_callback is not None:
         progress_callback("验证音视频轨")
     duration, width, height, has_audio = video_info(video_path)
