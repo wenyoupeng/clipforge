@@ -146,6 +146,8 @@ class FakeDevice:
 
     def tap_normalized(self, x: float, y: float) -> None:
         self.taps.append((x, y))
+        if (x, y) == (0.875, 0.044):
+            self.existing_texts.update({"添加标题", "添加作品描述.."})
 
     def screenshot(self, target: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1186,6 +1188,7 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
     assert payload.storyboard.xhs_title in input_texts
     assert any("#白莲花度假村" in text for text in input_texts)
     assert (0.166, 0.175) in device.taps
+    assert (0.875, 0.044) in device.taps
     pushed_names = [remote_name for _path, remote_name in device.pushed]
     assert f"clipforge_{job_id}_cover.jpg" in pushed_names
     clicked_texts = [
@@ -1193,35 +1196,36 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
     ]
     assert "编辑封面" in clicked_texts
     assert "保存" not in clicked_texts
-    assert clicked_texts.count("下一步") >= 3
+    assert clicked_texts.count("下一步") >= 2
     assert "内容由AI生成" in clicked_texts
     assert clicked_texts.count("发作品") == 2
     assert "上传竖版封面" in progress
     assert "确认发布" in progress
 
 
-def test_douyin_cover_waits_for_late_save_button(monkeypatch) -> None:
+def test_douyin_cover_confirm_uses_fixed_top_right_tap() -> None:
+    job_id = make_longform_rendered_job()
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+    device = FakeDevice(existing_texts={"内容由AI生成"})
+
+    publish_douyin(payload, device)
+
+    assert (0.875, 0.044) in device.taps
+
+
+def test_douyin_cover_confirm_retries_until_publish_page_is_visible(monkeypatch) -> None:
     monkeypatch.setattr("clipforge.publish.platforms.douyin.time.sleep", lambda _seconds: None)
     job_id = make_longform_rendered_job()
     payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
 
-    class DelayedSaveDevice(FakeDevice):
-        def __init__(self) -> None:
-            super().__init__(existing_texts={"内容由AI生成"})
-            self.save_checks = 0
+    class HiddenPublishPageDevice(FakeDevice):
+        def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+            return False
 
-        def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
-            if selector.get("text") == "保存":
-                self.save_checks += 1
-                return self.save_checks >= 2
-            return super().element_exists(selector, timeout)
-
-    device = DelayedSaveDevice()
+    device = HiddenPublishPageDevice(existing_texts={"内容由AI生成"})
     publish_douyin(payload, device)
 
-    clicked_texts = [str(selector.get("text") or "") for selector in device.clicks]
-    assert "保存" in clicked_texts
-    assert device.save_checks == 2
+    assert device.taps.count((0.875, 0.044)) == 3
 
 
 def test_douyin_direct_publish_fails_when_submit_button_remains() -> None:

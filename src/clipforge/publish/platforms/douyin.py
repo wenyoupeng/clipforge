@@ -93,17 +93,19 @@ def _set_custom_cover(
         time.sleep(1.0)
         device.tap_normalized(0.166, 0.175)
         time.sleep(1.2)
-        save_visible = False
-        for _ in range(8):
-            if device.element_exists(SELECTORS["cover_save"], timeout=0.5):
-                save_visible = True
+        # 封面编辑器右上角的“保存/下一步”不总是暴露给无障碍树。
+        for _ in range(3):
+            device.tap_normalized(0.875, 0.044)
+            publish_page_visible = False
+            for _ in range(6):
+                if device.text_exists("添加标题", timeout=0.2) or device.text_exists(
+                    "添加作品描述..", timeout=0.2
+                ):
+                    publish_page_visible = True
+                    break
+                time.sleep(0.5)
+            if publish_page_visible:
                 break
-            time.sleep(0.3)
-        if save_visible:
-            click_with_rescue(device, SELECTORS, "cover_save", popup_agent, progress_callback)
-        else:
-            click_with_rescue(device, SELECTORS, "cover_next", popup_agent, progress_callback)
-        time.sleep(1.5)
     except ElementNotFoundError as exc:
         if cover_editor_opened:
             device.press_back()
