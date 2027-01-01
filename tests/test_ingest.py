@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import yt_dlp
 
 from clipforge.pipeline.ingest import YTDLP_FORMAT_SELECTOR
@@ -93,6 +95,62 @@ def test_create_job_accepts_longform_pipeline_type() -> None:
 
     job = require_job(job_id)
     assert job["pipeline_type"] == "longform"
+
+
+def test_ingest_movie_part_cuts_video_and_rebases_subtitle(tmp_path) -> None:
+    from clipforge.movie_parts import movie_part_source_value
+    from clipforge.pipeline.common import run_command
+    from clipforge.pipeline.ingest import ingest_series_episode
+
+    source = tmp_path / "movie" / "obsession.movie.mp4"
+    source.parent.mkdir()
+    run_command(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=12",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100",
+            "-t",
+            "6.3",
+            "-c:v",
+            "libx264",
+            "-g",
+            "24",
+            "-keyint_min",
+            "24",
+            "-sc_threshold",
+            "0",
+            "-c:a",
+            "aac",
+            str(source),
+        ]
+    )
+    source.with_suffix(".en.srt").write_text(
+        "1\n00:00:00,500 --> 00:00:01,500\nfirst\n\n"
+        "2\n00:00:02,500 --> 00:00:03,500\nsecond\n\n"
+        "3\n00:00:04,500 --> 00:00:05,500\nthird\n",
+        encoding="utf-8",
+    )
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    part_source = movie_part_source_value(str(source), 2)
+
+    meta = ingest_series_episode(Path(part_source), job_dir, "痴迷 电影解说 中")
+
+    assert 1.8 <= float(meta["duration"]) <= 2.5
+    subtitle = (job_dir / "raw.en.srt").read_text(encoding="utf-8")
+    assert "second" in subtitle
+    assert "first" not in subtitle
+    assert "third" not in subtitle
 
 
 def test_ingest_series_episode_hardlinks_video_and_imports_subtitle(monkeypatch, tmp_path) -> None:

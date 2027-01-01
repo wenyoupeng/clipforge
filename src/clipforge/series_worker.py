@@ -15,7 +15,7 @@ from clipforge.db import (
     update_series_download,
 )
 from clipforge.pipeline.series_download import DownloadWindowPaused, download_series_episode
-from clipforge.series_import import import_series_download_job
+from clipforge.series_import import import_series_download_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -189,8 +189,8 @@ class SeriesDownloadWorker:
         created_count = 0
         for row in batch:
             try:
-                job_id = import_series_download_job(row, reuse_existing=False)
-                if job_id:
+                job_ids = import_series_download_jobs(row, reuse_existing=False)
+                for job_id in job_ids:
                     created_count += 1
                     if self._on_job_created is not None:
                         self._on_job_created(job_id)

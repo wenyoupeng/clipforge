@@ -167,7 +167,7 @@ PUBLISH_PLATFORMS=
 
 剧集下载完成后，在「剧集下载」队列点击「导入并精剪长解说」即可创建长视频任务。长解说流水线与短视频分镜分离：
 
-- 输入使用云端下载的 16:9 单集和英文 `.srt` 字幕，任务类型为 `pipeline_type=longform`。
+- 输入使用云端下载的 16:9 单集和英文 `.srt` 字幕，任务类型为 `pipeline_type=longform`；电影下载完成后自动切成「上/中/下」三段并分别建立长解说任务，每段字幕会重新对齐到本段零点。
 - 文本模型根据精确剧情时间线生成连续编辑计划：第一段是 4-10 秒不泄底的原声冷开场，正片再按时间线完整讲清因果；`original` 片段保留原片真实音频，`narration` 片段用 `TTS_VOICE=zh-CN-YunxiNeural` 压缩过渡情节，并要求观点型解说显式标记 `viewpoint`，至少两段输出基于剧情的独立判断且覆盖中后段，而不是只复述剧情。重要角色会生成并跨集复用中文代称，避免观众反复记英文长名。
 - 切点会自动吸附到邻近字幕起止边界，避免原声从半句中间开始或结束。
 - 视觉模型对分段抽样画面做 `keep/censor/skip` 安全审核；可见血腥、裸露或露骨性内容会删除或马赛克，普通争吵、武器或枪声不会被过度遮挡。
@@ -175,7 +175,7 @@ PUBLISH_PLATFORMS=
 - 输出 `output/video_16x9.mp4`、横屏母版 `output/cover_16x9.jpg`，以及平台竖版封面 `output/cover_9x16.jpg`（抖音/快手）和 `output/cover_3x4.jpg`（小红书）；「验收中心」汇总所有长解说红灯/绿灯，审片页可查看每段原声/解说计划、下载各尺寸封面并直接播放横屏成片。
 - 原声字幕会分批译成中文并使用独立 LLM 调用预算；渲染前发现任何原声字幕缺翻译会直接停止，避免成片前半中文、后半英文。
 - 长视频任务可在审片页手动触发真机发布：系统使用 `video_16x9.mp4`，抖音/快手优先使用 `cover_9x16.jpg`，小红书使用 `cover_3x4.jpg`；抖音长视频发布会自动上传竖版封面、填写标题/正文并补充 AI 生成声明。快手真机链路已按实际界面适配相册选片、竖版封面导入、中文文案粘贴和公开发布；小红书和微信视频号仍依赖对应 App 已安装登录及平台长视频权限。
-- 整季连续剧小时发布：设置 `SERIES_HOURLY_PUBLISH_EPISODE_COUNT=8` 后，系统会等同一季第 1-8 集全部完成剪辑才排期，默认 `SERIES_HOURLY_PUBLISH_PLATFORMS=douyin,kuaishou`，每个平台按集数顺序一小时一集，同小时平台之间按 `SERIES_HOURLY_PUBLISH_PLATFORM_GAP_MINUTES` 错开；已成功平台记录会跳过，不会重复发布。
+- 整季连续剧小时发布：设置 `SERIES_HOURLY_PUBLISH_EPISODE_COUNT=8` 后，系统会等同一季第 1-8 集全部完成剪辑才排期；电影固定按上/中/下三集作为一组排期。默认 `SERIES_HOURLY_PUBLISH_PLATFORMS=douyin,kuaishou`，每个平台按集数顺序一小时一集，同小时平台之间按 `SERIES_HOURLY_PUBLISH_PLATFORM_GAP_MINUTES` 错开；已成功平台记录会跳过，不会重复发布。
 
 ## 剧集云端下载
 

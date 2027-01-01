@@ -1107,7 +1107,7 @@ def test_movie_search_result_can_join_download_queue() -> None:
 
 def test_prioritize_completed_batch_imports_it_immediately() -> None:
     from clipforge.config import get_settings
-    from clipforge.db import enqueue_series_download, require_job, update_series_download
+    from clipforge.db import enqueue_series_download, list_jobs, require_job, update_series_download
 
     video = get_settings().series_download_dir / "clayface" / "movie" / "clayface.movie.mp4"
     video.parent.mkdir(parents=True, exist_ok=True)
@@ -1123,7 +1123,16 @@ def test_prioritize_completed_batch_imports_it_immediately() -> None:
         )
         assert response.status_code == 303
         job_id = str(response.headers["location"]).rsplit("/", 1)[-1]
-        assert require_job(job_id)["title"] == "泥面人 电影解说"
+        assert require_job(job_id)["title"] == "泥面人 电影解说 上"
+        movie_jobs = sorted(
+            (job for job in list_jobs(limit=20) if str(job["source_value"]).startswith(str(video))),
+            key=lambda job: str(job["source_value"]),
+        )
+        assert [job["title"] for job in movie_jobs] == [
+            "泥面人 电影解说 上",
+            "泥面人 电影解说 中",
+            "泥面人 电影解说 下",
+        ]
 
 
 def test_manual_import_order_includes_later_episodes_of_earlier_series() -> None:
