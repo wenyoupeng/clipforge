@@ -115,7 +115,7 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 def is_horizontal_job(job: dict[str, Any]) -> bool:
-    return str(job.get("pipeline_type") or "short") == "longform"
+    return str(job.get("pipeline_type") or "short") in {"longform", "curiosity"}
 
 
 def status_label(value: object) -> str:

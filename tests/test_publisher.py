@@ -7,6 +7,7 @@ import pytest
 
 from clipforge.config import get_settings
 from clipforge.db import (
+    connect,
     create_job,
     ensure_publish_records,
     get_job,
@@ -65,6 +66,20 @@ def make_longform_rendered_job(episode: int = 1) -> str:
     )
     dump_longform_plan(job_dir / "longform_plan.json", plan)
     return job_id
+
+
+def test_legacy_horizontal_payload_uses_landscape_video_and_saved_storyboard() -> None:
+    job_id = make_longform_rendered_job()
+    with connect() as conn:
+        conn.execute("UPDATE jobs SET pipeline_type = 'curiosity' WHERE id = ?", (job_id,))
+    job_dir = get_settings().jobs_dir / job_id
+    dump_storyboard(job_dir / "storyboard.json", make_storyboard())
+
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+
+    assert payload.video_path == job_dir / "output" / "video_16x9.mp4"
+    assert payload.cover_path == job_dir / "output" / "cover_9x16.jpg"
+    assert payload.pipeline_type == "curiosity"
 
 
 def payload_for(job_id: str, mode: str = "draft") -> PublishPayload:

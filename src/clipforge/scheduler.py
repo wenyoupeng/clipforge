@@ -101,6 +101,9 @@ def _run_longform_pipeline_step(job: dict[str, Any], settings: Settings) -> bool
 def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
     if is_longform_job(job):
         return _run_longform_pipeline_step(job, settings)
+    pipeline_type = str(job.get("pipeline_type") or "short")
+    if pipeline_type != "short":
+        raise ValueError(f"任务类型已下线,不能继续自动剪辑:{pipeline_type}")
     job_id = str(job["id"])
     status = str(job["status"])
     if status == "QUEUED":
@@ -129,6 +132,9 @@ def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
 
 def _run_render_step(job_id: str, settings: Settings) -> bool:
     job = require_job(job_id)
+    pipeline_type = str(job.get("pipeline_type") or "short")
+    if pipeline_type not in {"short", "longform"}:
+        raise ValueError(f"任务类型已下线,不能重新渲染:{pipeline_type}")
     longform = is_longform_job(job)
     if longform:
         render_longform_job(job_id)

@@ -503,6 +503,10 @@ def test_legacy_horizontal_job_rejects_short_edit_and_preserves_output() -> None
             follow_redirects=False,
         )
         assert response.status_code == 409
+        page = client.get(f"/jobs/{job_id}")
+        assert page.status_code == 200
+        assert "video_16x9.mp4" in page.text
+
     assert (output_dir / "video_16x9.mp4").read_bytes() == b"finished"
 
 

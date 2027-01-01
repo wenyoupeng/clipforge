@@ -68,7 +68,7 @@
         </div>
         <div>
           <h3 class="job-title">{{ job.title }}</h3>
-          <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}{% if media.is_longform %} · <span class="badge">横屏长解说</span>{% endif %}</div>
+          <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}{% if media.is_longform %} · <span class="badge">横屏视频</span>{% endif %}</div>
           <div style="margin-top:8px"><span class="badge {{ job.status }}">{{ job.status|status_label }}</span></div>
           <div class="publish-badges">
             {% for record in publish_by_job.get(job.id, []) %}

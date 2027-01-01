@@ -117,7 +117,7 @@
           <p><a href="/files/jobs/{{ job_id }}/raw.mp4" target="_blank" rel="noopener">新窗口打开原始素材</a></p>
           {% endif %}
           {% if has_cover %}
-          <h3>{{ "16:9 连续剧封面" if is_longform else "3:4 小红书封面" }}</h3>
+          <h3>{{ "16:9 横屏封面" if is_longform else "3:4 小红书封面" }}</h3>
           <img class="media" src="/files/jobs/{{ job_id }}/output/{{ cover_filename }}" alt="封面" style="max-height:300px;object-fit:cover">
           <p><a class="button secondary" href="/files/jobs/{{ job_id }}/output/{{ cover_filename }}" download>下载封面</a></p>
           {% endif %}

@@ -214,12 +214,16 @@ class PublishCoordinator:
         job_dir = self.settings.jobs_dir / job_id
         job = require_job(job_id)
         pipeline_type = str(job.get("pipeline_type") or "short")
-        if pipeline_type == "longform":
+        if pipeline_type in {"longform", "curiosity"}:
             cover_name = "cover_3x4.jpg" if platform == "xiaohongshu" else "cover_9x16.jpg"
             cover_path = job_dir / "output" / cover_name
             if not cover_path.exists():
                 cover_path = job_dir / "output" / "cover_16x9.jpg"
-            storyboard = build_longform_storyboard(job_dir)
+            storyboard = (
+                build_longform_storyboard(job_dir)
+                if pipeline_type == "longform"
+                else load_storyboard(job_dir / "storyboard.json")
+            )
             return PublishPayload(
                 job_id=job_id,
                 video_path=job_dir / "output" / "video_16x9.mp4",
