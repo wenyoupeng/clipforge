@@ -78,6 +78,9 @@ class SeriesDownloadWorker:
     def _run(self) -> None:
         while not self._stop_event.is_set():
             settings = get_settings()
+            if settings.series_download_paused:
+                self._stop_event.wait(30)
+                continue
             if not series_download_window_open(
                 settings.series_download_start_time, settings.series_download_end_time
             ):
