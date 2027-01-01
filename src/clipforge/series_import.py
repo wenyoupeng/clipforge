@@ -45,6 +45,11 @@ def import_series_download_jobs(item: dict[str, Any], *, reuse_existing: bool = 
     jobs_by_source = _longform_jobs_by_source()
     title = str(item.get("series_title") or item.get("series_slug") or "海外剧集")
     if str(item.get("media_type") or "tv") == "movie":
+        part_sources = _movie_part_source_values(file_path)
+        has_part_jobs = any(source in jobs_by_source for source in part_sources)
+        legacy_job_id = jobs_by_source.get(file_path)
+        if legacy_job_id is not None and not has_part_jobs:
+            return [legacy_job_id] if reuse_existing else []
         job_ids: list[str] = []
         for part_index in sorted(MOVIE_PART_LABELS):
             source_value = movie_part_source_value(file_path, part_index)

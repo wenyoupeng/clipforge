@@ -117,23 +117,38 @@ def _video_keyframe_times(source_path: Path) -> list[float]:
     return times
 
 
-def _keyframe_at_or_before(times: list[float], target: float) -> float:
-    candidates = [value for value in times if value <= target + 0.001]
-    if not candidates:
-        return target
-    return max(candidates)
+def _movie_part_keyframe_boundaries(duration: float, times: list[float]) -> tuple[float, float]:
+    internal = sorted({value for value in times if 0.001 < value < duration - 0.001})
+    best: tuple[tuple[float, float, float], float, float] | None = None
+    ideal_first = duration / 3
+    ideal_second = duration * 2 / 3
+    minimum = duration / 6
+    for first_index, first in enumerate(internal):
+        for second in internal[first_index + 1 :]:
+            lengths = (first, second - first, duration - second)
+            shortage = max(0.0, minimum - min(lengths))
+            deviation = max(abs(first - ideal_first), abs(second - ideal_second))
+            cost = (shortage, deviation, -min(lengths))
+            if best is None or cost < best[0]:
+                best = (cost, first, second)
+    if best is None or best[0][0] > 0:
+        raise ValueError("电影关键帧分布无法切出三段可用时长")
+    return best[1], best[2]
 
 
 def _cut_movie_part(source_path: Path, target: Path, part_index: int) -> tuple[float, float]:
     duration, _width, _height, has_audio = video_info(source_path)
     if not has_audio:
         raise ValueError("电影文件没有音频轨,不能制作原声长解说")
-    ideal_start, ideal_end = movie_part_bounds(duration, part_index)
-    keyframes = _video_keyframe_times(source_path)
-    start = 0.0 if part_index == 1 else _keyframe_at_or_before(keyframes, ideal_start)
-    end = duration if part_index == 3 else ideal_end
-    if end - start < duration / 6:
-        start, end = ideal_start, ideal_end
+    first_boundary, second_boundary = _movie_part_keyframe_boundaries(
+        duration, _video_keyframe_times(source_path)
+    )
+    bounds = (
+        (0.0, first_boundary),
+        (first_boundary, second_boundary),
+        (second_boundary, duration),
+    )
+    start, end = bounds[part_index - 1]
     temp_target = target.with_name("raw.cutting.mp4")
     temp_target.unlink(missing_ok=True)
     run_command(

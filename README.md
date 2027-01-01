@@ -172,10 +172,11 @@ SERIES_DOWNLOAD_DIR=./data/series
 SERIES_AUTO_IMPORT=true
 SERIES_DOWNLOAD_START_TIME=21:00
 SERIES_DOWNLOAD_END_TIME=09:00
+SERIES_DOWNLOAD_PAUSED=false
 SERIES_DOWNLOAD_CONCURRENT_FRAGMENTS=8
 ```
 
-剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，并使用 `curl-cffi` 模拟 Chrome TLS/HTTP 指纹绕过 Cloudflare 对普通 HTTP 客户端的拦截，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；HLS 分片按 `SERIES_DOWNLOAD_CONCURRENT_FRAGMENTS` 并发下载（默认 8），英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。候选下载只在 `SERIES_DOWNLOAD_START_TIME`-`SERIES_DOWNLOAD_END_TIME`（默认 21:00-次日 09:00，按服务器 `TZ`，生产为 Asia/Shanghai）执行；白天可以搜索并把电视剧/电影加入候选，但不会启动新下载。到达 09:00 后正在下载的任务会暂停回队列，下一个夜间时段自动续下。搜索结果的电视剧可一键下载 TMDB 正式季的全部集数，电影作为单文件候选入队；队列按点击下载顺序执行，可在页面将整个候选插队优先。`SERIES_AUTO_IMPORT=true` 时，同一部剧/电影的全部文件下载完成后才按点击顺序批量创建长解说精剪任务并进入主 Worker；设为 `false` 时，手动导入按钮也会等整部下载完成且不违反剪辑顺序后才开放。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`；若 TMDB 元数据/海报直连失败，可设置 `TMDB_PROXY=http://squid:3128`，系统会先直连、失败后再走该显式代理。
+剧集下载优先直接解析 Vidrift 播放页注入的 `embedMeta`，并使用 `curl-cffi` 模拟 Chrome TLS/HTTP 指纹绕过 Cloudflare 对普通 HTTP 客户端的拦截，避免在轻量服务器运行完整浏览器。视频流和英文音轨会分开下载再由 FFmpeg 合并，防止只保存无声视频流；HLS 分片按 `SERIES_DOWNLOAD_CONCURRENT_FRAGMENTS` 并发下载（默认 8），英文字幕会统一转成 `.srt`。产物保存在 `data/series/<series-slug>/Sxx/`，网页可直接打开校验。候选下载只在 `SERIES_DOWNLOAD_START_TIME`-`SERIES_DOWNLOAD_END_TIME`（默认 21:00-次日 09:00，按服务器 `TZ`，生产为 Asia/Shanghai）执行；白天可以搜索并把电视剧/电影加入候选，但不会启动新下载。到达 09:00 后正在下载的任务会暂停回队列，下一个夜间时段自动续下；`SERIES_DOWNLOAD_PAUSED=true` 可完全暂停候选下载队列，已下载分片会保留以便之后恢复。搜索结果的电视剧可一键下载 TMDB 正式季的全部集数，电影作为单文件候选入队；队列按点击下载顺序执行，可在页面将整个候选插队优先。`SERIES_AUTO_IMPORT=true` 时，同一部剧/电影的全部文件下载完成后才按点击顺序批量创建长解说精剪任务并进入主 Worker；设为 `false` 时，手动导入按钮也会等整部下载完成且不违反剪辑顺序后才开放。若直连源站失败，生产服务器建议保持 `STREAM_INGEST_PROXY=http://squid:3128`；若 TMDB 元数据/海报直连失败，可设置 `TMDB_PROXY=http://squid:3128`，系统会先直连、失败后再走该显式代理。
 
 ## 戴尔 Ubuntu 服务器部署/更新
 
