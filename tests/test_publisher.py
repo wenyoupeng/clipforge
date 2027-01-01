@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -94,12 +95,15 @@ class FakeDevice:
         self.input_timeouts: list[float] = []
         self.packages: list[str] = []
         self.taps: list[tuple[float, float]] = []
+        self.swipes: list[tuple[float, float, float, float, int]] = []
         self.screenshots: list[Path] = []
         self.pushed: list[tuple[Path, str]] = []
         self.cleanups: list[int] = []
         self.lock_count = 0
+        self.ensure_ready_count = 0
 
     def ensure_ready(self) -> int:
+        self.ensure_ready_count += 1
         return 80
 
     def push_media(self, local_path: Path, remote_name: str) -> str:
@@ -132,6 +136,12 @@ class FakeDevice:
         self.clicks.append(selector)
         if selector.get("resourceId") == "com.smile.gifmaker:id/publish_button":
             self.existing_texts.discard("发布")
+        if selector.get("text") == "添加自主声明":
+            self.existing_texts.add("内容为转载信息")
+        elif selector.get("text") == "内容为转载信息":
+            self.existing_texts.add("内容取材站外")
+        elif selector.get("text") == "内容取材站外":
+            self.existing_texts.add("内容为转载信息 · 站外")
 
     def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
         self.inputs.append((selector, text))
@@ -152,6 +162,13 @@ class FakeDevice:
         self.taps.append((x, y))
         if (x, y) == (0.875, 0.044):
             self.existing_texts.update({"添加标题", "添加作品描述.."})
+
+    def swipe_normalized(
+        self, x1: float, y1: float, x2: float, y2: float, duration_ms: int = 500
+    ) -> None:
+        self.swipes.append((x1, y1, x2, y2, duration_ms))
+        if y1 > y2:
+            self.existing_texts.add("添加自主声明")
 
     def screenshot(self, target: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -627,6 +644,11 @@ def test_douyin_recovery_prompt_is_dismissed_before_publish() -> None:
         def text_exists(self, text: str, timeout: float = 1.0) -> bool:
             return text == "继续编辑作品吗" and self.prompt_visible
 
+        def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
+            super().click(selector, timeout)
+            if selector.get("text") == "存草稿":
+                self.prompt_visible = False
+
         def tap_normalized(self, x: float, y: float) -> None:
             super().tap_normalized(x, y)
             self.prompt_visible = False
@@ -645,9 +667,47 @@ def test_douyin_stale_recovery_prompt_falls_back_to_save_draft_button() -> None:
 
     job_id = make_rendered_job()
     device = RecoveryDevice(fail_click_texts={"存草稿"})
+    with pytest.raises(RuntimeError, match="继续编辑提示未关闭"):
+        publish_douyin(payload_for(job_id), device)
+
+    assert device.taps[0] == (0.32, 0.71)
+
+
+def test_douyin_delayed_recovery_prompt_is_dismissed_before_plus_tab() -> None:
+    class DelayedRecoveryDevice(FakeDevice):
+        def __init__(self) -> None:
+            super().__init__()
+            self.prompt_checks = 0
+            self.prompt_visible = False
+            self.prompt_was_shown = False
+
+        def element_exists(self, selector: dict[str, Any], timeout: float = 1.0) -> bool:
+            if selector.get("description") == "拍摄\uff0c按钮":
+                return self.prompt_was_shown and not self.prompt_visible
+            return super().element_exists(selector, timeout)
+
+        def text_exists(self, text: str, timeout: float = 1.0) -> bool:
+            if text == "继续编辑作品吗":
+                self.prompt_checks += 1
+                if self.prompt_checks >= 3 and not self.prompt_was_shown:
+                    self.prompt_visible = True
+                return self.prompt_visible
+            return super().text_exists(text, timeout)
+
+        def click(self, selector: dict[str, Any], timeout: float = 8.0) -> None:
+            if selector.get("text") == "存草稿" and self.prompt_visible:
+                self.clicks.append(selector)
+                self.prompt_visible = False
+                self.prompt_was_shown = True
+                return
+            super().click(selector, timeout)
+
+    job_id = make_rendered_job()
+    device = DelayedRecoveryDevice()
     publish_douyin(payload_for(job_id), device)
 
-    assert device.taps[0] == (0.32, 0.463)
+    assert device.clicks[0].get("text") == "存草稿"
+    assert any(selector.get("description") == "拍摄\uff0c按钮" for selector in device.clicks)
 
 
 def test_douyin_login_required_has_clear_error() -> None:
@@ -819,6 +879,7 @@ def test_adb_ui_failure_captures_publish_screenshot() -> None:
     publisher = ADBPlatformPublisher(device_factory=lambda: device)
     result = publisher.publish(payload_for(job_id), "douyin")
     assert result.status == "FAILED"
+    assert device.ensure_ready_count == 2
     assert result.screenshot_path == "publish_screenshots/douyin_failure.png"
     assert (
         get_settings().jobs_dir / job_id / "publish_screenshots" / "douyin_failure.png"
@@ -1164,6 +1225,7 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
 
     douyin_payload = publisher._payload(job_id, "direct", "douyin")
     assert douyin_payload.video_path.name == "video_16x9.mp4"
+    assert douyin_payload.pipeline_type == "longform"
     assert douyin_payload.cover_path.name == "cover_9x16.jpg"
     assert "白莲花度假村 第三季第一集" in douyin_payload.storyboard.douyin_caption
     assert douyin_payload.storyboard.xhs_title == "第三季第一集 | 枪声前的入住日"
@@ -1205,10 +1267,32 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
     assert "编辑封面" in clicked_texts
     assert "保存" not in clicked_texts
     assert clicked_texts.count("下一步") >= 2
+    assert "添加自主声明" in clicked_texts
+    assert "内容为转载信息" in clicked_texts
+    assert "内容取材站外" in clicked_texts
+    assert clicked_texts.index("内容取材站外") < clicked_texts.index("发作品")
     assert "内容由AI生成" in clicked_texts
     assert clicked_texts.count("发作品") == 2
     assert "上传竖版封面" in progress
+    assert "添加转载信息站外声明" in progress
     assert "确认发布" in progress
+
+
+def test_douyin_curiosity_flow_does_not_add_repost_declaration() -> None:
+    job_id = make_longform_rendered_job()
+    payload = replace(
+        PublishCoordinator()._payload(job_id, "direct", "douyin"), pipeline_type="curiosity"
+    )
+    device = FakeDevice(existing_texts={"内容由AI生成"})
+
+    publish_douyin(payload, device)
+
+    clicked_texts = [
+        str(selector.get("text") or selector.get("description") or "") for selector in device.clicks
+    ]
+    assert "添加自主声明" not in clicked_texts
+    assert "内容为转载信息" not in clicked_texts
+    assert "内容取材站外" not in clicked_texts
 
 
 def test_douyin_cover_confirm_uses_fixed_top_right_tap() -> None:
@@ -1228,7 +1312,7 @@ def test_douyin_cover_confirm_retries_until_publish_page_is_visible(monkeypatch)
 
     class HiddenPublishPageDevice(FakeDevice):
         def text_exists(self, text: str, timeout: float = 1.0) -> bool:
-            return False
+            return text == "内容为转载信息 · 站外"
 
     device = HiddenPublishPageDevice(existing_texts={"内容由AI生成"})
     publish_douyin(payload, device)

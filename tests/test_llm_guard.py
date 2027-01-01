@@ -43,3 +43,21 @@ def test_longform_translation_uses_independent_budget(isolated_settings) -> None
         client.chat_text([{"role": "user", "content": "第三批字幕"}], stage="longform_translate")
     assert count_llm_calls(job_id) == 3
     assert count_llm_calls(job_id, stage="longform_translate") == 2
+
+
+def test_popup_rescue_uses_independent_budget(isolated_settings) -> None:
+    isolated_settings.max_llm_calls_per_job = 1
+    isolated_settings.max_llm_popup_calls_per_job = 2
+    job_id = create_job("upload", "dummy.mp4", "弹窗预算测试")
+    client = LLMClient(job_id)
+
+    client.chat_text([{"role": "user", "content": "规划"}], stage="longform_plan")
+    with pytest.raises(LLMBudgetExceeded, match="MAX_LLM_CALLS_PER_JOB"):
+        client.chat_text([{"role": "user", "content": "第二次规划"}], stage="longform_plan")
+
+    client.chat_text([{"role": "user", "content": "第一次救火"}], stage="popup_rescue")
+    client.chat_text([{"role": "user", "content": "第二次救火"}], stage="popup_rescue")
+    with pytest.raises(LLMBudgetExceeded, match="MAX_LLM_POPUP_CALLS_PER_JOB"):
+        client.chat_text([{"role": "user", "content": "第三次救火"}], stage="popup_rescue")
+    assert count_llm_calls(job_id) == 3
+    assert count_llm_calls(job_id, stage="popup_rescue") == 2

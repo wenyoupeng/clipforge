@@ -8,7 +8,7 @@ v2 全链路：`discover 自动抓源 → AI 选题 → 切镜/分镜/配音 →
 
 - Python 3.11+、FastAPI、Jinja2 + 原生 HTML/JS；没有 React/Node 构建链。
 - SQLite WAL 单文件持久化；单线程后台 Worker/Scheduler；没有 Redis/Celery。
-- 所有 LLM 请求统一走 OpenAI 兼容 `new-api` 网关，并按任务记录 `llm_usage`，超过 `MAX_LLM_CALLS_PER_JOB` 立即熔断。
+- 所有 LLM 请求统一走 OpenAI 兼容 `new-api` 网关，并按任务记录 `llm_usage`，超过 `MAX_LLM_CALLS_PER_JOB` 立即熔断；字幕翻译与真机弹窗救火分别使用独立预算，避免阶段互相挤占。
 - 容器不设置全局代理；只有海外 RSS/yt-dlp 抓取和下载显式使用 `INGEST_PROXY`。
 - 安卓真机只连接国内家庭 Wi-Fi，不要给手机挂代理；中文输入使用 uiautomator2/剪贴板，不使用 `adb shell input text`。
 

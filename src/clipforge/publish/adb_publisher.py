@@ -74,6 +74,8 @@ class ADBPlatformPublisher(BasePublisher):
             device.ensure_ready()
             self._progress("推片中")
             device.push_media(payload.video_path, f"clipforge_{payload.job_id}.mp4")
+            self._progress("重新唤醒设备")
+            device.ensure_ready()
             self._progress("刷新相册")
             if platform == "douyin":
                 publish_douyin(payload, device, progress_callback=self.progress_callback)
@@ -229,6 +231,7 @@ class PublishCoordinator:
                 cover_path=cover_path,
                 storyboard=storyboard,
                 mode=mode,
+                pipeline_type=pipeline_type,
             )
         return PublishPayload(
             job_id=job_id,
@@ -236,6 +239,7 @@ class PublishCoordinator:
             cover_path=job_dir / "output" / "cover_3x4.jpg",
             storyboard=load_storyboard(job_dir / "storyboard.json"),
             mode=mode,
+            pipeline_type=pipeline_type,
         )
 
     @staticmethod

@@ -15,6 +15,7 @@ class PublishPayload:
     cover_path: Path
     storyboard: Storyboard
     mode: str
+    pipeline_type: str = "short"
 
 
 class UiDevice(Protocol):
@@ -43,6 +44,10 @@ class UiDevice(Protocol):
     def text_exists(self, text: str, timeout: float = 1.0) -> bool: ...
 
     def tap_normalized(self, x: float, y: float) -> None: ...
+
+    def swipe_normalized(
+        self, x1: float, y1: float, x2: float, y2: float, duration_ms: int = 500
+    ) -> None: ...
 
     def screenshot(self, target: Path) -> Path: ...
 

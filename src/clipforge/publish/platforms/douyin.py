@@ -19,7 +19,7 @@ PACKAGE = "com.ss.android.ugc.aweme"
 SELECTORS: dict[str, dict[str, Any]] = {
     "plus_tab": {
         "description": "拍摄\uff0c按钮",
-        "_timeout": 2.0,
+        "_timeout": 5.0,
         "_fallback_tap": (0.5, 0.948),
         "_fallback_requires": ("首页", "朋友", "消息", "我"),
     },
@@ -41,6 +41,9 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "cover_save": {"text": "保存", "_timeout": 5.0},
     "cover_next": {"text": "下一步", "_timeout": 3.0},
     "input_done": {"text": "完成", "_timeout": 2.0, "_optional": True},
+    "declare_entry": {"text": "添加自主声明", "_timeout": 4.0},
+    "declare_repost": {"text": "内容为转载信息", "_timeout": 4.0},
+    "declare_external": {"text": "内容取材站外", "_timeout": 5.0},
     "declare_ai": {"text": "内容由AI生成", "_timeout": 1.5, "_optional": True},
     "publish_confirm": {"text": "发作品", "_timeout": 2.0, "_delay_before": 0.5},
     "save_draft": {
@@ -55,14 +58,22 @@ SELECTORS: dict[str, dict[str, Any]] = {
 
 
 def ensure_douyin_logged_in(device: UiDevice) -> None:
-    if device.text_exists("登录后即可拍摄视频", timeout=1.5):
-        raise RuntimeError("抖音未登录,请先在手机实时屏幕中登录账号后重试")
-    if device.text_exists("继续编辑作品吗", timeout=0.8):
-        try:
-            device.click({"text": "存草稿"}, timeout=1.5)
-        except ElementNotFoundError:
-            device.tap_normalized(0.32, 0.463)
-        time.sleep(1.0)
+    deadline = time.monotonic() + 6.0
+    while time.monotonic() < deadline:
+        if device.text_exists("登录后即可拍摄视频", timeout=0.8):
+            raise RuntimeError("抖音未登录,请先在手机实时屏幕中登录账号后重试")
+        if device.text_exists("继续编辑作品吗", timeout=0.5):
+            try:
+                device.click({"text": "存草稿"}, timeout=1.5)
+            except ElementNotFoundError:
+                device.tap_normalized(0.32, 0.71)
+            time.sleep(1.0)
+            continue
+        if device.element_exists({"description": "拍摄\uff0c按钮"}, timeout=0.2):
+            return
+        time.sleep(0.5)
+    if device.text_exists("继续编辑作品吗", timeout=0.5):
+        raise RuntimeError("抖音继续编辑提示未关闭,已停止发布避免误入旧草稿")
 
 
 def _set_custom_cover(
@@ -133,6 +144,44 @@ def _remove_template_tag(payload: PublishPayload, device: UiDevice) -> None:
         )
 
 
+def _set_repost_declaration(
+    payload: PublishPayload,
+    device: UiDevice,
+    popup_agent: PopupRescueAgent,
+    progress_callback: ProgressCallback,
+) -> None:
+    selected_text = "内容为转载信息 · 站外"
+    if device.text_exists(selected_text, timeout=0.5):
+        return
+    for _ in range(5):
+        if device.text_exists("添加自主声明", timeout=0.5):
+            break
+        device.swipe_normalized(0.5, 0.79, 0.5, 0.28, duration_ms=500)
+        time.sleep(0.8)
+    click_with_rescue(device, SELECTORS, "declare_entry", popup_agent, progress_callback)
+    time.sleep(1.0)
+    click_with_rescue(device, SELECTORS, "declare_repost", popup_agent, progress_callback)
+    time.sleep(1.2)
+    click_with_rescue(device, SELECTORS, "declare_external", popup_agent, progress_callback)
+    time.sleep(1.2)
+    for _ in range(3):
+        if device.text_exists(selected_text, timeout=0.5):
+            append_agent_log(
+                payload.job_id,
+                0,
+                "douyin_repost_declaration",
+                json.dumps(
+                    {"platform": "douyin", "declaration": selected_text}, ensure_ascii=False
+                ),
+                "已选择抖音作者声明:内容为转载信息 · 站外",
+                agent_type="platform",
+            )
+            return
+        device.swipe_normalized(0.5, 0.62, 0.5, 0.42, duration_ms=350)
+        time.sleep(0.6)
+    raise RuntimeError("抖音转载信息/站外声明未确认,已停止发布避免缺少声明")
+
+
 def publish_douyin(
     payload: PublishPayload,
     device: UiDevice,
@@ -141,13 +190,16 @@ def publish_douyin(
 ) -> None:
     caption = caption_with_hashtags(payload.storyboard.douyin_caption, payload.storyboard.hashtags)
     final_key = "save_draft" if payload.mode == "draft" else "publish"
-    is_longform = payload.video_path.name == "video_16x9.mp4"
+    is_horizontal = payload.pipeline_type in {"longform", "curiosity"}
 
     def cover_step(popup_agent: PopupRescueAgent) -> None:
         _set_custom_cover(payload, device, popup_agent, progress_callback)
 
     def remove_template_step(_popup_agent: PopupRescueAgent) -> None:
         _remove_template_tag(payload, device)
+
+    def repost_declaration_step(popup_agent: PopupRescueAgent) -> None:
+        _set_repost_declaration(payload, device, popup_agent, progress_callback)
 
     def direct_submit_step(popup_agent: PopupRescueAgent) -> None:
         click_with_rescue(device, SELECTORS, "publish", popup_agent, progress_callback)
@@ -167,7 +219,7 @@ def publish_douyin(
         ("next", None),
         ("next_editor", None),
     ]
-    if is_longform:
+    if is_horizontal:
         steps.extend(
             [
                 ("cover", cover_step),
@@ -177,6 +229,8 @@ def publish_douyin(
                 ("remove_template_tag", remove_template_step),
             ]
         )
+        if payload.pipeline_type == "longform":
+            steps.append(("declare_repost_external", repost_declaration_step))
     else:
         steps.append(("caption_input", caption))
     if final_key == "publish":

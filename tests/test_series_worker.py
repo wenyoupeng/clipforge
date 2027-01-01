@@ -37,6 +37,7 @@ def test_series_worker_marks_download_completed(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_series_worker_marks_download_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("clipforge.series_worker.series_download_window_open", lambda *args: True)
     download_id = enqueue_series_download(111803, "white-lotus", 3, 1)
 
     def fail(*args: object, **kwargs: object) -> EpisodeDownloadResult:

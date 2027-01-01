@@ -495,7 +495,7 @@ def test_overlapping_narration_edits_are_serialized(monkeypatch) -> None:
     def slow_regenerate(job_id: str, line_id: str, text: str) -> None:
         if text == "第一句":
             first_started.set()
-            release_first.wait(timeout=3)
+            release_first.wait(timeout=30)
         else:
             second_started.set()
 

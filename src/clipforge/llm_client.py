@@ -27,9 +27,15 @@ class LLMClient:
             used = count_llm_calls(self.job_id, stage=stage)
             limit = settings.max_llm_translation_calls_per_job
             setting_name = "MAX_LLM_TRANSLATION_CALLS_PER_JOB"
+        elif stage == "popup_rescue":
+            used = count_llm_calls(self.job_id, stage=stage)
+            limit = settings.max_llm_popup_calls_per_job
+            setting_name = "MAX_LLM_POPUP_CALLS_PER_JOB"
         else:
-            used = count_llm_calls(self.job_id) - count_llm_calls(
-                self.job_id, stage="longform_translate"
+            used = (
+                count_llm_calls(self.job_id)
+                - count_llm_calls(self.job_id, stage="longform_translate")
+                - count_llm_calls(self.job_id, stage="popup_rescue")
             )
             limit = settings.max_llm_calls_per_job
             setting_name = "MAX_LLM_CALLS_PER_JOB"

@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     llm_text_model: str = ""
     max_llm_calls_per_job: int = 12
     max_llm_translation_calls_per_job: int = 10
+    max_llm_popup_calls_per_job: int = 20
 
     tts_provider: Literal["edge_tts", "dashscope_cosyvoice", "openai_tts", "mock"] = "edge_tts"
     tts_voice: str = "zh-CN-YunxiNeural"
