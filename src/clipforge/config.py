@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     series_auto_import: bool = True
     series_download_start_time: str = "21:00"
     series_download_end_time: str = "09:00"
+    series_download_concurrent_fragments: int = 8
     ytdlp_cookies_path: str = ""
     min_video_seconds: float = 10.0
     max_video_seconds: float = 1500.0
