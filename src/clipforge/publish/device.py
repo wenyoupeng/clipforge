@@ -342,6 +342,24 @@ class ADBDevice:
             ["shell", "input", "tap", str(round(width * x)), str(round(height * y))], timeout=10
         )
 
+    def swipe_normalized(
+        self, x1: float, y1: float, x2: float, y2: float, duration_ms: int = 500
+    ) -> None:
+        width, height = self.screen_size()
+        self.adb(
+            [
+                "shell",
+                "input",
+                "swipe",
+                str(round(width * x1)),
+                str(round(height * y1)),
+                str(round(width * x2)),
+                str(round(height * y2)),
+                str(duration_ms),
+            ],
+            timeout=10,
+        )
+
     def screenshot(self, target: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         returncode, stdout, _stderr = run_process_bytes(

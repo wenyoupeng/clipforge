@@ -41,6 +41,9 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "cover_save": {"text": "保存", "_timeout": 5.0},
     "cover_next": {"text": "下一步", "_timeout": 3.0},
     "input_done": {"text": "完成", "_timeout": 2.0, "_optional": True},
+    "declare_entry": {"text": "添加自主声明", "_timeout": 4.0},
+    "declare_repost": {"text": "内容为转载信息", "_timeout": 4.0},
+    "declare_external": {"text": "内容取材站外", "_timeout": 5.0},
     "declare_ai": {"text": "内容由AI生成", "_timeout": 1.5, "_optional": True},
     "publish_confirm": {"text": "发作品", "_timeout": 2.0, "_delay_before": 0.5},
     "save_draft": {
@@ -133,6 +136,44 @@ def _remove_template_tag(payload: PublishPayload, device: UiDevice) -> None:
         )
 
 
+def _set_repost_declaration(
+    payload: PublishPayload,
+    device: UiDevice,
+    popup_agent: PopupRescueAgent,
+    progress_callback: ProgressCallback,
+) -> None:
+    selected_text = "内容为转载信息 · 站外"
+    if device.text_exists(selected_text, timeout=0.5):
+        return
+    for _ in range(5):
+        if device.text_exists("添加自主声明", timeout=0.5):
+            break
+        device.swipe_normalized(0.5, 0.79, 0.5, 0.28, duration_ms=500)
+        time.sleep(0.8)
+    click_with_rescue(device, SELECTORS, "declare_entry", popup_agent, progress_callback)
+    time.sleep(1.0)
+    click_with_rescue(device, SELECTORS, "declare_repost", popup_agent, progress_callback)
+    time.sleep(1.2)
+    click_with_rescue(device, SELECTORS, "declare_external", popup_agent, progress_callback)
+    time.sleep(1.2)
+    for _ in range(3):
+        if device.text_exists(selected_text, timeout=0.5):
+            append_agent_log(
+                payload.job_id,
+                0,
+                "douyin_repost_declaration",
+                json.dumps(
+                    {"platform": "douyin", "declaration": selected_text}, ensure_ascii=False
+                ),
+                "已选择抖音作者声明:内容为转载信息 · 站外",
+                agent_type="platform",
+            )
+            return
+        device.swipe_normalized(0.5, 0.62, 0.5, 0.42, duration_ms=350)
+        time.sleep(0.6)
+    raise RuntimeError("抖音转载信息/站外声明未确认,已停止发布避免缺少声明")
+
+
 def publish_douyin(
     payload: PublishPayload,
     device: UiDevice,
@@ -148,6 +189,9 @@ def publish_douyin(
 
     def remove_template_step(_popup_agent: PopupRescueAgent) -> None:
         _remove_template_tag(payload, device)
+
+    def repost_declaration_step(popup_agent: PopupRescueAgent) -> None:
+        _set_repost_declaration(payload, device, popup_agent, progress_callback)
 
     def direct_submit_step(popup_agent: PopupRescueAgent) -> None:
         click_with_rescue(device, SELECTORS, "publish", popup_agent, progress_callback)
@@ -175,6 +219,7 @@ def publish_douyin(
                 ("body_input", caption),
                 ("input_done", None),
                 ("remove_template_tag", remove_template_step),
+                ("declare_repost_external", repost_declaration_step),
             ]
         )
     else:

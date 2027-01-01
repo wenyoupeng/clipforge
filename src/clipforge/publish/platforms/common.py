@@ -29,6 +29,7 @@ STEP_LABELS = {
     "caption_input": "填写文案",
     "input_done": "完成输入",
     "remove_template_tag": "移除无关模板标签",
+    "declare_repost_external": "添加转载信息站外声明",
     "declare_ai": "添加 AI 生成声明",
     "publish_confirm": "确认声明后发布",
     "title_input": "填写标题",

@@ -94,6 +94,7 @@ class FakeDevice:
         self.input_timeouts: list[float] = []
         self.packages: list[str] = []
         self.taps: list[tuple[float, float]] = []
+        self.swipes: list[tuple[float, float, float, float, int]] = []
         self.screenshots: list[Path] = []
         self.pushed: list[tuple[Path, str]] = []
         self.cleanups: list[int] = []
@@ -132,6 +133,12 @@ class FakeDevice:
         self.clicks.append(selector)
         if selector.get("resourceId") == "com.smile.gifmaker:id/publish_button":
             self.existing_texts.discard("发布")
+        if selector.get("text") == "添加自主声明":
+            self.existing_texts.add("内容为转载信息")
+        elif selector.get("text") == "内容为转载信息":
+            self.existing_texts.add("内容取材站外")
+        elif selector.get("text") == "内容取材站外":
+            self.existing_texts.add("内容为转载信息 · 站外")
 
     def input_text(self, selector: dict[str, Any], text: str, timeout: float = 8.0) -> None:
         self.inputs.append((selector, text))
@@ -152,6 +159,13 @@ class FakeDevice:
         self.taps.append((x, y))
         if (x, y) == (0.875, 0.044):
             self.existing_texts.update({"添加标题", "添加作品描述.."})
+
+    def swipe_normalized(
+        self, x1: float, y1: float, x2: float, y2: float, duration_ms: int = 500
+    ) -> None:
+        self.swipes.append((x1, y1, x2, y2, duration_ms))
+        if y1 > y2:
+            self.existing_texts.add("添加自主声明")
 
     def screenshot(self, target: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1205,9 +1219,14 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
     assert "编辑封面" in clicked_texts
     assert "保存" not in clicked_texts
     assert clicked_texts.count("下一步") >= 2
+    assert "添加自主声明" in clicked_texts
+    assert "内容为转载信息" in clicked_texts
+    assert "内容取材站外" in clicked_texts
+    assert clicked_texts.index("内容取材站外") < clicked_texts.index("发作品")
     assert "内容由AI生成" in clicked_texts
     assert clicked_texts.count("发作品") == 2
     assert "上传竖版封面" in progress
+    assert "添加转载信息站外声明" in progress
     assert "确认发布" in progress
 
 
@@ -1228,7 +1247,7 @@ def test_douyin_cover_confirm_retries_until_publish_page_is_visible(monkeypatch)
 
     class HiddenPublishPageDevice(FakeDevice):
         def text_exists(self, text: str, timeout: float = 1.0) -> bool:
-            return False
+            return text == "内容为转载信息 · 站外"
 
     device = HiddenPublishPageDevice(existing_texts={"内容由AI生成"})
     publish_douyin(payload, device)

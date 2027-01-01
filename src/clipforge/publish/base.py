@@ -44,6 +44,10 @@ class UiDevice(Protocol):
 
     def tap_normalized(self, x: float, y: float) -> None: ...
 
+    def swipe_normalized(
+        self, x1: float, y1: float, x2: float, y2: float, duration_ms: int = 500
+    ) -> None: ...
+
     def screenshot(self, target: Path) -> Path: ...
 
 
