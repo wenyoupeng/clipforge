@@ -182,7 +182,7 @@ def publish_douyin(
 ) -> None:
     caption = caption_with_hashtags(payload.storyboard.douyin_caption, payload.storyboard.hashtags)
     final_key = "save_draft" if payload.mode == "draft" else "publish"
-    is_longform = payload.video_path.name == "video_16x9.mp4"
+    is_horizontal = payload.pipeline_type in {"longform", "curiosity"}
 
     def cover_step(popup_agent: PopupRescueAgent) -> None:
         _set_custom_cover(payload, device, popup_agent, progress_callback)
@@ -211,7 +211,7 @@ def publish_douyin(
         ("next", None),
         ("next_editor", None),
     ]
-    if is_longform:
+    if is_horizontal:
         steps.extend(
             [
                 ("cover", cover_step),
@@ -219,9 +219,10 @@ def publish_douyin(
                 ("body_input", caption),
                 ("input_done", None),
                 ("remove_template_tag", remove_template_step),
-                ("declare_repost_external", repost_declaration_step),
             ]
         )
+        if payload.pipeline_type == "longform":
+            steps.append(("declare_repost_external", repost_declaration_step))
     else:
         steps.append(("caption_input", caption))
     if final_key == "publish":

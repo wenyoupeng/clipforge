@@ -15,6 +15,7 @@ class PublishPayload:
     cover_path: Path
     storyboard: Storyboard
     mode: str
+    pipeline_type: str = "short"
 
 
 class UiDevice(Protocol):

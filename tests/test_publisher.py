@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1178,6 +1179,7 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
 
     douyin_payload = publisher._payload(job_id, "direct", "douyin")
     assert douyin_payload.video_path.name == "video_16x9.mp4"
+    assert douyin_payload.pipeline_type == "longform"
     assert douyin_payload.cover_path.name == "cover_9x16.jpg"
     assert "白莲花度假村 第三季第一集" in douyin_payload.storyboard.douyin_caption
     assert douyin_payload.storyboard.xhs_title == "第三季第一集 | 枪声前的入住日"
@@ -1228,6 +1230,23 @@ def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() ->
     assert "上传竖版封面" in progress
     assert "添加转载信息站外声明" in progress
     assert "确认发布" in progress
+
+
+def test_douyin_curiosity_flow_does_not_add_repost_declaration() -> None:
+    job_id = make_longform_rendered_job()
+    payload = replace(
+        PublishCoordinator()._payload(job_id, "direct", "douyin"), pipeline_type="curiosity"
+    )
+    device = FakeDevice(existing_texts={"内容由AI生成"})
+
+    publish_douyin(payload, device)
+
+    clicked_texts = [
+        str(selector.get("text") or selector.get("description") or "") for selector in device.clicks
+    ]
+    assert "添加自主声明" not in clicked_texts
+    assert "内容为转载信息" not in clicked_texts
+    assert "内容取材站外" not in clicked_texts
 
 
 def test_douyin_cover_confirm_uses_fixed_top_right_tap() -> None:
