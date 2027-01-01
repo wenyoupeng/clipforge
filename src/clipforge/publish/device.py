@@ -108,7 +108,9 @@ class ADBDevice:
         if state != "device":
             raise RuntimeError(f"ADB 设备未就绪: {state}")
         self.adb(["shell", "input", "keyevent", "224"], timeout=10)
+        time.sleep(0.8)
         self.adb(["shell", "input", "keyevent", "82"], timeout=10)
+        time.sleep(0.5)
         width, height = self.screen_size()
         self.adb(
             [

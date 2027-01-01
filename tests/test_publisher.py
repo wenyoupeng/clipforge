@@ -100,8 +100,10 @@ class FakeDevice:
         self.pushed: list[tuple[Path, str]] = []
         self.cleanups: list[int] = []
         self.lock_count = 0
+        self.ensure_ready_count = 0
 
     def ensure_ready(self) -> int:
+        self.ensure_ready_count += 1
         return 80
 
     def push_media(self, local_path: Path, remote_name: str) -> str:
@@ -834,6 +836,7 @@ def test_adb_ui_failure_captures_publish_screenshot() -> None:
     publisher = ADBPlatformPublisher(device_factory=lambda: device)
     result = publisher.publish(payload_for(job_id), "douyin")
     assert result.status == "FAILED"
+    assert device.ensure_ready_count == 2
     assert result.screenshot_path == "publish_screenshots/douyin_failure.png"
     assert (
         get_settings().jobs_dir / job_id / "publish_screenshots" / "douyin_failure.png"
