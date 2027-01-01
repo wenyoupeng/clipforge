@@ -471,7 +471,7 @@ def _draw_vertical_cover_text(
     title_lines = _cover_text_lines(plan.cover_title, width=9)
     title_line_height = title_font.size + 10
     panel_x = card_x + 22
-    panel_y = card_y + round(card_height * 0.07)
+    panel_y = max(card_y + round(card_height * 0.07), round(height * 0.125) + 18)
     panel_width = card_width - 44
     panel_height = 30 + episode_font.size + 18 + len(title_lines) * title_line_height + 24
     draw.rounded_rectangle(
