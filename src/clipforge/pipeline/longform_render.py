@@ -451,33 +451,57 @@ def _draw_vertical_cover_text(
     episode_label: str,
     width: int,
     height: int,
-    text_top: int,
+    card_x: int,
+    card_y: int,
+    card_width: int,
+    card_height: int,
     show_series_title: bool,
 ) -> None:
     draw = ImageDraw.Draw(canvas)
     label_font = load_font(30)
-    episode_font = load_font(max(66, round(height * 0.047)))
-    title_font = load_font(max(42, round(height * 0.03)))
+    episode_font = load_font(max(70, round(height * 0.043)))
+    title_font = load_font(max(44, round(height * 0.027)))
     series_font = load_font(34)
     left = 78
     draw.rectangle((48, 48, 58, height - 54), fill=(255, 210, 63, 255))
     badge = "连续剧精剪"
     draw.rounded_rectangle((left, 52, left + len(badge) * 32 + 28, 108), radius=8, fill="#d64b35")
     draw.text((left + 14, 63), badge, fill="#ffffff", font=label_font)
+
+    title_lines = _cover_text_lines(plan.cover_title, width=9)
+    title_line_height = title_font.size + 10
+    panel_x = card_x + 22
+    panel_y = max(card_y + round(card_height * 0.07), round(height * 0.125) + 18)
+    panel_width = card_width - 44
+    panel_height = 30 + episode_font.size + 18 + len(title_lines) * title_line_height + 24
+    draw.rounded_rectangle(
+        (panel_x, panel_y, panel_x + panel_width, panel_y + panel_height),
+        radius=16,
+        fill=(4, 6, 10, 232),
+        outline=(255, 210, 63, 170),
+        width=2,
+    )
+    text_x = panel_x + 24
+    text_y = panel_y + 22
     draw.text(
-        (left, text_top),
+        (text_x, text_y),
         episode_label or "第一季第一集",
         fill="#ffd94a",
         font=episode_font,
         stroke_width=4,
         stroke_fill="#000000",
     )
-    y = text_top + episode_font.size + 24
-    for line in _cover_text_lines(plan.cover_title, width=10):
+    y = text_y + episode_font.size + 18
+    for line in title_lines:
         draw.text(
-            (left, y), line, fill="#ffffff", font=title_font, stroke_width=4, stroke_fill="#000000"
+            (text_x, y),
+            line,
+            fill="#ffffff",
+            font=title_font,
+            stroke_width=4,
+            stroke_fill="#000000",
         )
-        y += title_font.size + 12
+        y += title_line_height
     if show_series_title:
         draw.text(
             (left, height - 82),
@@ -517,21 +541,16 @@ def _finish_vertical_cover(
         width=2,
     )
     canvas.paste(card, (card_x, card_y))
-    episode_height = max(66, round(height * 0.047))
-    title_height = max(42, round(height * 0.03))
-    title_lines = len(_cover_text_lines(plan.cover_title, width=10))
-    text_height = episode_height + 24 + title_lines * (title_height + 12)
-    if show_series_title:
-        text_height += 54
-    bottom_aligned_top = height - 64 - text_height
-    text_top = max(card_y + card.height + 28, bottom_aligned_top)
     _draw_vertical_cover_text(
         canvas,
         plan,
         episode_label=episode_label,
         width=width,
         height=height,
-        text_top=text_top,
+        card_x=card_x,
+        card_y=card_y,
+        card_width=card.width,
+        card_height=card.height,
         show_series_title=show_series_title,
     )
     canvas.convert("RGB").save(target, quality=93)

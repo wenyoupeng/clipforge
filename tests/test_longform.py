@@ -462,8 +462,51 @@ def test_platform_covers_use_vertical_sizes(tmp_path: Path) -> None:
 
     with Image.open(covers["portrait_9x16"]) as cover:
         assert cover.size == (1080, 1920)
+        profile_crop = cover.convert("RGB").crop((0, 240, 1080, 1680))
+        title_band = profile_crop.crop((100, 0, 1080, 300))
+        gold_pixels = sum(
+            1
+            for red, green, blue in title_band.getdata()
+            if red > 180 and green > 140 and blue < 120
+        )
+        assert gold_pixels > 500
     with Image.open(covers["xiaohongshu_3x4"]) as cover:
         assert cover.size == (1080, 1440)
+
+
+def test_frame_cover_episode_title_survives_profile_crop(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from clipforge.pipeline.longform_render import _finish_vertical_cover
+
+    plan = LongformPlan(
+        series_title="测试剧",
+        cover_title="枪声前的入住日",
+        segments=[LongformSegment(id="LF01", start=0, end=30, mode="original")],
+    )
+    target = tmp_path / "frame_cover.jpg"
+    _finish_vertical_cover(
+        Image.new("RGB", (1920, 1080), "#254f7a"),
+        plan,
+        target,
+        episode_label="第三季第一集",
+        width=1080,
+        height=1920,
+        show_series_title=True,
+    )
+
+    with Image.open(target) as cover:
+        profile_crop = cover.convert("RGB").crop((0, 240, 1080, 1680))
+    top_margin = profile_crop.crop((200, 0, 880, 12))
+    title_zone = profile_crop.crop((100, 20, 1080, 140))
+
+    def gold_pixels(image: Image.Image) -> int:
+        return sum(
+            1 for red, green, blue in image.getdata() if red > 180 and green > 140 and blue < 120
+        )
+
+    assert gold_pixels(top_margin) == 0
+    assert gold_pixels(title_zone) > 500
 
 
 def test_longform_segment_cache_invalidates_when_translations_change(
