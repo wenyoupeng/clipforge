@@ -153,6 +153,30 @@ def test_ingest_movie_part_cuts_video_and_rebases_subtitle(tmp_path) -> None:
     assert "third" not in subtitle
 
 
+def test_movie_part_keyframe_boundaries_do_not_overlap(monkeypatch, tmp_path) -> None:
+    import clipforge.pipeline.ingest as ingest
+
+    source = tmp_path / "obsession.movie.mp4"
+    source.write_bytes(b"video")
+    monkeypatch.setattr(
+        ingest,
+        "video_info",
+        lambda _path: (6.3, 1920, 1080, True),
+    )
+    monkeypatch.setattr(ingest, "_video_keyframe_times", lambda _path: [0.0, 2.0, 4.0, 6.0])
+
+    def fake_run(command: list[str], *, timeout: int = 600) -> None:
+        Path(command[-1]).write_bytes(b"part")
+
+    monkeypatch.setattr(ingest, "run_command", fake_run)
+
+    bounds = [
+        ingest._cut_movie_part(source, tmp_path / f"part{part}.mp4", part) for part in (1, 2, 3)
+    ]
+
+    assert bounds == [(0.0, 2.0), (2.0, 4.0), (4.0, 6.3)]
+
+
 def test_ingest_series_episode_hardlinks_video_and_imports_subtitle(monkeypatch, tmp_path) -> None:
     from clipforge.pipeline.ingest import ingest_series_episode
 

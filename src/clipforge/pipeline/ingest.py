@@ -131,7 +131,7 @@ def _cut_movie_part(source_path: Path, target: Path, part_index: int) -> tuple[f
     ideal_start, ideal_end = movie_part_bounds(duration, part_index)
     keyframes = _video_keyframe_times(source_path)
     start = 0.0 if part_index == 1 else _keyframe_at_or_before(keyframes, ideal_start)
-    end = duration if part_index == 3 else ideal_end
+    end = duration if part_index == 3 else _keyframe_at_or_before(keyframes, ideal_end)
     if end - start < duration / 6:
         start, end = ideal_start, ideal_end
     temp_target = target.with_name("raw.cutting.mp4")
