@@ -95,7 +95,7 @@ from clipforge.pipeline.validator import validate_storyboard_timing
 from clipforge.publish.device import ADBDevice
 from clipforge.scheduler import EDITING_PRIORITY_STATUSES, ClipForgeScheduler
 from clipforge.schemas import Storyboard, dump_storyboard, load_shots, load_storyboard
-from clipforge.series_import import find_series_download_job, import_series_download_job
+from clipforge.series_import import find_series_download_jobs, import_series_download_jobs
 from clipforge.series_worker import SeriesDownloadWorker, series_download_window_open
 from clipforge.tmdb import search_media, tv_series_episode_plan
 
@@ -1268,12 +1268,10 @@ def import_series_download_endpoint(request: Request, download_id: str) -> Redir
         )
     first_job_id = ""
     for row in batch:
-        job_id = import_series_download_job(row)
-        if job_id is None:
-            continue
-        if not first_job_id:
-            first_job_id = job_id
-        _worker(request).submit(job_id)
+        for job_id in import_series_download_jobs(row):
+            if not first_job_id:
+                first_job_id = job_id
+            _worker(request).submit(job_id)
     if not first_job_id:
         raise HTTPException(status_code=404, detail="剧集文件不存在")
     return _redirect(f"/jobs/{first_job_id}")
@@ -1294,15 +1292,16 @@ def prioritize_series_download_endpoint(request: Request, download_id: str) -> R
     first_job_id = ""
     job_ids: set[str] = set()
     for row in batch:
-        job_id = (
-            import_series_download_job(row)
+        row_job_ids = (
+            import_series_download_jobs(row)
             if batch_complete and str(row["status"]) == "COMPLETED"
-            else find_series_download_job(row)
+            else find_series_download_jobs(row)
         )
-        if job_id and str(require_job(job_id)["status"]) in EDITING_PRIORITY_STATUSES:
-            first_job_id = first_job_id or job_id
-            job_ids.add(job_id)
-            _worker(request).submit(job_id)
+        for job_id in row_job_ids:
+            if str(require_job(job_id)["status"]) in EDITING_PRIORITY_STATUSES:
+                first_job_id = first_job_id or job_id
+                job_ids.add(job_id)
+                _worker(request).submit(job_id)
     if batch and job_ids:
         _worker(request).reprioritize_jobs(
             job_ids, max(int(row.get("priority") or 0) for row in batch)

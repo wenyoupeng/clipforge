@@ -9,9 +9,15 @@ _EPISODE_PATTERN = re.compile(r"S(\d{1,2})E(\d{1,3})", re.IGNORECASE)
 _CHINESE_EPISODE_PATTERN = re.compile(
     r"第[零一二三四五六七八九十百\d]+季第[零一二三四五六七八九十百\d]+集"
 )
+_MOVIE_PART_PATTERN = re.compile(r"\s+(上|中|下)\s*$")
 
 
 def _series_and_episode(series_title: str) -> tuple[str, str]:
+    movie_part_match = _MOVIE_PART_PATTERN.search(series_title)
+    if movie_part_match is not None:
+        series = series_title[: movie_part_match.start()].strip()
+        series = re.sub(r"\s*电影解说\s*$", "", series).strip() or series_title.strip()
+        return series, f"电影解说·{movie_part_match.group(1)}"
     match = _EPISODE_PATTERN.search(series_title)
     if match is not None:
         series = series_title[: match.start()].strip(" -_|") or series_title.strip()

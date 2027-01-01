@@ -19,12 +19,20 @@ from clipforge.episodes import strip_episode_suffix
 CUT_LONGFORM_STATUSES = {"RENDERED", "PUBLISHING", "COMPLETED", "PARTIAL_PUBLISHED"}
 ACTIVE_PUBLISH_STATUSES = {"PENDING", "RUNNING"}
 EPISODE_SOURCE_RE = re.compile(r"s(\d{1,2})e(\d{1,3})", re.IGNORECASE)
+MOVIE_PART_SOURCE_RE = re.compile(r"#part=([123])$")
 
 
 def parse_longform_episode(job: dict[str, Any]) -> tuple[str, int, int] | None:
     if str(job.get("pipeline_type") or "short") != "longform":
         return None
     source_value = str(job.get("source_value") or "")
+    movie_part_match = MOVIE_PART_SOURCE_RE.search(source_value)
+    if movie_part_match is not None:
+        movie_path = PurePosixPath(source_value.split("#part=", 1)[0])
+        series_key = movie_path.parent.parent.name or strip_episode_suffix(
+            str(job.get("title") or "海外电影")
+        )
+        return series_key.lower(), 0, int(movie_part_match.group(1))
     match = EPISODE_SOURCE_RE.search(source_value)
     if match is None:
         return None
@@ -55,10 +63,11 @@ def complete_longform_series(expected_episodes: int) -> list[list[dict[str, Any]
         episodes = grouped.setdefault((series_key, season), {})
         episodes.setdefault(episode, job)
     complete: list[list[dict[str, Any]]] = []
-    for episodes in grouped.values():
-        if len(episodes) < expected_episodes:
+    for (_series_key, season), episodes in grouped.items():
+        required_episodes = 3 if season == 0 else expected_episodes
+        if len(episodes) < required_episodes:
             continue
-        ordered = [episodes.get(episode) for episode in range(1, expected_episodes + 1)]
+        ordered = [episodes.get(episode) for episode in range(1, required_episodes + 1)]
         if any(job is None for job in ordered):
             continue
         jobs = [job for job in ordered if job is not None]

@@ -77,6 +77,39 @@ def test_series_worker_auto_imports_completed_episode(
     assert get_job(submitted[0])["title"] == "The White Lotus 第三季第一集"
 
 
+def test_series_worker_auto_imports_movie_as_three_parts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    video = tmp_path / "obsession.movie.mp4"
+    video.write_bytes(b"video")
+    result = make_result()
+    object.__setattr__(result, "file_path", str(video))
+    download_id = enqueue_series_download(
+        1339713,
+        "obsession",
+        0,
+        1,
+        series_title="痴迷 Obsession",
+        media_type="movie",
+    )
+    monkeypatch.setattr(
+        "clipforge.series_worker.download_series_episode",
+        lambda *args, **kwargs: result,
+    )
+    submitted: list[str] = []
+    item: dict[str, Any] = require_series_download(download_id)
+
+    SeriesDownloadWorker(on_job_created=submitted.append)._process(item)
+
+    assert len(submitted) == 3
+    assert [get_job(job_id)["title"] for job_id in submitted] == [
+        "痴迷 Obsession 电影解说 上",
+        "痴迷 Obsession 电影解说 中",
+        "痴迷 Obsession 电影解说 下",
+    ]
+    assert all(get_job(job_id)["pipeline_type"] == "longform" for job_id in submitted)
+
+
 def test_queued_series_download_respects_scheduled_start() -> None:
     from clipforge.db import next_queued_series_download, update_series_download
 

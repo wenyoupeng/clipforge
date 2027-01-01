@@ -656,12 +656,19 @@ def list_series_downloads(limit: int = 100) -> list[dict[str, Any]]:
 def find_series_download_by_file(file_path: str) -> dict[str, Any] | None:
     if not file_path:
         return None
+    lookup_paths = [file_path]
+    movie_source_path = file_path.split("#part=", 1)[0]
+    if movie_source_path != file_path:
+        lookup_paths.append(movie_source_path)
     with connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM series_downloads WHERE file_path = ? ORDER BY updated_at DESC LIMIT 1",
-            (file_path,),
-        ).fetchone()
-    return row_to_dict(row)
+        for lookup_path in lookup_paths:
+            row = conn.execute(
+                "SELECT * FROM series_downloads WHERE file_path = ? ORDER BY updated_at DESC LIMIT 1",
+                (lookup_path,),
+            ).fetchone()
+            if row is not None:
+                return row_to_dict(row)
+    return None
 
 
 def require_series_download(download_id: str) -> dict[str, Any]:

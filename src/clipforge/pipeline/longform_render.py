@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from clipforge.config import Settings, get_settings
 from clipforge.db import find_series_download_by_file, require_job
 from clipforge.episodes import chinese_episode_label, strip_episode_suffix
+from clipforge.movie_parts import movie_part_label, parse_movie_part_source
 from clipforge.pipeline.analyze import parse_srt_entries
 from clipforge.pipeline.common import (
     ass_time,
@@ -648,11 +649,13 @@ def _series_cover_context(job_id: str, settings: Settings) -> tuple[Path | None,
     if item is None:
         return None, "连续剧精剪"
     media_type = str(item.get("media_type") or "tv")
-    episode_label = (
-        "电影解说"
-        if media_type == "movie"
-        else chinese_episode_label(int(item["season"]), int(item["episode"]))
-    )
+    movie_part = parse_movie_part_source(str(job.get("source_value") or ""))
+    if media_type == "movie" and movie_part is not None:
+        episode_label = f"电影解说·{movie_part_label(movie_part[1])}"
+    elif media_type == "movie":
+        episode_label = "电影解说"
+    else:
+        episode_label = chinese_episode_label(int(item["season"]), int(item["episode"]))
     try:
         poster = ensure_series_poster(
             int(item["tmdb_id"]),

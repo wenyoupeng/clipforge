@@ -25,4 +25,6 @@ def strip_episode_suffix(title: str) -> str:
     value = re.sub(
         r"[\s_-]*第[零一二三四五六七八九十百\d]+季第[零一二三四五六七八九十百\d]+集\s*$", "", value
     )
+    value = re.sub(r"[\s_-]*(上|中|下)\s*$", "", value)
+    value = re.sub(r"[\s_-]*电影解说\s*$", "", value)
     return value.strip() or title.strip()
