@@ -147,20 +147,11 @@ class LLMClient:
                 },
                 ensure_ascii=False,
             )
-        if stage == "discover_score":
-            return json.dumps(
-                {"score": 8, "reason": "mock:功能直观且适合短视频种草"}, ensure_ascii=False
-            )
         if stage == "heal":
             return json.dumps({"tool_calls": []}, ensure_ascii=False)
         if stage == "longform_acceptance":
             return json.dumps(
                 {"green": True, "score": 88, "summary": "mock 剧情连贯", "issues": []},
-                ensure_ascii=False,
-            )
-        if stage == "curiosity_acceptance":
-            return json.dumps(
-                {"green": True, "score": 88, "summary": "mock 原创图解验收通过", "issues": []},
                 ensure_ascii=False,
             )
         return "{}"

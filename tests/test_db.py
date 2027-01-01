@@ -72,8 +72,6 @@ def test_v2_tables_and_publish_record_uniqueness() -> None:
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
     assert {
-        "watch_sources",
-        "candidates",
         "jobs",
         "publish_records",
         "agent_logs",
@@ -106,51 +104,6 @@ def test_v2_tables_and_publish_record_uniqueness() -> None:
     assert douyin["error_message"] is None
 
 
-def test_watch_source_and_candidate_crud() -> None:
-    from clipforge.db import (
-        create_watch_source,
-        list_candidates,
-        list_watch_sources,
-        set_watch_source_enabled,
-        update_candidate,
-        upsert_candidate,
-    )
-
-    source_id = create_watch_source("频道", "youtube_rss", "https://example.com/feed", "收纳")
-    sources = list_watch_sources()
-    assert len(sources) == 1
-    assert sources[0]["enabled"] == 1
-    set_watch_source_enabled(source_id, False)
-    assert list_watch_sources()[0]["enabled"] == 0
-
-    candidate_id = upsert_candidate(
-        source_id=source_id,
-        source_url="https://example.com/a",
-        title="候选",
-        description="desc",
-        thumbnail_url="",
-        duration_sec=60,
-        published_at=None,
-    )
-    assert candidate_id is not None
-    assert (
-        upsert_candidate(
-            source_id=source_id,
-            source_url="https://example.com/a",
-            title="重复",
-            description="desc",
-            thumbnail_url="",
-            duration_sec=60,
-            published_at=None,
-        )
-        is None
-    )
-    update_candidate(candidate_id, ai_score=8, ai_reason="适合种草", status="NEW")
-    candidates = list_candidates(status="NEW")
-    assert len(candidates) == 1
-    assert candidates[0]["ai_score"] == 8
-
-
 def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None:
     from datetime import datetime, timedelta
 
@@ -165,8 +118,6 @@ def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None
     job_dir = get_settings().jobs_dir / job_id
     (job_dir / "previews").mkdir(parents=True)
     (job_dir / "audio").mkdir()
-    (job_dir / "curiosity_scenes").mkdir()
-    (job_dir / "curiosity_segments").mkdir()
     (job_dir / "output").mkdir()
     (job_dir / "raw.mp4").write_bytes(b"raw")
     (job_dir / "previews" / "S01.mp4").write_bytes(b"preview")
@@ -178,8 +129,6 @@ def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None
     assert not (job_dir / "raw.mp4").exists()
     assert not (job_dir / "previews").exists()
     assert not (job_dir / "audio").exists()
-    assert not (job_dir / "curiosity_scenes").exists()
-    assert not (job_dir / "curiosity_segments").exists()
     assert (job_dir / "output" / "video_9x16.mp4").exists()
     assert (job_dir / "storyboard.json").exists()
 
@@ -382,48 +331,6 @@ def test_series_download_second_duplicate_slug_uses_tmdb_suffix() -> None:
     slugs = [row["series_slug"] for row in rows]
     assert len(slugs) == len(set(slugs))
     assert "same-name-tmdb333333" in slugs
-
-
-def test_init_db_upgrades_legacy_watch_sources_after_queue_backfill() -> None:
-    from clipforge.db import connect, init_db
-
-    with connect() as conn:
-        conn.execute("PRAGMA foreign_keys=OFF")
-        conn.execute("DROP TABLE watch_sources")
-        conn.execute(
-            """
-            CREATE TABLE watch_sources (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss')),
-                url TEXT NOT NULL,
-                category_tag TEXT NOT NULL DEFAULT '',
-                enabled INTEGER NOT NULL DEFAULT 1,
-                last_fetched_at TEXT,
-                last_error TEXT,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO watch_sources (name, source_type, url, created_at)
-            VALUES ('旧源', 'rss', 'https://example.com/feed', 'now')
-            """
-        )
-        conn.execute("PRAGMA foreign_keys=ON")
-
-    init_db()
-
-    with connect() as conn:
-        conn.execute(
-            """
-            INSERT INTO watch_sources (name, source_type, url, created_at)
-            VALUES ('新源', 'dailymotion_api', 'https://api.dailymotion.com/videos', 'now')
-            """
-        )
-        names = [row["name"] for row in conn.execute("SELECT name FROM watch_sources ORDER BY id")]
-    assert names == ["旧源", "新源"]
 
 
 def test_worker_requeues_unfinished_jobs_beyond_newest_100() -> None:

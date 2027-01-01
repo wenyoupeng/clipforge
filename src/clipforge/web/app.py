@@ -20,42 +20,32 @@ from fastapi.templating import Jinja2Templates
 from clipforge.config import get_settings
 from clipforge.content_directions import CONTENT_DIRECTIONS, content_direction_label
 from clipforge.db import (
-    count_auto_enqueued_today,
     count_publish_today,
     create_content_test,
     create_job,
-    create_watch_source,
-    delete_watch_source,
     enqueue_series_download,
     ensure_publish_records,
     get_job,
     get_publish_record_for_platform,
-    get_watch_source,
     init_db,
     is_content_test_job,
     list_agent_logs,
-    list_candidates,
     list_content_tests,
     list_jobs,
     list_jobs_by_status,
     list_publish_records,
     list_series_download_batch,
     list_series_downloads,
-    list_watch_sources,
     mark_publish_record_manual,
     parse_iso_datetime,
     prepare_retry,
     prioritize_series_download_batch,
     requeue_series_download,
-    require_candidate,
     require_job,
     require_series_download,
     reset_publish_record,
     set_content_test_winner,
-    set_watch_source_enabled,
-    update_candidate,
     update_job_status,
-    update_watch_source,
 )
 from clipforge.episodes import chinese_episode_label
 from clipforge.integrations import (
@@ -73,15 +63,6 @@ from clipforge.model_config import (
     validate_model_name,
 )
 from clipforge.notify import notify_feishu_test
-from clipforge.pipeline.curiosity import CURIOSITY_TOPICS, load_curiosity_script
-from clipforge.pipeline.discover import (
-    RECOMMENDED_SOURCES,
-    enqueue_candidate,
-    import_recommended_sources,
-    process_source,
-    run_discovery_once,
-    test_source_connectivity,
-)
 from clipforge.pipeline.longform import ensure_longform_translations, load_longform_plan
 from clipforge.pipeline.longform_acceptance import (
     LongformAcceptance,
@@ -116,12 +97,6 @@ JOB_STATUS_LABELS = {
     "PARTIAL_PUBLISHED": "部分平台完成",
     "FAILED": "失败",
 }
-CANDIDATE_STATUS_LABELS = {
-    "NEW": "新候选",
-    "QUEUED": "已入队",
-    "IGNORED": "已忽略",
-    "FILTERED": "已过滤",
-}
 SERIES_STATUS_LABELS = {
     "QUEUED": "排队中",
     "RUNNING": "下载中",
@@ -146,11 +121,6 @@ def is_horizontal_job(job: dict[str, Any]) -> bool:
 def status_label(value: object) -> str:
     text = str(value or "")
     return JOB_STATUS_LABELS.get(text, text or "未知")
-
-
-def candidate_status_label(value: object) -> str:
-    text = str(value or "")
-    return CANDIDATE_STATUS_LABELS.get(text, text or "未知")
 
 
 def series_status_label(value: object) -> str:
@@ -244,8 +214,6 @@ def system_health() -> dict[str, Any]:
         },
         "adb": adb,
         "quota": {
-            "auto_jobs": count_auto_enqueued_today(),
-            "auto_job_limit": settings.daily_auto_job_limit,
             "published": count_publish_today(),
             "publish_by_platform": {
                 platform: count_publish_today(platform)
@@ -255,7 +223,6 @@ def system_health() -> dict[str, Any]:
         },
         "policy": {
             "automation_paused": settings.automation_paused,
-            "discover_auto_enqueue": settings.discover_auto_enqueue,
             "auto_approve_green": settings.auto_approve_green,
             "publish_mode": settings.publish_mode,
             "publisher_type": settings.publisher_type,
@@ -354,11 +321,9 @@ def index_page(request: Request) -> HTMLResponse:
             action = "看失败原因"
         elif status == "WAIT_REVIEW":
             action = "去审片"
-            if str(job.get("pipeline_type") or "short") in {"longform", "curiosity"}:
+            if str(job.get("pipeline_type") or "short") == "longform":
                 job_dir = settings.jobs_dir / str(job["id"])
-                report = optional_longform_acceptance(job_dir) or optional_curiosity_acceptance(
-                    job_dir
-                )
+                report = optional_longform_acceptance(job_dir)
                 if report is not None and not report.green:
                     action = "处理验收红灯"
         elif status in {"RENDERED", "PARTIAL_PUBLISHED"}:
@@ -440,132 +405,8 @@ def api_jobs() -> list[dict[str, Any]]:
     return list_jobs()
 
 
-def discover_page(request: Request) -> HTMLResponse:
-    return _templates(request).TemplateResponse(
-        request,
-        "discover.html",
-        {
-            "sources": list_watch_sources(),
-            "candidates": list_candidates(),
-            "health": system_health(),
-            "discovery_status": _worker(request).discovery_status(),
-            "recommended_sources": RECOMMENDED_SOURCES,
-            "publish_mode": get_settings().publish_mode,
-            "nav_active": "discover",
-        },
-    )
-
-
-def add_watch_source(
-    name: Annotated[str, Form(...)],
-    source_type: Annotated[str, Form(...)],
-    url: Annotated[str, Form(...)],
-    category_tag: Annotated[str, Form()] = "",
-) -> RedirectResponse:
-    try:
-        create_watch_source(name.strip(), source_type, url.strip(), category_tag.strip())
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _redirect("/discover")
-
-
-def toggle_watch_source(source_id: int) -> RedirectResponse:
-    source = get_watch_source(source_id)
-    if source is None:
-        raise HTTPException(status_code=404, detail="监控源不存在")
-    set_watch_source_enabled(source_id, not bool(source["enabled"]))
-    return _redirect("/discover")
-
-
-def edit_watch_source(
-    source_id: int,
-    name: Annotated[str, Form(...)],
-    source_type: Annotated[str, Form(...)],
-    url: Annotated[str, Form(...)],
-    category_tag: Annotated[str, Form()] = "",
-) -> RedirectResponse:
-    try:
-        update_watch_source(
-            source_id,
-            name=name.strip(),
-            source_type=source_type,
-            url=url.strip(),
-            category_tag=category_tag.strip(),
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="监控源不存在") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _redirect("/discover")
-
-
-def remove_watch_source(source_id: int) -> RedirectResponse:
-    try:
-        delete_watch_source(source_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="监控源不存在") from exc
-    return _redirect("/discover")
-
-
-def import_recommended_sources_endpoint() -> RedirectResponse:
-    import_recommended_sources()
-    return _redirect("/discover")
-
-
-def test_watch_source_endpoint(source_id: int) -> RedirectResponse:
-    source = get_watch_source(source_id)
-    if source is None:
-        raise HTTPException(status_code=404, detail="监控源不存在")
-    test_source_connectivity(source)
-    return _redirect("/discover")
-
-
-def run_watch_source_endpoint(request: Request, source_id: int) -> RedirectResponse:
-    source = get_watch_source(source_id)
-    if source is None:
-        raise HTTPException(status_code=404, detail="监控源不存在")
-    try:
-        process_source(source)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"抓取失败: {exc}") from exc
-    _worker(request).requeue_unfinished_jobs()
-    return _redirect("/discover")
-
-
-def run_discovery_endpoint(request: Request) -> RedirectResponse:
-    run_discovery_once()
-    _worker(request).requeue_unfinished_jobs()
-    return _redirect("/discover")
-
-
-def make_candidate(request: Request, candidate_id: int) -> RedirectResponse:
-    require_candidate(candidate_id)
-    try:
-        job_id = enqueue_candidate(candidate_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    _worker(request).submit(job_id)
-    return _redirect("/discover")
-
-
-def ignore_candidate(candidate_id: int) -> RedirectResponse:
-    require_candidate(candidate_id)
-    update_candidate(candidate_id, status="IGNORED")
-    return _redirect("/discover")
-
-
 def optional_longform_acceptance(job_dir: Path) -> LongformAcceptance | None:
     path = job_dir / "longform_acceptance.json"
-    if not path.exists():
-        return None
-    try:
-        return load_longform_acceptance(path)
-    except ValueError:
-        return None
-
-
-def optional_curiosity_acceptance(job_dir: Path) -> LongformAcceptance | None:
-    path = job_dir / "curiosity_acceptance.json"
     if not path.exists():
         return None
     try:
@@ -613,17 +454,7 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
         if (job_dir / "longform_plan.json").exists()
         else None
     )
-    curiosity_script = (
-        load_curiosity_script(job_dir / "curiosity_script.json")
-        if (job_dir / "curiosity_script.json").exists()
-        else None
-    )
     longform_acceptance = optional_longform_acceptance(job_dir)
-    if longform_acceptance is None and (job_dir / "curiosity_acceptance.json").exists():
-        try:
-            longform_acceptance = load_longform_acceptance(job_dir / "curiosity_acceptance.json")
-        except ValueError:
-            longform_acceptance = None
     return _templates(request).TemplateResponse(
         request,
         "review.html",
@@ -633,7 +464,6 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
             "shots": shots,
             "storyboard": storyboard,
             "longform_plan": longform_plan,
-            "curiosity_script": curiosity_script,
             "longform_acceptance": longform_acceptance,
             "validation": validation,
             "agent_logs": list_agent_logs(job_id),
@@ -847,28 +677,17 @@ def acceptance_page(request: Request) -> HTMLResponse:
     rows: list[dict[str, Any]] = []
     for job in list_jobs():
         pipeline_type = str(job.get("pipeline_type") or "short")
-        if pipeline_type not in {"longform", "curiosity"}:
+        if pipeline_type != "longform":
             continue
         job_dir = settings.jobs_dir / str(job["id"])
-        report = (
-            optional_curiosity_acceptance(job_dir)
-            if pipeline_type == "curiosity"
-            else optional_longform_acceptance(job_dir)
-        )
+        report = optional_longform_acceptance(job_dir)
         rows.append(
             {
                 "job": job,
                 "report": report,
-                "type_label": "原创怪事图解" if pipeline_type == "curiosity" else "影视长解说",
-                "can_reaccept": pipeline_type == "longform",
-                "has_plan": (
-                    job_dir
-                    / (
-                        "curiosity_script.json"
-                        if pipeline_type == "curiosity"
-                        else "longform_plan.json"
-                    )
-                ).exists(),
+                "type_label": "影视长解说",
+                "can_reaccept": True,
+                "has_plan": (job_dir / "longform_plan.json").exists(),
                 "has_video": (job_dir / "output" / "video_16x9.mp4").exists(),
             }
         )
@@ -1087,40 +906,6 @@ def _series_batch_views(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         batches,
         key=lambda item: (-int(item["priority"]), int(item["queue_order"])),
     )
-
-
-def curiosity_page(request: Request) -> HTMLResponse:
-    jobs = [job for job in list_jobs() if str(job.get("pipeline_type") or "short") == "curiosity"]
-    topics = [{"slug": slug, **topic} for slug, topic in CURIOSITY_TOPICS.items()]
-    return _templates(request).TemplateResponse(
-        request,
-        "curiosity.html",
-        {
-            "jobs": jobs,
-            "topics": topics,
-            "notice": request.query_params.get("notice", ""),
-            "error": request.query_params.get("error", ""),
-            "nav_active": "curiosity",
-        },
-    )
-
-
-def create_curiosity_job_endpoint(
-    request: Request, topic_slug: Annotated[str, Form(...)]
-) -> RedirectResponse:
-    topic = CURIOSITY_TOPICS.get(topic_slug)
-    if topic is None:
-        raise HTTPException(status_code=404, detail="未知怪事选题")
-    title = str(topic["title"])
-    job_id = create_job(
-        source_type="topic",
-        source_value=f"curiosity://{topic_slug}",
-        title=title,
-        pipeline_type="curiosity",
-        content_direction="curiosity",
-    )
-    _worker(request).submit(job_id)
-    return _redirect(f"/jobs/{job_id}")
 
 
 def series_page(request: Request) -> HTMLResponse:
@@ -1363,9 +1148,7 @@ def ab_page(request: Request) -> HTMLResponse:
         "ab.html",
         {
             "tests": _content_test_views(),
-            "directions": {
-                key: value for key, value in CONTENT_DIRECTIONS.items() if key != "curiosity"
-            },
+            "directions": CONTENT_DIRECTIONS,
             "nav_active": "ab",
         },
     )
@@ -1462,10 +1245,8 @@ def require_editable_job(job_id: str) -> None:
 def require_short_editable_job(job_id: str) -> None:
     require_editable_job(job_id)
     job = require_job(job_id)
-    if str(job.get("pipeline_type") or "short") in {"longform", "curiosity"}:
-        raise HTTPException(
-            status_code=409, detail="长视频任务请在编辑计划中调整,不支持短视频单句重配"
-        )
+    if str(job.get("pipeline_type") or "short") != "short":
+        raise HTTPException(status_code=409, detail="只有短视频任务支持单句重配/换镜编辑")
 
 
 def require_available_ab_source(job_id: str) -> None:
@@ -1560,7 +1341,6 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
     templates.env.filters["short_datetime"] = short_datetime
     templates.env.filters["status_label"] = status_label
-    templates.env.filters["candidate_status_label"] = candidate_status_label
     templates.env.filters["publish_status_label"] = publish_status_label
     templates.env.filters["series_status_label"] = series_status_label
     templates.env.filters["direction_label"] = direction_label
@@ -1600,23 +1380,6 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/jobs/url", submit_url, methods=["POST"])
     app.add_api_route("/jobs/upload", submit_upload, methods=["POST"])
     app.add_api_route("/api/jobs", api_jobs, methods=["GET"])
-    app.add_api_route("/discover", discover_page, methods=["GET"], response_class=HTMLResponse)
-    app.add_api_route("/discover/sources", add_watch_source, methods=["POST"])
-    app.add_api_route("/discover/sources/{source_id}/toggle", toggle_watch_source, methods=["POST"])
-    app.add_api_route("/discover/sources/{source_id}/edit", edit_watch_source, methods=["POST"])
-    app.add_api_route("/discover/sources/{source_id}/delete", remove_watch_source, methods=["POST"])
-    app.add_api_route("/discover/run", run_discovery_endpoint, methods=["POST"])
-    app.add_api_route(
-        "/discover/presets/import", import_recommended_sources_endpoint, methods=["POST"]
-    )
-    app.add_api_route(
-        "/discover/sources/{source_id}/test", test_watch_source_endpoint, methods=["POST"]
-    )
-    app.add_api_route(
-        "/discover/sources/{source_id}/run", run_watch_source_endpoint, methods=["POST"]
-    )
-    app.add_api_route("/candidates/{candidate_id}/enqueue", make_candidate, methods=["POST"])
-    app.add_api_route("/candidates/{candidate_id}/ignore", ignore_candidate, methods=["POST"])
     app.add_api_route("/jobs/{job_id}", review_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/jobs/{job_id}/retry", retry_job_endpoint, methods=["POST"])
     app.add_api_route("/jobs/{job_id}/render", request_render_endpoint, methods=["POST"])
@@ -1640,8 +1403,6 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/integrations/feishu", save_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/clear", clear_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/test", test_feishu_webhook, methods=["POST"])
-    app.add_api_route("/curiosity", curiosity_page, methods=["GET"], response_class=HTMLResponse)
-    app.add_api_route("/curiosity/jobs", create_curiosity_job_endpoint, methods=["POST"])
     app.add_api_route("/series", series_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/series/downloads", enqueue_series_downloads_endpoint, methods=["POST"])
     app.add_api_route("/series/search", search_series_endpoint, methods=["POST"])

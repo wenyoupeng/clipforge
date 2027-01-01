@@ -482,6 +482,34 @@ def test_longform_rejects_short_voiceover_edit_and_hides_editor() -> None:
     assert (output_dir / "video_16x9.mp4").read_bytes() == b"finished"
 
 
+def test_legacy_horizontal_job_rejects_short_edit_and_preserves_output() -> None:
+    from clipforge.config import get_settings
+    from clipforge.db import connect
+
+    job_id = create_job("upload", "episode.mp4", "历史横屏任务", pipeline_type="longform")
+    with connect() as conn:
+        conn.execute("UPDATE jobs SET pipeline_type = 'curiosity' WHERE id = ?", (job_id,))
+    update_job_status(job_id, "RENDERED")
+    job_dir = get_settings().jobs_dir / job_id
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True)
+    (output_dir / "video_16x9.mp4").write_bytes(b"finished")
+
+    app = create_app(autostart_worker=False)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/jobs/{job_id}/lines/L01/tts",
+            data={"text": "新的口播"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 409
+        page = client.get(f"/jobs/{job_id}")
+        assert page.status_code == 200
+        assert "video_16x9.mp4" in page.text
+
+    assert (output_dir / "video_16x9.mp4").read_bytes() == b"finished"
+
+
 def test_overlapping_narration_edits_are_serialized(monkeypatch) -> None:
     job_id = create_job("upload", "dummy.mp4", "并发重配")
     update_job_status(job_id, "RENDERED")
@@ -570,80 +598,6 @@ def test_basic_auth_when_configured(monkeypatch, tmp_path) -> None:
         assert client.get("/").status_code == 401
         assert client.get("/", auth=("u", "p")).status_code == 200
     reset_settings_cache()
-
-
-def test_discover_page_crud_and_manual_candidate_actions(monkeypatch) -> None:
-    from clipforge.schemas import DiscoveredItem
-
-    monkeypatch.setattr(
-        "clipforge.pipeline.discover.fetch_source_items",
-        lambda _source: [
-            DiscoveredItem(
-                source_url="https://example.com/found",
-                title="候选商品视频",
-                duration_sec=90,
-            )
-        ],
-    )
-    monkeypatch.setattr(
-        "clipforge.pipeline.discover.score_candidates",
-        lambda items: [(8, "功能直观") for _item in items],
-    )
-    app = create_app(autostart_worker=False)
-    with TestClient(app) as client:
-        created = client.post(
-            "/discover/sources",
-            data={
-                "name": "海外频道",
-                "source_type": "youtube_rss",
-                "url": "https://example.com/feed",
-                "category_tag": "家居",
-            },
-            follow_redirects=False,
-        )
-        assert created.status_code == 303
-        page = client.get("/discover")
-        assert page.status_code == 200
-        assert "海外频道" in page.text
-
-        assert client.post("/discover/run", follow_redirects=False).status_code == 303
-        page = client.get("/discover")
-        assert "候选商品视频" in page.text
-        assert "功能直观" in page.text
-
-        from clipforge.db import list_candidates, list_watch_sources
-
-        source_id = int(list_watch_sources()[0]["id"])
-        candidate_id = int(list_candidates()[0]["id"])
-        toggled = client.post(f"/discover/sources/{source_id}/toggle", follow_redirects=False)
-        assert toggled.status_code == 303
-        assert list_watch_sources()[0]["enabled"] == 0
-        enqueued = client.post(f"/candidates/{candidate_id}/enqueue", follow_redirects=False)
-        assert enqueued.status_code == 303
-        assert list_candidates()[0]["status"] == "QUEUED"
-
-        edited = client.post(
-            f"/discover/sources/{source_id}/edit",
-            data={
-                "name": "海外频道改",
-                "source_type": "rss",
-                "url": "https://example.com/rss.xml",
-                "category_tag": "数码",
-            },
-            follow_redirects=False,
-        )
-        assert edited.status_code == 303
-        source = list_watch_sources()[0]
-        assert source["name"] == "海外频道改"
-        assert source["source_type"] == "rss"
-        assert source["url"] == "https://example.com/rss.xml"
-
-        from clipforge.db import create_watch_source
-
-        removable_id = create_watch_source("待删除", "rss", "https://example.com/delete", "")
-        deleted = client.post(f"/discover/sources/{removable_id}/delete", follow_redirects=False)
-        assert deleted.status_code == 303
-        assert all(int(item["id"]) != removable_id for item in list_watch_sources())
 
 
 def test_index_health_strip_and_review_publish_trigger() -> None:
@@ -819,44 +773,6 @@ def test_risk_notification_prefers_phone_screen_url(monkeypatch, isolated_settin
     card_text = str(payloads[0]["json"])
     assert "https://phone.example.com" in card_text
     assert "https://legacy-phone.example.com" not in card_text
-
-
-def test_discover_presets_test_single_source_and_dashboard_status(monkeypatch) -> None:
-    from clipforge.schemas import DiscoveredItem
-
-    monkeypatch.setattr(
-        "clipforge.pipeline.discover.fetch_source_items",
-        lambda _source: [
-            DiscoveredItem(
-                source_url="https://example.com/preset-item",
-                title="预设候选",
-                duration_sec=90,
-            )
-        ],
-    )
-    monkeypatch.setattr(
-        "clipforge.pipeline.discover.score_candidates",
-        lambda items: [(8, "适合演示") for _item in items],
-    )
-    app = create_app(autostart_worker=False)
-    with TestClient(app) as client:
-        imported = client.post("/discover/presets/import", follow_redirects=False)
-        assert imported.status_code == 303
-        page = client.get("/discover")
-        assert "推荐源一键导入" in page.text
-        assert "自动抓源运行状态" in page.text
-        assert "今日自动入队" in page.text
-
-        from clipforge.db import list_candidates, list_watch_sources
-
-        source_id = int(list_watch_sources()[0]["id"])
-        tested = client.post(f"/discover/sources/{source_id}/test", follow_redirects=False)
-        assert tested.status_code == 303
-        ran = client.post(f"/discover/sources/{source_id}/run", follow_redirects=False)
-        assert ran.status_code == 303
-        assert list_candidates()
-        page = client.get("/discover")
-        assert "预设候选" in page.text
 
 
 def test_rendered_publish_copy_all_platforms_status_and_screen_takeover(

@@ -21,7 +21,6 @@ from clipforge.db import (
     update_publish_record,
 )
 from clipforge.notify import notify_failure, notify_publish_completed, notify_risk
-from clipforge.pipeline.curiosity import build_curiosity_storyboard
 from clipforge.publish.base import BasePublisher, PublishPayload, UiDevice
 from clipforge.publish.device import ADBDevice
 from clipforge.publish.longform import build_longform_storyboard
@@ -221,9 +220,9 @@ class PublishCoordinator:
             if not cover_path.exists():
                 cover_path = job_dir / "output" / "cover_16x9.jpg"
             storyboard = (
-                build_curiosity_storyboard(job_dir)
-                if pipeline_type == "curiosity"
-                else build_longform_storyboard(job_dir)
+                build_longform_storyboard(job_dir)
+                if pipeline_type == "longform"
+                else load_storyboard(job_dir / "storyboard.json")
             )
             return PublishPayload(
                 job_id=job_id,

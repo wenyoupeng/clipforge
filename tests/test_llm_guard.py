@@ -9,7 +9,7 @@ def test_llm_calls_are_recorded_and_hard_capped(isolated_settings) -> None:
     job_id = create_job("upload", "dummy.mp4", "熔断测试")
     client = LLMClient(job_id)
 
-    first = client.chat_text([{"role": "user", "content": "评分"}], stage="discover_score")
+    first = client.chat_text([{"role": "user", "content": "规划"}], stage="longform_plan")
     second = client.chat_text(
         [{"role": "user", "content": "看图"}], stage="heal", json_response=True
     )
@@ -23,7 +23,7 @@ def test_llm_calls_are_recorded_and_hard_capped(isolated_settings) -> None:
 
     usage = list_llm_usage(job_id)
     assert len(usage) == 2
-    assert {row["stage"] for row in usage} == {"discover_score", "heal"}
+    assert {row["stage"] for row in usage} == {"longform_plan", "heal"}
     assert all(row["success"] == 1 for row in usage)
 
 
