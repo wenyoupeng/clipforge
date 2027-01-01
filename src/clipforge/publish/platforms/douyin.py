@@ -66,7 +66,7 @@ def ensure_douyin_logged_in(device: UiDevice) -> None:
             try:
                 device.click({"text": "存草稿"}, timeout=1.5)
             except ElementNotFoundError:
-                device.tap_normalized(0.32, 0.463)
+                device.tap_normalized(0.32, 0.71)
             time.sleep(1.0)
             continue
         if device.element_exists({"description": "拍摄\uff0c按钮"}, timeout=0.2):

@@ -670,7 +670,7 @@ def test_douyin_stale_recovery_prompt_falls_back_to_save_draft_button() -> None:
     with pytest.raises(RuntimeError, match="继续编辑提示未关闭"):
         publish_douyin(payload_for(job_id), device)
 
-    assert device.taps[0] == (0.32, 0.463)
+    assert device.taps[0] == (0.32, 0.71)
 
 
 def test_douyin_delayed_recovery_prompt_is_dismissed_before_plus_tab() -> None:
