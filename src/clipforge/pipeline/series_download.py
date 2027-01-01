@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import httpx
 from curl_cffi import requests as curl_requests
 
+from clipforge.config import get_settings
 from clipforge.pipeline.common import (
     CommandTimeoutError,
     _run_coro_in_thread,
@@ -361,6 +362,7 @@ def _download_video(
     origin = "/".join(streams.embed_url.split("/", 3)[:3]) + "/"
     video_template = str(out_dir / f"{base}.video.%(ext)s")
     audio_template = str(out_dir / f"{base}.audio.%(ext)s")
+    concurrent_fragments = max(1, get_settings().series_download_concurrent_fragments)
     common_args = [
         sys.executable,
         "-m",
@@ -368,6 +370,8 @@ def _download_video(
         "--no-playlist",
         "--force-ipv4",
         "--newline",
+        "--concurrent-fragments",
+        str(concurrent_fragments),
         "--referer",
         origin,
     ]

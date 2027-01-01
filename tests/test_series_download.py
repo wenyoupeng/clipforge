@@ -76,6 +76,9 @@ def test_download_video_muxes_separate_audio(
     yt_commands = [command for command in commands if "-m" in command]
     assert any("bv*/bestvideo" in command for command in yt_commands)
     assert any("ba[language=en]/bestaudio/ba" in command for command in yt_commands)
+    for command in yt_commands:
+        concurrent_index = command.index("--concurrent-fragments")
+        assert command[concurrent_index + 1] == "8"
 
 
 def test_parse_embed_meta_and_direct_stream_selection() -> None:
