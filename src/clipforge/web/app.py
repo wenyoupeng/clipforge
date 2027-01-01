@@ -1246,10 +1246,8 @@ def require_editable_job(job_id: str) -> None:
 def require_short_editable_job(job_id: str) -> None:
     require_editable_job(job_id)
     job = require_job(job_id)
-    if str(job.get("pipeline_type") or "short") == "longform":
-        raise HTTPException(
-            status_code=409, detail="长视频任务请在编辑计划中调整,不支持短视频单句重配"
-        )
+    if str(job.get("pipeline_type") or "short") != "short":
+        raise HTTPException(status_code=409, detail="只有短视频任务支持单句重配/换镜编辑")
 
 
 def require_available_ab_source(job_id: str) -> None:
