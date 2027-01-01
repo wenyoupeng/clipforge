@@ -132,8 +132,8 @@ def _cut_movie_part(source_path: Path, target: Path, part_index: int) -> tuple[f
     keyframes = _video_keyframe_times(source_path)
     start = 0.0 if part_index == 1 else _keyframe_at_or_before(keyframes, ideal_start)
     end = duration if part_index == 3 else _keyframe_at_or_before(keyframes, ideal_end)
-    if end - start < duration / 6:
-        start, end = ideal_start, ideal_end
+    if end <= start:
+        raise ValueError("电影关键帧过少,无法在不重叠的情况下切分上中下")
     temp_target = target.with_name("raw.cutting.mp4")
     temp_target.unlink(missing_ok=True)
     run_command(
