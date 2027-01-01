@@ -73,6 +73,7 @@ from clipforge.model_config import (
     validate_model_name,
 )
 from clipforge.notify import notify_feishu_test
+from clipforge.pipeline.curiosity import CURIOSITY_TOPICS, load_curiosity_script
 from clipforge.pipeline.discover import (
     RECOMMENDED_SOURCES,
     enqueue_candidate,
@@ -136,6 +137,10 @@ PUBLISH_STATUS_LABELS = {
     "ABORTED_RISK": "风控中止",
 }
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def is_horizontal_job(job: dict[str, Any]) -> bool:
+    return str(job.get("pipeline_type") or "short") in {"longform", "curiosity"}
 
 
 def status_label(value: object) -> str:
@@ -322,11 +327,11 @@ def index_page(request: Request) -> HTMLResponse:
     media_by_job = {}
     for job in jobs:
         job_dir = settings.jobs_dir / str(job["id"])
-        is_longform = str(job.get("pipeline_type") or "short") == "longform"
-        video_name = "video_16x9.mp4" if is_longform else "video_9x16.mp4"
-        cover_name = "cover_16x9.jpg" if is_longform else "cover_3x4.jpg"
+        horizontal = is_horizontal_job(job)
+        video_name = "video_16x9.mp4" if horizontal else "video_9x16.mp4"
+        cover_name = "cover_16x9.jpg" if horizontal else "cover_3x4.jpg"
         media_by_job[str(job["id"])] = {
-            "is_longform": is_longform,
+            "is_longform": horizontal,
             "video_name": video_name,
             "cover_name": cover_name,
             "has_video": (job_dir / "output" / video_name).exists(),
@@ -349,8 +354,11 @@ def index_page(request: Request) -> HTMLResponse:
             action = "看失败原因"
         elif status == "WAIT_REVIEW":
             action = "去审片"
-            if str(job.get("pipeline_type") or "short") == "longform":
-                report = optional_longform_acceptance(settings.jobs_dir / str(job["id"]))
+            if str(job.get("pipeline_type") or "short") in {"longform", "curiosity"}:
+                job_dir = settings.jobs_dir / str(job["id"])
+                report = optional_longform_acceptance(job_dir) or optional_curiosity_acceptance(
+                    job_dir
+                )
                 if report is not None and not report.green:
                     action = "处理验收红灯"
         elif status in {"RENDERED", "PARTIAL_PUBLISHED"}:
@@ -556,6 +564,16 @@ def optional_longform_acceptance(job_dir: Path) -> LongformAcceptance | None:
         return None
 
 
+def optional_curiosity_acceptance(job_dir: Path) -> LongformAcceptance | None:
+    path = job_dir / "curiosity_acceptance.json"
+    if not path.exists():
+        return None
+    try:
+        return load_longform_acceptance(path)
+    except ValueError:
+        return None
+
+
 def require_publishable_longform(job_id: str, job: dict[str, Any]) -> None:
     if str(job.get("pipeline_type") or "short") != "longform":
         return
@@ -595,7 +613,17 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
         if (job_dir / "longform_plan.json").exists()
         else None
     )
+    curiosity_script = (
+        load_curiosity_script(job_dir / "curiosity_script.json")
+        if (job_dir / "curiosity_script.json").exists()
+        else None
+    )
     longform_acceptance = optional_longform_acceptance(job_dir)
+    if longform_acceptance is None and (job_dir / "curiosity_acceptance.json").exists():
+        try:
+            longform_acceptance = load_longform_acceptance(job_dir / "curiosity_acceptance.json")
+        except ValueError:
+            longform_acceptance = None
     return _templates(request).TemplateResponse(
         request,
         "review.html",
@@ -605,12 +633,13 @@ def review_page(request: Request, job_id: str) -> HTMLResponse:
             "shots": shots,
             "storyboard": storyboard,
             "longform_plan": longform_plan,
+            "curiosity_script": curiosity_script,
             "longform_acceptance": longform_acceptance,
             "validation": validation,
             "agent_logs": list_agent_logs(job_id),
             "publish_records": list_publish_records(job_id),
             "platform_names": PLATFORM_NAMES,
-            "is_longform": str(job.get("pipeline_type") or "short") == "longform",
+            "is_longform": is_horizontal_job(job),
             "video_filename": video_filename,
             "cover_filename": cover_filename,
             "platform_covers": platform_covers,
@@ -655,11 +684,7 @@ def request_publish_endpoint(request: Request, job_id: str, platform: str) -> Re
     if str(job["status"]) not in allowed:
         raise HTTPException(status_code=409, detail="任务尚未渲染完成")
     job_dir = settings.jobs_dir / job_id
-    video_name = (
-        "video_16x9.mp4"
-        if str(job.get("pipeline_type") or "short") == "longform"
-        else "video_9x16.mp4"
-    )
+    video_name = "video_16x9.mp4" if is_horizontal_job(job) else "video_9x16.mp4"
     if not (job_dir / "output" / video_name).exists():
         raise HTTPException(status_code=409, detail="成片不存在")
     require_publishable_longform(job_id, job)
@@ -700,11 +725,7 @@ def publish_all_endpoint(request: Request, job_id: str) -> RedirectResponse:
     allowed = {"RENDERED", "PUBLISHING", "COMPLETED", "PARTIAL_PUBLISHED", "FAILED"}
     if str(job["status"]) not in allowed:
         raise HTTPException(status_code=409, detail="任务尚未渲染完成")
-    video_name = (
-        "video_16x9.mp4"
-        if str(job.get("pipeline_type") or "short") == "longform"
-        else "video_9x16.mp4"
-    )
+    video_name = "video_16x9.mp4" if is_horizontal_job(job) else "video_9x16.mp4"
     if not (settings.jobs_dir / job_id / "output" / video_name).exists():
         raise HTTPException(status_code=409, detail="成片不存在")
     require_publishable_longform(job_id, job)
@@ -825,15 +846,29 @@ def acceptance_page(request: Request) -> HTMLResponse:
     settings = get_settings()
     rows: list[dict[str, Any]] = []
     for job in list_jobs():
-        if str(job.get("pipeline_type") or "short") != "longform":
+        pipeline_type = str(job.get("pipeline_type") or "short")
+        if pipeline_type not in {"longform", "curiosity"}:
             continue
         job_dir = settings.jobs_dir / str(job["id"])
-        report = optional_longform_acceptance(job_dir)
+        report = (
+            optional_curiosity_acceptance(job_dir)
+            if pipeline_type == "curiosity"
+            else optional_longform_acceptance(job_dir)
+        )
         rows.append(
             {
                 "job": job,
                 "report": report,
-                "has_plan": (job_dir / "longform_plan.json").exists(),
+                "type_label": "原创怪事图解" if pipeline_type == "curiosity" else "影视长解说",
+                "can_reaccept": pipeline_type == "longform",
+                "has_plan": (
+                    job_dir
+                    / (
+                        "curiosity_script.json"
+                        if pipeline_type == "curiosity"
+                        else "longform_plan.json"
+                    )
+                ).exists(),
                 "has_video": (job_dir / "output" / "video_16x9.mp4").exists(),
             }
         )
@@ -1052,6 +1087,40 @@ def _series_batch_views(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         batches,
         key=lambda item: (-int(item["priority"]), int(item["queue_order"])),
     )
+
+
+def curiosity_page(request: Request) -> HTMLResponse:
+    jobs = [job for job in list_jobs() if str(job.get("pipeline_type") or "short") == "curiosity"]
+    topics = [{"slug": slug, **topic} for slug, topic in CURIOSITY_TOPICS.items()]
+    return _templates(request).TemplateResponse(
+        request,
+        "curiosity.html",
+        {
+            "jobs": jobs,
+            "topics": topics,
+            "notice": request.query_params.get("notice", ""),
+            "error": request.query_params.get("error", ""),
+            "nav_active": "curiosity",
+        },
+    )
+
+
+def create_curiosity_job_endpoint(
+    request: Request, topic_slug: Annotated[str, Form(...)]
+) -> RedirectResponse:
+    topic = CURIOSITY_TOPICS.get(topic_slug)
+    if topic is None:
+        raise HTTPException(status_code=404, detail="未知怪事选题")
+    title = str(topic["title"])
+    job_id = create_job(
+        source_type="topic",
+        source_value=f"curiosity://{topic_slug}",
+        title=title,
+        pipeline_type="curiosity",
+        content_direction="curiosity",
+    )
+    _worker(request).submit(job_id)
+    return _redirect(f"/jobs/{job_id}")
 
 
 def series_page(request: Request) -> HTMLResponse:
@@ -1295,7 +1364,9 @@ def ab_page(request: Request) -> HTMLResponse:
         "ab.html",
         {
             "tests": _content_test_views(),
-            "directions": CONTENT_DIRECTIONS,
+            "directions": {
+                key: value for key, value in CONTENT_DIRECTIONS.items() if key != "curiosity"
+            },
             "nav_active": "ab",
         },
     )
@@ -1392,9 +1463,9 @@ def require_editable_job(job_id: str) -> None:
 def require_short_editable_job(job_id: str) -> None:
     require_editable_job(job_id)
     job = require_job(job_id)
-    if str(job.get("pipeline_type") or "short") == "longform":
+    if str(job.get("pipeline_type") or "short") in {"longform", "curiosity"}:
         raise HTTPException(
-            status_code=409, detail="长解说任务请在编辑计划中调整,不支持短视频单句重配"
+            status_code=409, detail="长视频任务请在编辑计划中调整,不支持短视频单句重配"
         )
 
 
@@ -1570,6 +1641,8 @@ def create_app(*, autostart_worker: bool = True) -> FastAPI:
     app.add_api_route("/integrations/feishu", save_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/clear", clear_feishu_webhook, methods=["POST"])
     app.add_api_route("/integrations/feishu/test", test_feishu_webhook, methods=["POST"])
+    app.add_api_route("/curiosity", curiosity_page, methods=["GET"], response_class=HTMLResponse)
+    app.add_api_route("/curiosity/jobs", create_curiosity_job_endpoint, methods=["POST"])
     app.add_api_route("/series", series_page, methods=["GET"], response_class=HTMLResponse)
     app.add_api_route("/series/downloads", enqueue_series_downloads_endpoint, methods=["POST"])
     app.add_api_route("/series/search", search_series_endpoint, methods=["POST"])

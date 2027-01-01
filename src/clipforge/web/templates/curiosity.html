@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}世界怪事图解 - ClipForge{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>世界怪事图解</h1>
+    <p>用自制地图、图形和动画讲清一个“看起来不可能但真实存在”的现象；不下载、不引用影视或他人视频素材。</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="/">返回任务台</a>
+    <a class="button quiet" href="/acceptance">验收中心</a>
+  </div>
+</div>
+
+{% if notice %}<section class="panel tabs-note">{{ notice }}</section>{% endif %}
+{% if error %}<section class="panel" style="background:var(--danger-soft)"><span class="bad">{{ error }}</span></section>{% endif %}
+
+<section class="panel" aria-labelledby="topics-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="topics-title">精品选题库</h2>
+      <p>首条样片使用人工核对过的事实和来源；后续可继续扩展地理 bug、荒诞发明和奇怪规则。</p>
+    </div>
+  </div>
+  {% for topic in topics %}
+  <article class="input-panel">
+    <div class="integration-hero">
+      <div>
+        <span class="badge status-info">{{ topic.category }}</span>
+        <h3 style="margin:8px 0 4px">{{ topic.title }}</h3>
+        <p class="help">钩子：{{ topic.hook }}</p>
+        <details class="advanced" style="margin:10px 0 0">
+          <summary>查看事实约束与来源</summary>
+          <ul>
+            {% for fact in topic.key_facts[:5] %}<li>{{ fact }}</li>{% endfor %}
+          </ul>
+          <p class="muted">来源：{% for source in topic.sources %}<a href="{{ source }}" target="_blank" rel="noopener">{{ source }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+        </details>
+      </div>
+      <form method="post" action="/curiosity/jobs">
+        <input type="hidden" name="topic_slug" value="{{ topic.slug }}">
+        <button style="min-width:170px">生成首条样片</button>
+      </form>
+    </div>
+  </article>
+  {% endfor %}
+</section>
+
+<section class="panel" aria-labelledby="pipeline-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="pipeline-title">原创图解流水线</h2>
+      <p>选题事实库 → 模型生成场景脚本 → 独立验收观点/来源/分布 → 逐场景配音 → 自制动态图解 → 三尺寸封面与发布文案。</p>
+    </div>
+  </div>
+  <div class="flow-strip">
+    <div class="flow-card"><span class="flow-index">1</span><strong>事实约束</strong><small>只允许模型使用人工核对过的关键事实，避免冷知识瞎编。</small></div>
+    <div class="flow-card"><span class="flow-index">2</span><strong>观点验收</strong><small>检查可靠来源、独立判断数量和观点分布，红灯直接阻断。</small></div>
+    <div class="flow-card"><span class="flow-index">3</span><strong>原创渲染</strong><small>地图、房屋、时间线和生活场景全部由程序绘制，不使用外部视频。</small></div>
+    <div class="flow-card"><span class="flow-index">4</span><strong>审片发布</strong><small>复用现有横屏成片、竖版封面、真机发布和锁屏链路。</small></div>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="jobs-title">
+  <div class="panel-header">
+    <div>
+      <h2 id="jobs-title">怪事实任务</h2>
+      <p>每次点击都会创建一条独立样片任务；进度、验收和发布仍在任务详情页处理。</p>
+    </div>
+  </div>
+  {% if jobs %}
+  <div class="job-list">
+    {% for job in jobs %}
+    <article class="job-card" style="grid-template-columns:minmax(0,1fr) auto">
+      <div>
+        <h3 class="job-title">{{ job.title }}</h3>
+        <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}</div>
+        <div style="margin-top:8px"><span class="badge {{ job.status }}">{{ job.status|status_label }}</span></div>
+        {% if job.error_message %}<p class="bad">{{ job.failed_step|status_label }}失败：{{ job.error_message }}</p>{% endif %}
+      </div>
+      <div class="actions"><a class="button" href="/jobs/{{ job.id }}">打开任务</a></div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state"><strong>还没有怪事实任务</strong>从上方选题库生成第一条样片。</div>
+  {% endif %}
+</section>
+{% endblock %}

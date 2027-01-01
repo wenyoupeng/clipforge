@@ -165,6 +165,8 @@ def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None
     job_dir = get_settings().jobs_dir / job_id
     (job_dir / "previews").mkdir(parents=True)
     (job_dir / "audio").mkdir()
+    (job_dir / "curiosity_scenes").mkdir()
+    (job_dir / "curiosity_segments").mkdir()
     (job_dir / "output").mkdir()
     (job_dir / "raw.mp4").write_bytes(b"raw")
     (job_dir / "previews" / "S01.mp4").write_bytes(b"preview")
@@ -176,6 +178,8 @@ def test_cleanup_old_job_files_preserves_output_and_storyboard(tmp_path) -> None
     assert not (job_dir / "raw.mp4").exists()
     assert not (job_dir / "previews").exists()
     assert not (job_dir / "audio").exists()
+    assert not (job_dir / "curiosity_scenes").exists()
+    assert not (job_dir / "curiosity_segments").exists()
     assert (job_dir / "output" / "video_9x16.mp4").exists()
     assert (job_dir / "storyboard.json").exists()
 

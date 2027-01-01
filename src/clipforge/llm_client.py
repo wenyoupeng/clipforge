@@ -152,4 +152,9 @@ class LLMClient:
                 {"green": True, "score": 88, "summary": "mock 剧情连贯", "issues": []},
                 ensure_ascii=False,
             )
+        if stage == "curiosity_acceptance":
+            return json.dumps(
+                {"green": True, "score": 88, "summary": "mock 原创图解验收通过", "issues": []},
+                ensure_ascii=False,
+            )
         return "{}"

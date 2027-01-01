@@ -91,7 +91,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
-                source_type TEXT NOT NULL CHECK(source_type IN ('url', 'upload')),
+                source_type TEXT NOT NULL CHECK(source_type IN ('url', 'upload', 'topic')),
                 source_value TEXT NOT NULL,
                 status TEXT NOT NULL,
                 failed_step TEXT,
@@ -250,6 +250,8 @@ def init_db() -> None:
         _ensure_column(conn, "series_downloads", "priority", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "series_downloads", "queue_order", "INTEGER NOT NULL DEFAULT 0")
         conn.execute("UPDATE series_downloads SET queue_order = rowid WHERE queue_order = 0")
+        conn.commit()
+        migrate_jobs_table(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_logs_job ON agent_logs(job_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status)")
@@ -266,6 +268,57 @@ def init_db() -> None:
         )
         conn.commit()
         migrate_watch_sources_table(conn)
+
+
+def migrate_jobs_table(conn: sqlite3.Connection) -> None:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
+    ).fetchone()
+    if row is None or "'topic'" in str(row["sql"]):
+        return
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            CREATE TABLE jobs_new (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                source_type TEXT NOT NULL CHECK(source_type IN ('url', 'upload', 'topic')),
+                source_value TEXT NOT NULL,
+                status TEXT NOT NULL,
+                failed_step TEXT,
+                error_message TEXT,
+                traceback TEXT,
+                content_direction TEXT NOT NULL DEFAULT 'court',
+                pipeline_type TEXT NOT NULL DEFAULT 'short',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO jobs_new (
+                id, title, source_type, source_value, status, failed_step,
+                error_message, traceback, content_direction, pipeline_type,
+                created_at, updated_at
+            )
+            SELECT
+                id, title, source_type, source_value, status, failed_step,
+                error_message, traceback, content_direction, pipeline_type,
+                created_at, updated_at
+            FROM jobs
+            """
+        )
+        conn.execute("DROP TABLE jobs")
+        conn.execute("ALTER TABLE jobs_new RENAME TO jobs")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
 
 
 def migrate_watch_sources_table(conn: sqlite3.Connection) -> None:
@@ -345,10 +398,10 @@ def create_job(
     content_direction: str = "court",
     pipeline_type: str = "short",
 ) -> str:
-    if source_type not in {"url", "upload"}:
-        raise ValueError("source_type must be 'url' or 'upload'")
-    if pipeline_type not in {"short", "longform"}:
-        raise ValueError("pipeline_type must be 'short' or 'longform'")
+    if source_type not in {"url", "upload", "topic"}:
+        raise ValueError("source_type must be 'url', 'upload' or 'topic'")
+    if pipeline_type not in {"short", "longform", "curiosity"}:
+        raise ValueError("pipeline_type must be 'short', 'longform' or 'curiosity'")
     job_id = uuid.uuid4().hex[:12]
     now = local_now()
     with connect() as conn:
