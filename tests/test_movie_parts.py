@@ -51,6 +51,28 @@ def test_movie_import_creates_three_part_jobs(tmp_path: Path) -> None:
     assert import_series_download_jobs(item) == job_ids
 
 
+def test_legacy_whole_movie_job_blocks_duplicate_part_import(tmp_path: Path) -> None:
+    from clipforge.db import create_job
+
+    video = tmp_path / "clayface.movie.mp4"
+    video.write_bytes(b"video")
+    download_id = enqueue_series_download(
+        1400940,
+        "clayface",
+        0,
+        1,
+        series_title="泥面人",
+        media_type="movie",
+    )
+    item = require_series_download(download_id)
+    item["file_path"] = str(video)
+    legacy_job_id = create_job("upload", str(video), "泥面人 电影解说", pipeline_type="longform")
+
+    assert import_series_download_jobs(item) == [legacy_job_id]
+    assert import_series_download_jobs(item, reuse_existing=False) == []
+    assert len([job for job in list_jobs(limit=20) if job["source_value"] == str(video)]) == 1
+
+
 def test_movie_parts_are_recognized_as_a_three_episode_series(tmp_path: Path) -> None:
     from clipforge.db import create_job, update_job_status
     from clipforge.publish.series_schedule import complete_longform_series, parse_longform_episode
