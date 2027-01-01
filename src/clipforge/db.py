@@ -35,7 +35,6 @@ PUBLISH_STATUSES = [
 
 TERMINAL_PUBLISH_STATUSES = {"DRAFT_SAVED", "PUBLISHED", "FAILED", "ABORTED_RISK"}
 SUCCESSFUL_PUBLISH_STATUSES = {"DRAFT_SAVED", "PUBLISHED"}
-WATCH_SOURCE_TYPES = {"youtube_rss", "ytdlp_playlist", "rss", "dailymotion_api"}
 SERIES_DOWNLOAD_STATUSES = {"QUEUED", "RUNNING", "COMPLETED", "FAILED"}
 
 
@@ -101,40 +100,6 @@ def init_db() -> None:
                 pipeline_type TEXT NOT NULL DEFAULT 'short',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS watch_sources (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss', 'dailymotion_api')),
-                url TEXT NOT NULL,
-                category_tag TEXT NOT NULL DEFAULT '',
-                enabled INTEGER NOT NULL DEFAULT 1,
-                last_fetched_at TEXT,
-                last_error TEXT,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS candidates (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source_id INTEGER NOT NULL REFERENCES watch_sources(id) ON DELETE CASCADE,
-                source_url TEXT NOT NULL UNIQUE,
-                title TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                thumbnail_url TEXT NOT NULL DEFAULT '',
-                duration_sec REAL,
-                published_at TEXT,
-                ai_score REAL,
-                ai_reason TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL CHECK(status IN ('NEW', 'QUEUED', 'IGNORED', 'FILTERED')),
-                job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
-                created_at TEXT NOT NULL
             )
             """
         )
@@ -254,7 +219,6 @@ def init_db() -> None:
         migrate_jobs_table(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_logs_job ON agent_logs(job_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status)")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_publish_records_job ON publish_records(job_id)"
         )
@@ -267,7 +231,6 @@ def init_db() -> None:
             "ON content_test_variants(test_id)"
         )
         conn.commit()
-        migrate_watch_sources_table(conn)
 
 
 def migrate_jobs_table(conn: sqlite3.Connection) -> None:
@@ -321,70 +284,6 @@ def migrate_jobs_table(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
-def migrate_watch_sources_table(conn: sqlite3.Connection) -> None:
-    row = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'watch_sources'"
-    ).fetchone()
-    if row is None or "dailymotion_api" in str(row["sql"]):
-        return
-    sequence_row = conn.execute(
-        "SELECT seq FROM sqlite_sequence WHERE name = 'watch_sources'"
-    ).fetchone()
-    previous_sequence = int(sequence_row["seq"]) if sequence_row is not None else None
-    conn.execute("PRAGMA foreign_keys=OFF")
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            """
-            CREATE TABLE watch_sources_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                source_type TEXT NOT NULL CHECK(source_type IN ('youtube_rss', 'ytdlp_playlist', 'rss', 'dailymotion_api')),
-                url TEXT NOT NULL,
-                category_tag TEXT NOT NULL DEFAULT '',
-                enabled INTEGER NOT NULL DEFAULT 1,
-                last_fetched_at TEXT,
-                last_error TEXT,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO watch_sources_new (
-                id, name, source_type, url, category_tag, enabled,
-                last_fetched_at, last_error, created_at
-            )
-            SELECT
-                id, name, source_type, url, category_tag, enabled,
-                last_fetched_at, last_error, created_at
-            FROM watch_sources
-            """
-        )
-        conn.execute("DROP TABLE watch_sources")
-        conn.execute("ALTER TABLE watch_sources_new RENAME TO watch_sources")
-        if previous_sequence is not None:
-            migrated_sequence_row = conn.execute(
-                "SELECT seq FROM sqlite_sequence WHERE name = 'watch_sources'"
-            ).fetchone()
-            if migrated_sequence_row is None:
-                conn.execute(
-                    "INSERT INTO sqlite_sequence (name, seq) VALUES ('watch_sources', ?)",
-                    (previous_sequence,),
-                )
-            elif int(migrated_sequence_row["seq"]) < previous_sequence:
-                conn.execute(
-                    "UPDATE sqlite_sequence SET seq = ? WHERE name = 'watch_sources'",
-                    (previous_sequence,),
-                )
-        conn.execute("COMMIT")
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    finally:
-        conn.execute("PRAGMA foreign_keys=ON")
-
-
 def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -400,8 +299,8 @@ def create_job(
 ) -> str:
     if source_type not in {"url", "upload", "topic"}:
         raise ValueError("source_type must be 'url', 'upload' or 'topic'")
-    if pipeline_type not in {"short", "longform", "curiosity"}:
-        raise ValueError("pipeline_type must be 'short', 'longform' or 'curiosity'")
+    if pipeline_type not in {"short", "longform"}:
+        raise ValueError("pipeline_type must be 'short' or 'longform'")
     job_id = uuid.uuid4().hex[:12]
     now = local_now()
     with connect() as conn:
@@ -951,186 +850,6 @@ def list_agent_logs(job_id: str, agent_type: str | None = None) -> list[dict[str
     with connect() as conn:
         rows = conn.execute(sql, args).fetchall()
     return [dict(row) for row in rows]
-
-
-def create_watch_source(
-    name: str, source_type: str, url: str, category_tag: str = "", enabled: bool = True
-) -> int:
-    if source_type not in WATCH_SOURCE_TYPES:
-        raise ValueError("invalid watch source type")
-    with connect() as conn:
-        cursor = conn.execute(
-            """
-            INSERT INTO watch_sources (name, source_type, url, category_tag, enabled, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (name, source_type, url, category_tag, int(enabled), local_now()),
-        )
-    rowid = cursor.lastrowid
-    if rowid is None:
-        raise RuntimeError("SQLite 未返回新记录 ID")
-    return int(rowid)
-
-
-def list_watch_sources(enabled_only: bool = False) -> list[dict[str, Any]]:
-    sql = "SELECT * FROM watch_sources"
-    if enabled_only:
-        sql += " WHERE enabled = 1"
-    sql += " ORDER BY id ASC"
-    with connect() as conn:
-        rows = conn.execute(sql).fetchall()
-    return [dict(row) for row in rows]
-
-
-def get_watch_source(source_id: int) -> dict[str, Any] | None:
-    with connect() as conn:
-        row = conn.execute("SELECT * FROM watch_sources WHERE id = ?", (source_id,)).fetchone()
-    return row_to_dict(row)
-
-
-def update_watch_source_fetch(source_id: int, error: str | None = None, touch: bool = True) -> None:
-    with connect() as conn:
-        if touch:
-            conn.execute(
-                "UPDATE watch_sources SET last_fetched_at = ?, last_error = ? WHERE id = ?",
-                (local_now(), error, source_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE watch_sources SET last_error = ? WHERE id = ?",
-                (error, source_id),
-            )
-
-
-def set_watch_source_enabled(source_id: int, enabled: bool) -> None:
-    with connect() as conn:
-        conn.execute("UPDATE watch_sources SET enabled = ? WHERE id = ?", (int(enabled), source_id))
-
-
-def update_watch_source(
-    source_id: int, *, name: str, source_type: str, url: str, category_tag: str = ""
-) -> None:
-    if source_type not in WATCH_SOURCE_TYPES:
-        raise ValueError("invalid watch source type")
-    with connect() as conn:
-        cursor = conn.execute(
-            """
-            UPDATE watch_sources
-            SET name = ?, source_type = ?, url = ?, category_tag = ?
-            WHERE id = ?
-            """,
-            (name, source_type, url, category_tag, source_id),
-        )
-    if cursor.rowcount == 0:
-        raise KeyError(f"watch source not found: {source_id}")
-
-
-def delete_watch_source(source_id: int) -> None:
-    with connect() as conn:
-        cursor = conn.execute("DELETE FROM watch_sources WHERE id = ?", (source_id,))
-    if cursor.rowcount == 0:
-        raise KeyError(f"watch source not found: {source_id}")
-
-
-def upsert_candidate(
-    *,
-    source_id: int,
-    source_url: str,
-    title: str,
-    description: str = "",
-    thumbnail_url: str = "",
-    duration_sec: float | None = None,
-    published_at: str | None = None,
-) -> int | None:
-    with connect() as conn:
-        existing = conn.execute(
-            "SELECT id FROM candidates WHERE source_url = ?", (source_url,)
-        ).fetchone()
-        if existing is not None:
-            return None
-        cursor = conn.execute(
-            """
-            INSERT INTO candidates (
-                source_id, source_url, title, description, thumbnail_url,
-                duration_sec, published_at, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'NEW', ?)
-            """,
-            (
-                source_id,
-                source_url,
-                title,
-                description,
-                thumbnail_url,
-                duration_sec,
-                published_at,
-                local_now(),
-            ),
-        )
-    rowid = cursor.lastrowid
-    if rowid is None:
-        raise RuntimeError("SQLite 未返回新记录 ID")
-    return int(rowid)
-
-
-def list_candidates(status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
-    sql = "SELECT candidates.*, watch_sources.name AS source_name FROM candidates JOIN watch_sources ON watch_sources.id = candidates.source_id"
-    args: list[Any] = []
-    if status is not None:
-        sql += " WHERE candidates.status = ?"
-        args.append(status)
-    sql += " ORDER BY candidates.created_at DESC LIMIT ?"
-    args.append(limit)
-    with connect() as conn:
-        rows = conn.execute(sql, args).fetchall()
-    return [dict(row) for row in rows]
-
-
-def get_candidate(candidate_id: int) -> dict[str, Any] | None:
-    with connect() as conn:
-        row = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
-    return row_to_dict(row)
-
-
-def require_candidate(candidate_id: int) -> dict[str, Any]:
-    candidate = get_candidate(candidate_id)
-    if candidate is None:
-        raise KeyError(f"candidate not found: {candidate_id}")
-    return candidate
-
-
-def update_candidate(
-    candidate_id: int,
-    *,
-    ai_score: float | None = None,
-    ai_reason: str | None = None,
-    status: str | None = None,
-    job_id: str | None = None,
-) -> None:
-    with connect() as conn:
-        conn.execute(
-            """
-            UPDATE candidates
-            SET ai_score = COALESCE(?, ai_score),
-                ai_reason = COALESCE(?, ai_reason),
-                status = COALESCE(?, status),
-                job_id = COALESCE(?, job_id)
-            WHERE id = ?
-            """,
-            (ai_score, ai_reason, status, job_id, candidate_id),
-        )
-
-
-def count_auto_enqueued_today() -> int:
-    with connect() as conn:
-        row = conn.execute(
-            """
-            SELECT COUNT(*) AS count
-            FROM candidates JOIN jobs ON jobs.id = candidates.job_id
-            WHERE candidates.status = 'QUEUED' AND jobs.created_at LIKE ?
-            """,
-            (f"{today_prefix()}%",),
-        ).fetchone()
-    return int(row["count"])
 
 
 def ensure_publish_records(job_id: str, platforms: list[str], mode: str) -> None:

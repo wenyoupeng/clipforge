@@ -64,7 +64,7 @@
   <div class="panel-header">
     <div>
       <h2 id="acceptance-title">独立验收</h2>
-      <p>{{ longform_acceptance.summary }}；{% if job.pipeline_type == 'curiosity' %}验收会检查事实来源、独立观点数量和观点分布。{% else %}验收模型会检查因果链、跳脱、结局覆盖和解说承接。{% endif %}</p>
+      <p>{{ longform_acceptance.summary }}；验收模型会检查因果链、跳脱、结局覆盖和解说承接。</p>
     </div>
     <span class="badge {{ 'status-success' if longform_acceptance.green else 'status-danger' }}">{{ '通过' if longform_acceptance.green else '未通过' }} · {{ longform_acceptance.score }} 分</span>
   </div>
@@ -84,11 +84,9 @@
   <p class="ok">未发现剧情跳脱、结局缺失或解说承接问题。</p>
   {% endif %}
   <div class="actions" style="margin-top:14px">
-    {% if job.pipeline_type != 'curiosity' %}
     <form class="inline" method="post" action="/jobs/{{ job_id }}/longform/acceptance"><button class="secondary">重新独立验收</button></form>
     {% if not longform_acceptance.green %}
     <form class="inline" method="post" action="/jobs/{{ job_id }}/longform/replan" onsubmit="return confirm('会删除本次解说音频和成片输出，并带着验收意见重新生成编辑计划。确定继续?')"><button class="warning">按验收意见重新规划</button></form>
-    {% endif %}
     {% endif %}
   </div>
 </section>
@@ -196,29 +194,6 @@
     </section>
     {% endif %}
 
-
-    {% if curiosity_script %}
-    <section class="panel" aria-labelledby="curiosity-script-title">
-      <div class="panel-header">
-        <div>
-          <h2 id="curiosity-script-title">原创怪事图解脚本</h2>
-          <p>所有画面为程序自制地图/图解；标记“观点”的场景承担独立判断，不只是复述资料。</p>
-        </div>
-        <span class="badge RENDERING">{{ curiosity_script.scenes|length }} 场景</span>
-      </div>
-      <p class="muted">事实来源：{% for source in curiosity_script.sources %}<a href="{{ source }}" target="_blank" rel="noopener">{{ source }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
-      {% for scene in curiosity_script.scenes %}
-      <article class="line-item">
-        <strong>{{ scene.id }}</strong>
-        <span class="badge status-info">{{ scene.heading }}</span>
-        {% if scene.viewpoint %}<span class="badge status-success">独立观点</span>{% endif %}
-        <p class="muted">{{ scene.caption }} · 视觉：{{ scene.visual }}{% if scene.audio_duration %} · 配音 {{ '%.1f'|format(scene.audio_duration) }}s{% endif %}</p>
-        <p style="font-size:16px;margin:8px 0">{{ scene.narration }}</p>
-        {% if scene.audio_path %}<audio controls preload="none" src="/files/jobs/{{ job_id }}/{{ scene.audio_path }}" style="width:100%"></audio>{% endif %}
-      </article>
-      {% endfor %}
-    </section>
-    {% endif %}
 
     {% if longform_plan %}
     <section class="panel" aria-labelledby="longform-plan-title">

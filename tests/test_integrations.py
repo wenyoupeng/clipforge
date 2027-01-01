@@ -177,7 +177,7 @@ def test_longform_render_generates_editable_publish_copy(
     assert (job_dir / "storyboard.json").exists()
 
 
-def test_automation_pause_skips_scheduled_discovery(
+def test_automation_pause_still_allows_manual_publish_scan(
     isolated_settings: Settings, monkeypatch
 ) -> None:
     import threading
@@ -186,8 +186,6 @@ def test_automation_pause_skips_scheduled_discovery(
 
     isolated_settings.automation_paused = True
     isolated_settings.scheduler_tick_seconds = 0.05
-    calls: list[str] = []
-    monkeypatch.setattr(scheduler, "run_discovery_once", lambda: calls.append("discover"))
     monkeypatch.setattr(scheduler, "cleanup_old_job_files", lambda: 0)
     monkeypatch.setattr(
         scheduler,
@@ -214,9 +212,7 @@ def test_automation_pause_skips_scheduled_discovery(
     worker.stop()
     thread.join(timeout=1)
 
-    assert calls == []
     assert ("manual-job", "douyin") in submissions
-    assert worker.discovery_status()["next_run_at"] is None
 
 
 def test_direct_render_requires_manual_publish_unless_explicitly_allowed(

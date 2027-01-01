@@ -22,13 +22,6 @@ from clipforge.db import (
 )
 from clipforge.notify import notify_failure, notify_render_completed, notify_wait_review
 from clipforge.pipeline.analyze import analyze_job
-from clipforge.pipeline.curiosity import (
-    build_curiosity_storyboard,
-    curiosity_plan_job,
-    curiosity_tts_job,
-    render_curiosity_job,
-)
-from clipforge.pipeline.discover import run_discovery_once
 from clipforge.pipeline.heal_agent import heal_job
 from clipforge.pipeline.ingest import ingest_job
 from clipforge.pipeline.longform import (
@@ -71,32 +64,6 @@ def is_longform_job(job: dict[str, Any]) -> bool:
     return str(job.get("pipeline_type") or "short") == "longform"
 
 
-def is_curiosity_job(job: dict[str, Any]) -> bool:
-    return str(job.get("pipeline_type") or "short") == "curiosity"
-
-
-def _run_curiosity_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
-    job_id = str(job["id"])
-    status = str(job["status"])
-    if status == "QUEUED":
-        curiosity_plan_job(job_id)
-        update_job_status(job_id, "SCRIPT_READY")
-    elif status == "SCRIPT_READY":
-        curiosity_tts_job(job_id)
-        update_job_status(job_id, "TTS_READY")
-    elif status == "TTS_READY":
-        if settings.auto_approve_green:
-            update_job_status(job_id, "RENDERING")
-        else:
-            update_job_status(job_id, "WAIT_REVIEW")
-            base_url = settings.public_base_url.rstrip("/")
-            notify_wait_review(job_id, f"{base_url}/jobs/{job_id}")
-            return True
-    else:
-        raise ValueError(f"怪事图解任务状态异常:{status}")
-    return False
-
-
 def _run_longform_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
     job_id = str(job["id"])
     status = str(job["status"])
@@ -132,8 +99,6 @@ def _run_longform_pipeline_step(job: dict[str, Any], settings: Settings) -> bool
 
 
 def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
-    if is_curiosity_job(job):
-        return _run_curiosity_pipeline_step(job, settings)
     if is_longform_job(job):
         return _run_longform_pipeline_step(job, settings)
     job_id = str(job["id"])
@@ -165,10 +130,7 @@ def _run_pipeline_step(job: dict[str, Any], settings: Settings) -> bool:
 def _run_render_step(job_id: str, settings: Settings) -> bool:
     job = require_job(job_id)
     longform = is_longform_job(job)
-    if is_curiosity_job(job):
-        render_curiosity_job(job_id)
-        build_curiosity_storyboard(settings.jobs_dir / job_id)
-    elif longform:
+    if longform:
         render_longform_job(job_id)
         build_longform_storyboard(settings.jobs_dir / job_id)
     else:
@@ -271,8 +233,6 @@ class ClipForgeScheduler:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._periodic_thread: threading.Thread | None = None
-        self._last_discover_wallclock: float | None = None
-        self._next_discover_wallclock: float | None = None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -383,24 +343,10 @@ class ClipForgeScheduler:
 
     def _run_periodic(self) -> None:
         settings = get_settings()
-        last_discover = -float("inf")
         last_cleanup = -float("inf")
         tick_seconds = min(60.0, max(0.2, settings.scheduler_tick_seconds))
         while not self._stop_event.is_set():
             now = time.monotonic()
-            if settings.automation_paused:
-                self._next_discover_wallclock = None
-            elif now - last_discover >= settings.discover_interval_minutes * 60:
-                last_discover = now
-                self._last_discover_wallclock = time.time()
-                self._next_discover_wallclock = (
-                    self._last_discover_wallclock + settings.discover_interval_minutes * 60
-                )
-                try:
-                    run_discovery_once()
-                    self.requeue_unfinished_jobs()
-                except Exception:
-                    logger.exception("scheduled discovery failed")
             if now - last_cleanup >= 24 * 3600:
                 last_cleanup = now
                 try:
@@ -415,28 +361,7 @@ class ClipForgeScheduler:
             if self._stop_event.wait(tick_seconds):
                 break
 
-    def discovery_status(self) -> dict[str, object]:
-        now = time.time()
-        next_at = self._next_discover_wallclock
-        return {
-            "running": self._periodic_thread is not None and self._periodic_thread.is_alive(),
-            "last_run_at": (
-                datetime.fromtimestamp(self._last_discover_wallclock)
-                .astimezone()
-                .isoformat(timespec="seconds")
-                if self._last_discover_wallclock is not None
-                else None
-            ),
-            "next_run_at": (
-                datetime.fromtimestamp(next_at).astimezone().isoformat(timespec="seconds")
-                if next_at is not None
-                else None
-            ),
-            "countdown_seconds": max(0, round(next_at - now)) if next_at is not None else None,
-        }
-
     def run_maintenance_once(self) -> dict[str, object]:
-        discovery = run_discovery_once()
         requeued = self.requeue_unfinished_jobs()
         cleaned = cleanup_old_job_files()
-        return {"discovery": discovery, "requeued": requeued, "cleaned_jobs": cleaned}
+        return {"requeued": requeued, "cleaned_jobs": cleaned}

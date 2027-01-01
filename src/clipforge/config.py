@@ -46,10 +46,6 @@ class Settings(BaseSettings):
     max_upload_mb: int = 1024
 
     automation_paused: bool = False
-    discover_auto_enqueue: bool = False
-    discover_min_score: int = 7
-    daily_auto_job_limit: int = 2
-    discover_interval_minutes: int = 60
     auto_approve_green: bool = False
 
     publisher_type: Literal["mock", "adb"] = "mock"

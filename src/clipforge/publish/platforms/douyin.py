@@ -190,7 +190,7 @@ def publish_douyin(
 ) -> None:
     caption = caption_with_hashtags(payload.storyboard.douyin_caption, payload.storyboard.hashtags)
     final_key = "save_draft" if payload.mode == "draft" else "publish"
-    is_horizontal = payload.pipeline_type in {"longform", "curiosity"}
+    is_horizontal = payload.pipeline_type == "longform"
 
     def cover_step(popup_agent: PopupRescueAgent) -> None:
         _set_custom_cover(payload, device, popup_agent, progress_callback)

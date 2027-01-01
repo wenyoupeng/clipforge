@@ -4,10 +4,10 @@
 <div class="page-heading">
   <div>
     <h1>任务台</h1>
-    <p>主流程只有四步：选择怪事、生成原创图解、独立验收、审片发布。需要人工处理的任务会直接浮到最上面。</p>
+    <p>主流程只有四步：搜索剧集/电影、夜间下载、长解说精剪验收、审片发布。需要人工处理的任务会直接浮到最上面。</p>
   </div>
   <div class="actions">
-    <a class="button" href="/curiosity">开始世界怪事</a>
+    <a class="button" href="/series">候选下载</a>
     <a class="button secondary" href="/acceptance">验收中心</a>
     <a class="button quiet" href="/phone">手机实时屏幕</a>
   </div>
@@ -21,9 +21,9 @@
     </div>
   </div>
   <div class="flow-strip">
-    <a class="flow-card" href="/curiosity"><span class="flow-index">1</span><strong>选择怪事</strong><small>从人工核对的事实题库选择一个“世界不对劲”现象。</small></a>
-    <a class="flow-card" href="/curiosity"><span class="flow-index">2</span><strong>生成原创图解</strong><small>模型只能基于事实约束写稿，程序绘制地图、房屋和时间线。</small></a>
-    <a class="flow-card" href="/acceptance"><span class="flow-index">3</span><strong>独立验收</strong><small>检查来源、观点输出、因果解释和成片发布前置条件。</small></a>
+    <a class="flow-card" href="/series"><span class="flow-index">1</span><strong>搜索并候选</strong><small>白天只搜索和加入候选，电视剧可整部入队，电影单文件入队。</small></a>
+    <a class="flow-card" href="/series"><span class="flow-index">2</span><strong>夜间自动下载</strong><small>21:00-09:00 按点击顺序下载，整批完成后自动导入精剪。</small></a>
+    <a class="flow-card" href="/acceptance"><span class="flow-index">3</span><strong>精剪验收</strong><small>检查剧情因果、独立观点、字幕翻译和成片发布前置条件。</small></a>
     <a class="flow-card" href="#jobs-title"><span class="flow-index">4</span><strong>审片并发布</strong><small>播放成片、检查封面文案，再推到真机平台。</small></a>
   </div>
 </section>
@@ -68,7 +68,7 @@
         </div>
         <div>
           <h3 class="job-title">{{ job.title }}</h3>
-          <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}{% if media.is_longform %} · <span class="badge">{{ '原创怪事图解' if job.pipeline_type == 'curiosity' else '横屏长解说' }}</span>{% endif %}</div>
+          <div class="job-meta"><span class="mono">{{ job.id }}</span> · 更新于 {{ job.updated_at|short_datetime }}{% if media.is_longform %} · <span class="badge">横屏长解说</span>{% endif %}</div>
           <div style="margin-top:8px"><span class="badge {{ job.status }}">{{ job.status|status_label }}</span></div>
           <div class="publish-badges">
             {% for record in publish_by_job.get(job.id, []) %}
@@ -91,8 +91,8 @@
   {% else %}
   <div class="empty-state">
     <strong>还没有任务</strong>
-    建议从世界怪事图解开始；短视频链接和本地上传仍在下方高级入口。
-    <p><a class="button" href="/curiosity">去生成怪事实样片</a></p>
+    建议从候选下载剧集或电影开始；短视频链接和本地上传仍在下方高级入口。
+    <p><a class="button" href="/series">去候选下载</a></p>
   </div>
   {% endif %}
 </section>
@@ -120,14 +120,12 @@
     </div>
     <div class="stat">
       <strong>自动化策略</strong>
-      <small>自动抓源入队</small> <span class="{{ 'ok' if health.policy.discover_auto_enqueue else 'muted' }}">{{ '开' if health.policy.discover_auto_enqueue else '关' }}</span><br>
       <small>全绿灯自动渲染</small> <span class="{{ 'ok' if health.policy.auto_approve_green else 'muted' }}">{{ '开' if health.policy.auto_approve_green else '关' }}</span><br>
       <small>定时自动化</small> <span class="{{ 'muted' if health.policy.automation_paused else 'ok' }}">{{ '已暂停' if health.policy.automation_paused else '运行中' }}</span><br>
       <small>发布模式：{{ '直接发布' if health.policy.publish_mode == 'direct' else '存草稿' }} · {{ health.policy.publisher_type_label }}</small>
     </div>
     <div class="stat">
       <strong>今日配额 / 磁盘</strong>
-      自动制作 {{ health.quota.auto_jobs }}/{{ health.quota.auto_job_limit }}<br>
       {% for platform, count in health.quota.publish_by_platform.items() %}<small>{{ platform_names.get(platform, platform) }} {{ count }}/{{ health.quota.publish_limit_per_platform }}</small> {% endfor %}<br>
       <small>磁盘剩余 {{ health.disk.free_gb }}GB</small>
     </div>

@@ -1,8 +1,8 @@
 # ClipForge
 
-ClipForge 是运行在单台 Ubuntu 24.04 纯 CPU 服务器上的自动化视频系统。当前主推低版权风险的「世界怪事原创图解」：围绕地理 bug、荒诞发明和奇怪规则，用自制地图/图形/动画生成长视频，再把成片推送到一台闲置安卓真机，按安全策略发布到抖音、快手、小红书；原有海外素材二剪和剧集长解说能力仍保留为高级/停用路线。
+ClipForge 是运行在单台 Ubuntu 24.04 纯 CPU 服务器上的自动化视频系统。当前主线是剧集/电影长解说：白天在管理台搜索并加入候选，夜间自动下载整部电视剧或电影，整批完成后按点击顺序生成中文长解说，验收通过后渲染横屏成片，再把成片推送到一台闲置安卓真机，按安全策略发布到抖音、快手、小红书。手动视频链接/本地上传的短视频二剪能力仍保留为高级入口。
 
-v2 全链路：`discover 自动抓源 → AI 选题 → 切镜/分镜/配音 → 有界自愈 → 人工审片或全绿灯免审 → FFmpeg 9:16 渲染 → 三平台独立发布 → 飞书通知与磁盘清理`。在方向未验证前可设置 `AUTOMATION_PAUSED=true` 暂停定时抓源和普通后台发布扫描，只用 `/ab` 页手工生成少量 A/B 样片；连续剧小时发布是独立显式排期，不受该开关暂停。
+主链路：`候选搜索 → 夜间整部/整季下载 → 长解说编辑计划 → 剧情独立验收 → TTS 配音 → FFmpeg 16:9 渲染 → 分平台封面与文案 → 三平台独立发布 → 飞书通知与磁盘清理`。`AUTOMATION_PAUSED=true` 会暂停普通后台发布扫描；连续剧小时发布是独立显式排期，不受该开关暂停。
 
 ## 架构约束
 
@@ -74,7 +74,7 @@ PUBLISHER_TYPE=mock
 INGEST_PROXY=http://squid:3128
 ```
 
-仅海外发现与下载走这个代理；`new-api`、飞书和国内请求不走代理。
+仅海外素材/剧集下载走这个代理；`new-api`、飞书和国内请求不走代理。
 
 ### 无线 ADB 真机（小米/红米示例）
 
@@ -100,13 +100,10 @@ PHONE_SCREEN_URL=http://127.0.0.1:8001
 
 USB 设备可在 `docker-compose.yml` 中按服务器实际情况补充 `/dev/bus/usb` 设备挂载；无线 ADB 不需要 USB 挂载。
 
-## 自动发现与发布安全开关
-
-推荐源默认使用 Dailymotion 公开 API 订阅 Courtroom Reality、CourtCaseUSA、Policecam Justice、Legal Oddities 等海外法庭、执法调解和法律奇闻频道，在服务器仅配置 `INGEST_PROXY` 时即可抓取和下载；YouTube 源仍可手动添加，但当前 YouTube 风控通常还需要 `YTDLP_COOKIES_PATH` 与可用 JavaScript runtime。
+## 发布安全开关
 
 ```env
-DISCOVER_AUTO_ENQUEUE=false  # true 后高分候选自动制作,仍受 DAILY_AUTO_JOB_LIMIT 限制
-AUTO_APPROVE_GREEN=false     # true 后自愈全绿灯免审,红灯仍强制人工审片
+AUTO_APPROVE_GREEN=false     # true 后自愈/验收全绿灯免审,红灯仍强制人工审片
 PUBLISH_MODE=draft           # draft 存草稿;direct 公开发布(默认仍需人工点发布)
 ALLOW_UNREVIEWED_DIRECT_PUBLISH=false # true 才允许未人工审阅直接公开发布
 PUBLISH_DRAFT_IGNORE_WINDOW=true  # false 后 draft 也严格受作息窗口限制
@@ -133,7 +130,6 @@ PUBLIC_BASE_URL=https://clipforge.example.com  # 飞书卡片里的审片台链�
 
 | Key | 方向 | 主要用途 |
 | --- | --- | --- |
-| `curiosity` | 世界怪事/原创图解 | 地理 bug、荒诞发明、奇怪规则和反直觉现实 |
 | `court` | 法庭/执法纪实 | 冲突、证据、裁决和结果争议 |
 | `drama` | 短剧/剧情反转 | 身份误会、复仇、背叛、强反转 |
 | `reality` | 真人秀/冲突观察 | 规则、反应、结果反差和站队评论 |
@@ -144,24 +140,11 @@ A/B 页面只生成样片，不改变线上自动发布策略。若处于内容�
 
 ```env
 AUTOMATION_PAUSED=true
-DISCOVER_AUTO_ENQUEUE=false
 PUBLISH_PLATFORMS=
 ```
 
-这样定时抓源和后台自动发布都会暂停；手工提交的任务仍会进入队列并完成制作，便于在 `/ab` 验收。
+这样后台自动发布会暂停；手工提交的任务仍会进入队列并完成制作，便于在 `/ab` 验收。
 
-
-## 世界怪事原创图解
-
-管理台主导航「世界怪事」是当前的低侵权主线。它不下载影视片段、不搬运他人视频，而是从人工核对的事实题库生成原创图解视频：
-
-- 首个内置选题是「被国界切碎的小镇」（Baarle-Hertog / Baarle-Nassau），关键事实受官方旅游资料和欧盟地区资料约束，页面会展示来源链接。
-- 文本模型只能基于事实约束写 8-10 个中文场景：第一段直接给视觉谜题，中段解释历史因果和现实影响，至少两段显式输出独立观点且覆盖后半段。
-- 独立验收检查可靠来源数量、观点数量和观点分布；红灯会在进入配音前阻断，避免只做冷知识复述。
-- 渲染层使用 Pillow 自制深色视觉体系：地图嵌套、穿屋国界、历史时间线、日常生活碎片和观点图形，再用 FFmpeg 做轻微横移动态；输出 1920x1080 `output/video_16x9.mp4`。
-- 同时生成横屏母版 `cover_16x9.jpg`、抖音/快手竖版 `cover_9x16.jpg`、小红书 `cover_3x4.jpg` 和可编辑发布文案，复用现有审片、真机发布、发布后锁屏链路。
-
-开发与验收仍然使用 `LLM_PROVIDER=mock`、`TTS_PROVIDER=mock`、`PUBLISHER_TYPE=mock`；mock 文本模型会回退到内置人工事实脚本，真实 FFmpeg 端到端测试会验证横屏视频、音频和三尺寸封面。
 
 ## 剧集精剪长解说
 
@@ -224,7 +207,7 @@ sudo docker compose --profile phone up -d
 # 8001 默认仅本机;如需公网接管,先创建 ws-scrcpy-web 管理员并配置 allowedHosts/frameAncestors,再挂载 HTTPS 域名
 ```
 
-容器不设置全局代理，仍然通过 Docker 外部网络直连 `http://new-api:3000/v1`；只有抓源/下载使用 `INGEST_PROXY=http://squid:3128`。
+容器不设置全局代理，仍然通过 Docker 外部网络直连 `http://new-api:3000/v1`；只有海外下载使用 `INGEST_PROXY=http://squid:3128`。
 
 ## 本地开发与验收
 
