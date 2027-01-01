@@ -605,6 +605,8 @@ def test_plan_prompt_includes_existing_character_aliases() -> None:
     prompt = _plan_prompt("测试剧", 3600, "", existing_aliases={"Timothy": "落魄老爸"})
 
     assert '"Timothy": "落魄老爸"' in prompt
+    assert "原声时长占成片约 35%-50%" in prompt
+    assert "激情/亲密关键戏" in prompt
 
 
 def test_snap_plan_to_subtitles_ignores_cold_open_story_jump() -> None:
