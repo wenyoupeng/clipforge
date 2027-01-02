@@ -312,6 +312,16 @@ class ADBDevice:
         except Exception as exc:
             raise RuntimeError("剪贴板输入失败,请确认 uiautomator2 服务在线") from exc
 
+    def element_text(self, selector: dict[str, Any], timeout: float = 1.0) -> str:
+        device = self._u2()
+        element = device(**self._selector_kwargs(selector))
+        try:
+            if not bool(element.wait(timeout=timeout)):
+                return ""
+            return str(element.get_text() or "")
+        except Exception:
+            return ""
+
     def press_back(self) -> None:
         self.adb(["shell", "input", "keyevent", "KEYCODE_BACK"], timeout=10)
         time.sleep(0.5)

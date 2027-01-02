@@ -161,6 +161,13 @@ class FakeDevice:
         self.inputs.append((selector, text))
         self.input_timeouts.append(timeout)
 
+    def element_text(self, selector: dict[str, Any], timeout: float = 1.0) -> str:
+        resource_id = selector.get("resourceId")
+        for input_selector, text in reversed(self.inputs):
+            if input_selector.get("resourceId") == resource_id:
+                return text
+        return ""
+
     def press_back(self) -> None:
         self.taps.append((-1.0, -1.0))
 
@@ -601,6 +608,52 @@ def test_platform_flows_use_uiautomator_text_entry(monkeypatch) -> None:
     assert xhs_device.clicks[-1].get("text") == "存草稿"
 
 
+def test_kuaishou_limits_topics_and_verifies_caption_before_direct_publish(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.kuaishou.time.sleep", lambda _seconds: None)
+    job_id = make_rendered_job()
+    payload = payload_for(job_id, mode="direct")
+    storyboard = payload.storyboard.model_copy(
+        update={"hashtags": ["第一", "第二", "第三", "第四", "第五"]}
+    )
+    payload = PublishPayload(
+        job_id=payload.job_id,
+        video_path=payload.video_path,
+        cover_path=payload.cover_path,
+        storyboard=storyboard,
+        mode=payload.mode,
+    )
+    device = FakeDevice()
+
+    publish_kuaishou(payload, device)
+
+    caption = device.inputs[0][1]
+    assert "#第四" in caption
+    assert "#第五" not in caption
+    assert device.clicks[-1].get("resourceId") == "com.smile.gifmaker:id/publish_button"
+
+
+def test_kuaishou_stops_before_publish_when_caption_is_not_retained(monkeypatch) -> None:
+    monkeypatch.setattr("clipforge.publish.platforms.kuaishou.time.sleep", lambda _seconds: None)
+    job_id = make_rendered_job()
+    payload = payload_for(job_id, mode="direct")
+
+    class EmptyEditorDevice(FakeDevice):
+        def element_text(self, selector: dict[str, Any], timeout: float = 1.0) -> str:
+            return "添加合适的话题和描述"
+
+    device = EmptyEditorDevice()
+    with pytest.raises(RuntimeError, match="裸视频"):
+        publish_kuaishou(payload, device)
+
+    publish_clicks = [
+        selector
+        for selector in device.clicks
+        if selector.get("resourceId") == "com.smile.gifmaker:id/publish_button"
+    ]
+    assert not publish_clicks
+    assert len(device.inputs) == 2
+
+
 def test_kuaishou_reopens_camera_when_album_entry_is_interrupted(monkeypatch) -> None:
     monkeypatch.setattr("clipforge.publish.platforms.kuaishou.time.sleep", lambda _seconds: None)
     job_id = make_rendered_job()
@@ -635,7 +688,7 @@ def test_douyin_coordinate_fallbacks_use_visible_page_guards() -> None:
     )
     publish_douyin(payload_for(job_id), device)
 
-    assert device.taps == [(0.5, 0.948), (0.166, 0.218)]
+    assert device.taps == [(0.5, 0.948), (0.292, 0.165)]
     next_clicks = [selector for selector in device.clicks if selector.get("text") == "下一步"]
     assert len(next_clicks) == 2
 

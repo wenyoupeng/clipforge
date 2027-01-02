@@ -11,6 +11,7 @@ from clipforge.publish.platforms.common import (
     StepAction,
     click_with_rescue,
     default_popup_factory,
+    input_with_rescue,
     publish_with_flow,
 )
 from clipforge.publish.popup_agent import PopupRescueAgent
@@ -46,6 +47,11 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "cover_confirm": {"resourceId": "com.smile.gifmaker:id/right_btn", "_timeout": 4.0},
     "editor_next": {"resourceId": "com.smile.gifmaker:id/next_step_button", "_timeout": 8.0},
     "caption_input": {"resourceId": "com.smile.gifmaker:id/editor", "_timeout": 180.0},
+    "topic_confirm": {
+        "resourceId": "com.smile.gifmaker:id/right_btn_v2",
+        "text": "确定",
+        "_timeout": 1.5,
+    },
     "save_draft": {"text": "存草稿", "_timeout": 4.0},
     "publish": {"resourceId": "com.smile.gifmaker:id/publish_button", "_timeout": 5.0},
 }
@@ -119,6 +125,43 @@ def _set_custom_cover(
     time.sleep(1.5)
 
 
+def _compact_text(text: str) -> str:
+    return "".join(text.split())
+
+
+def _caption_written(device: UiDevice, caption: str) -> bool:
+    actual = device.element_text(SELECTORS["caption_input"], timeout=0.8)
+    if not actual or actual.startswith("添加合适的话题和描述"):
+        return False
+    return _compact_text(actual) == _compact_text(caption)
+
+
+def _confirm_topic_entry(device: UiDevice) -> None:
+    if not device.text_exists("退出话题", timeout=0.3):
+        return
+    try:
+        device.click(SELECTORS["topic_confirm"], timeout=1.5)
+    except ElementNotFoundError:
+        return
+    time.sleep(0.8)
+
+
+def _write_caption_with_verification(
+    device: UiDevice,
+    caption: str,
+    popup_agent: PopupRescueAgent,
+    progress_callback: ProgressCallback,
+) -> None:
+    input_with_rescue(device, SELECTORS, "caption_input", caption, popup_agent, progress_callback)
+    if not _caption_written(device, caption):
+        input_with_rescue(
+            device, SELECTORS, "caption_input", caption, popup_agent, progress_callback
+        )
+    if not _caption_written(device, caption):
+        raise RuntimeError("快手文案写入后未保留,已停止避免发布无标题话题的裸视频")
+    _confirm_topic_entry(device)
+
+
 def _dismiss_keyboard(device: UiDevice) -> None:
     publish_selector = SELECTORS["publish"]
     for _ in range(3):
@@ -129,6 +172,12 @@ def _dismiss_keyboard(device: UiDevice) -> None:
         raise RuntimeError("快手键盘收起后发布按钮未恢复,已停止避免误触返回")
 
 
+def _dismiss_keyboard_with_caption_check(device: UiDevice, caption: str) -> None:
+    _dismiss_keyboard(device)
+    if not _caption_written(device, caption):
+        raise RuntimeError("快手文案在收起键盘后丢失,已停止避免发布无标题话题的裸视频")
+
+
 def publish_kuaishou(
     payload: PublishPayload,
     device: UiDevice,
@@ -136,7 +185,7 @@ def publish_kuaishou(
     progress_callback: ProgressCallback = None,
 ) -> None:
     caption = caption_with_hashtags(
-        payload.storyboard.kuaishou_caption, payload.storyboard.hashtags
+        payload.storyboard.kuaishou_caption, payload.storyboard.hashtags[:4]
     )
 
     def camera_permission_step(_popup_agent: PopupRescueAgent) -> None:
@@ -161,8 +210,11 @@ def publish_kuaishou(
     def cover_step(popup_agent: PopupRescueAgent) -> None:
         _set_custom_cover(payload, device, popup_agent, progress_callback)
 
+    def caption_input_step(popup_agent: PopupRescueAgent) -> None:
+        _write_caption_with_verification(device, caption, popup_agent, progress_callback)
+
     def dismiss_keyboard_step(_popup_agent: PopupRescueAgent) -> None:
-        _dismiss_keyboard(device)
+        _dismiss_keyboard_with_caption_check(device, caption)
 
     def direct_submit_step(popup_agent: PopupRescueAgent) -> None:
         click_with_rescue(device, SELECTORS, "publish", popup_agent, progress_callback)
@@ -186,7 +238,7 @@ def publish_kuaishou(
             ("album_next", None),
             ("cover", cover_step),
             ("editor_next", None),
-            ("caption_input", caption),
+            ("caption_input", caption_input_step),
             ("dismiss_keyboard", dismiss_keyboard_step),
             (final_key, final_action),
         ],
