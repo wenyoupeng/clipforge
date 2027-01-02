@@ -33,9 +33,14 @@ def _publish_title(series: str, episode: str, conflict: str, preferred: str) -> 
     seed = preferred.strip() or conflict
     if episode != "本集" and episode not in seed:
         seed = f"{episode} | {seed}"
+    episode_first = seed[:40]
     if series and series not in seed:
-        seed = f"{series} {seed}"
-    return seed[:40]
+        full_title = f"{series} {seed}"
+        if len(full_title) <= 40:
+            return full_title
+    elif len(seed) <= 40:
+        return seed
+    return episode_first
 
 
 def _publish_hashtags(raw_tags: list[str], series: str) -> list[str]:
@@ -71,6 +76,8 @@ def build_longform_storyboard(job_dir: Path) -> Storyboard:
     )
     if series not in body:
         body = f"{label}, {body}"
+    elif episode != "本集" and episode not in body:
+        body = f"{episode}, {body}"
     kuaishou_caption = f"{title}\n{body}"
     xhs_body = f"{kuaishou_caption}\n按单集连续制作,主页可追更。"
     hashtags = [f"#{tag}" for tag in _publish_hashtags(plan.publish_hashtags, series)]

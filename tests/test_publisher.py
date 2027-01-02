@@ -28,6 +28,7 @@ from clipforge.pipeline.longform import (
 from clipforge.publish.adb_publisher import ADBPlatformPublisher, PublishCoordinator
 from clipforge.publish.base import PublishPayload
 from clipforge.publish.device import ADBDevice, ElementNotFoundError
+from clipforge.publish.longform import _publish_title
 from clipforge.publish.mock import MockPublisher
 from clipforge.publish.platforms.common import PopupRiskAbort
 from clipforge.publish.platforms.douyin import publish_douyin
@@ -1275,6 +1276,28 @@ def test_longform_publish_copy_uses_plan_metadata_and_kuaishou_title_first_line(
     assert plan.publish_body in payload.storyboard.douyin_caption
     assert payload.storyboard.hashtags[0] == "#白莲花度假村"
     assert "#悬疑美剧" in payload.storyboard.hashtags
+
+
+def test_publish_title_preserves_episode_and_conflict_when_series_name_is_long() -> None:
+    title = _publish_title("超" * 40, "第三季第一集", "枪声前的入住日", "")
+
+    assert len(title) <= 40
+    assert "第三季第一集" in title
+    assert "枪声前的入住日" in title
+
+
+def test_longform_body_adds_episode_when_only_series_is_named() -> None:
+    job_id = make_longform_rendered_job()
+    job_dir = get_settings().jobs_dir / job_id
+    plan = load_longform_plan(job_dir / "longform_plan.json")
+    plan.publish_title = "入住当晚枪声先响了"
+    plan.publish_body = "白莲花度假村的客人刚入住,反常枪声就把秘密逼了出来。"
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+
+    payload = PublishCoordinator()._payload(job_id, "direct", "douyin")
+
+    assert payload.storyboard.douyin_caption.startswith("第三季第一集")
+    assert plan.publish_body in payload.storyboard.douyin_caption
 
 
 def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() -> None:
