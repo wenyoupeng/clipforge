@@ -12,6 +12,7 @@ from clipforge.pipeline.analyze import parse_srt_entries
 from clipforge.pipeline.common import (
     ass_time,
     ffmpeg_escape_path,
+    find_bgm_file,
     load_font,
     media_duration,
     run_command,
@@ -248,17 +249,8 @@ def render_narration_segment(
     )
 
 
-def _find_bgm() -> Path | None:
-    bgm_dir = get_settings().assets_dir / "bgm"
-    for suffix in ("*.mp3", "*.wav", "*.m4a", "*.aac"):
-        matches = sorted(bgm_dir.glob(suffix))
-        if matches:
-            return matches[0]
-    return None
-
-
 def _concat_segments(segment_paths: list[Path], output_path: Path) -> None:
-    bgm = _find_bgm()
+    bgm = find_bgm_file(get_settings().assets_dir / "bgm")
     command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
     for path in segment_paths:
         command.extend(["-i", str(path)])

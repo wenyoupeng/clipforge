@@ -9,6 +9,7 @@ from clipforge.db import require_job
 from clipforge.pipeline.common import (
     ass_time,
     ffmpeg_escape_path,
+    find_bgm_file,
     load_font,
     media_duration,
     run_command,
@@ -246,12 +247,7 @@ def write_subtitles(storyboard: Storyboard, target: Path) -> None:
 
 
 def _find_bgm() -> Path | None:
-    bgm_dir = get_settings().assets_dir / "bgm"
-    for suffix in ("*.mp3", "*.wav", "*.m4a", "*.aac"):
-        matches = sorted(bgm_dir.glob(suffix))
-        if matches:
-            return matches[0]
-    return None
+    return find_bgm_file(get_settings().assets_dir / "bgm")
 
 
 def _concat_final(

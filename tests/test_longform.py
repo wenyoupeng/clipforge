@@ -726,6 +726,8 @@ def test_longform_concat_mixes_low_volume_bgm(
     bgm_dir = isolated_settings.assets_dir / "bgm"
     bgm_dir.mkdir(parents=True)
     (bgm_dir / "city-loop.mp3").write_bytes(b"mp3")
+    custom_bgm = bgm_dir / "custom.wav"
+    custom_bgm.write_bytes(b"wav")
     segment = tmp_path / "LF01.mp4"
     segment.write_bytes(b"video")
     commands: list[list[str]] = []
@@ -740,8 +742,11 @@ def test_longform_concat_mixes_low_volume_bgm(
     command = commands[0]
     filter_complex = command[command.index("-filter_complex") + 1]
     assert "-stream_loop" in command
+    assert str(custom_bgm) in command
     assert "volume=-26dB" in filter_complex
     assert "normalize=0" in filter_complex
+    custom_bgm.unlink()
+    assert longform_render.find_bgm_file(bgm_dir) == bgm_dir / "city-loop.mp3"
 
 
 def test_corrupt_cached_segment_is_recreated(tmp_path: Path) -> None:
