@@ -309,9 +309,9 @@ def _concat_final(
     if bgm_index is None:
         filters.append("[voice]anull[aout]")
     else:
-        filters.append(f"[{bgm_index}:a]volume=-20dB[bgma]")
+        filters.append(f"[{bgm_index}:a]volume=-26dB[bgma]")
         filters.append(
-            "[voice][bgma]amix=inputs=2:duration=first:dropout_transition=0,"
+            "[voice][bgma]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
             "alimiter=limit=0.9[aout]"
         )
 

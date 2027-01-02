@@ -718,6 +718,32 @@ def test_cold_open_snap_preserves_precision_at_duration_boundary() -> None:
     assert reloaded.segments[0].end == 110.0096
 
 
+def test_longform_concat_mixes_low_volume_bgm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_settings: Settings
+) -> None:
+    from clipforge.pipeline import longform_render
+
+    bgm_dir = isolated_settings.assets_dir / "bgm"
+    bgm_dir.mkdir(parents=True)
+    (bgm_dir / "city-loop.mp3").write_bytes(b"mp3")
+    segment = tmp_path / "LF01.mp4"
+    segment.write_bytes(b"video")
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], *, timeout: float = 600) -> None:
+        commands.append(command)
+
+    monkeypatch.setattr(longform_render, "run_command", fake_run)
+
+    longform_render._concat_segments([segment], tmp_path / "video_16x9.mp4")
+
+    command = commands[0]
+    filter_complex = command[command.index("-filter_complex") + 1]
+    assert "-stream_loop" in command
+    assert "volume=-26dB" in filter_complex
+    assert "normalize=0" in filter_complex
+
+
 def test_corrupt_cached_segment_is_recreated(tmp_path: Path) -> None:
     from clipforge.pipeline.longform_render import cached_segment_video_valid
 
