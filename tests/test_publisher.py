@@ -19,7 +19,12 @@ from clipforge.db import (
     update_job_status,
     update_publish_record,
 )
-from clipforge.pipeline.longform import LongformPlan, LongformSegment, dump_longform_plan
+from clipforge.pipeline.longform import (
+    LongformPlan,
+    LongformSegment,
+    dump_longform_plan,
+    load_longform_plan,
+)
 from clipforge.publish.adb_publisher import ADBPlatformPublisher, PublishCoordinator
 from clipforge.publish.base import PublishPayload
 from clipforge.publish.device import ADBDevice, ElementNotFoundError
@@ -1242,7 +1247,7 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
     assert douyin_payload.pipeline_type == "longform"
     assert douyin_payload.cover_path.name == "cover_9x16.jpg"
     assert "白莲花度假村 第三季第一集" in douyin_payload.storyboard.douyin_caption
-    assert douyin_payload.storyboard.xhs_title == "第三季第一集 | 枪声前的入住日"
+    assert douyin_payload.storyboard.xhs_title == "白莲花度假村 第三季第一集 | 枪声前的入住日"
 
     xhs_payload = publisher._payload(job_id, "direct", "xiaohongshu")
     assert xhs_payload.cover_path.name == "cover_3x4.jpg"
@@ -1251,6 +1256,25 @@ def test_longform_payload_uses_horizontal_video_platform_cover_and_generated_cop
     (get_settings().jobs_dir / job_id / "output" / "cover_16x9.jpg").write_bytes(b"cover169")
     fallback_payload = publisher._payload(job_id, "direct", "xiaohongshu")
     assert fallback_payload.cover_path.name == "cover_16x9.jpg"
+
+
+def test_longform_publish_copy_uses_plan_metadata_and_kuaishou_title_first_line() -> None:
+    job_id = make_longform_rendered_job()
+    job_dir = get_settings().jobs_dir / job_id
+    plan = load_longform_plan(job_dir / "longform_plan.json")
+    plan.publish_title = "入住当晚枪声先响了"
+    plan.publish_body = "新观众也能跟上:一队客人刚入住度假村,反常枪声就把每个人的秘密逼了出来。"
+    plan.publish_hashtags = ["悬疑美剧", "影视解说", "下饭剧"]
+    dump_longform_plan(job_dir / "longform_plan.json", plan)
+
+    payload = PublishCoordinator()._payload(job_id, "direct", "kuaishou")
+
+    assert payload.storyboard.xhs_title == "白莲花度假村 第三季第一集 | 入住当晚枪声先响了"
+    assert payload.storyboard.kuaishou_caption.splitlines()[0] == payload.storyboard.xhs_title
+    assert payload.storyboard.douyin_caption.startswith("白莲花度假村 第三季第一集")
+    assert plan.publish_body in payload.storyboard.douyin_caption
+    assert payload.storyboard.hashtags[0] == "#白莲花度假村"
+    assert "#悬疑美剧" in payload.storyboard.hashtags
 
 
 def test_douyin_longform_flow_sets_cover_title_body_and_direct_confirmation() -> None:

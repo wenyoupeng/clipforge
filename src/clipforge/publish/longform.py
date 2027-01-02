@@ -29,6 +29,28 @@ def _series_and_episode(series_title: str) -> tuple[str, str]:
     return series, chinese_match.group(0)
 
 
+def _publish_title(series: str, episode: str, conflict: str, preferred: str) -> str:
+    seed = preferred.strip() or conflict
+    if episode != "本集" and episode not in seed:
+        seed = f"{episode} | {seed}"
+    if series and series not in seed:
+        seed = f"{series} {seed}"
+    return seed[:40]
+
+
+def _publish_hashtags(raw_tags: list[str], series: str) -> list[str]:
+    defaults = ["美剧解说", "剧集精剪", "长视频", "下饭剧"]
+    tags: list[str] = []
+    series_tag = re.sub(r"\s+", "", series).strip("#")
+    if series_tag:
+        tags.append(series_tag)
+    for tag in [*raw_tags, *defaults]:
+        cleaned = re.sub(r"\s+", "", tag).strip("#")
+        if cleaned and cleaned not in tags:
+            tags.append(cleaned)
+    return tags[:5]
+
+
 def build_longform_storyboard(job_dir: Path) -> Storyboard:
     storyboard_path = job_dir / "storyboard.json"
     if storyboard_path.exists():
@@ -43,24 +65,26 @@ def build_longform_storyboard(job_dir: Path) -> Storyboard:
     series = aliases.get(series.lower(), series)
     label = f"{series} {episode}" if episode != "本集" else series
     conflict = plan.cover_title.strip() or "剧情连续精剪"
-    caption = f"{label} | {conflict}\n关键冲突保留原声,过渡剧情精剪解说。"
-    body = f"{caption}\n按单集连续制作,主页可追更。"
-    hashtags = ["#美剧解说", "#剧集精剪", "#长视频", "#下饭剧"]
-    if "white lotus" in series.lower() or "白莲花" in series:
-        hashtags.insert(0, "#白莲花度假村")
-    elif series:
-        hashtags.insert(0, f"#{series.replace(' ', '')}")
+    title = _publish_title(series, episode, conflict, plan.publish_title)
+    body = plan.publish_body.strip() or (
+        f"没看过前情也能跟上:本集围绕“{conflict}”展开,关键冲突保留原声,过渡剧情用解说补齐。"
+    )
+    if series not in body:
+        body = f"{label}, {body}"
+    kuaishou_caption = f"{title}\n{body}"
+    xhs_body = f"{kuaishou_caption}\n按单集连续制作,主页可追更。"
+    hashtags = [f"#{tag}" for tag in _publish_hashtags(plan.publish_hashtags, series)]
     storyboard = Storyboard(
         hook_title_line1=conflict[:10] or "连续剧",
         hook_title_line2="连续剧精剪",
-        douyin_caption=caption,
-        kuaishou_caption=caption,
+        douyin_caption=body,
+        kuaishou_caption=kuaishou_caption,
         hashtags=hashtags[:5],
-        xhs_title=f"{episode} | {conflict}"[:40],
-        xhs_body=body,
+        xhs_title=title,
+        xhs_body=xhs_body,
         cover_shot_id="S01",
         shot_annotations=[ShotAnnotation(shot_id="S01", action="剧集高光")],
-        lines=[Line(id="L01", text=caption, shot_ids=["S01"])],
+        lines=[Line(id="L01", text=body, shot_ids=["S01"])],
     )
     dump_storyboard(storyboard_path, storyboard)
     return storyboard
