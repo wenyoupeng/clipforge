@@ -635,7 +635,7 @@ def test_douyin_coordinate_fallbacks_use_visible_page_guards() -> None:
     )
     publish_douyin(payload_for(job_id), device)
 
-    assert device.taps == [(0.5, 0.948), (0.166, 0.218)]
+    assert device.taps == [(0.5, 0.948), (0.292, 0.165)]
     next_clicks = [selector for selector in device.clicks if selector.get("text") == "下一步"]
     assert len(next_clicks) == 2
 

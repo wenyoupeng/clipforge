@@ -27,7 +27,7 @@ SELECTORS: dict[str, dict[str, Any]] = {
     "latest_video": {
         "resourceId": "com.ss.android.ugc.aweme:id/first_video",
         "_timeout": 2.0,
-        "_fallback_tap": (0.166, 0.218),
+        "_fallback_tap": (0.292, 0.165),
         "_fallback_requires": ("所有照片", "视频"),
     },
     "next": {"text": "下一步"},
