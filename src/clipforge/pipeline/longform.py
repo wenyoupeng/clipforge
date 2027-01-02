@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 import httpx
 from openai import OpenAIError
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from clipforge.config import get_settings
 from clipforge.db import get_job
@@ -60,9 +60,19 @@ class LongformPlan(BaseModel):
     series_title: str
     episode_title: str = ""
     cover_title: str
+    publish_title: str = ""
+    publish_body: str = ""
+    publish_hashtags: list[str] = Field(default_factory=list)
     target_minutes: int = Field(default=20, ge=3, le=60)
     character_aliases: dict[str, str] = Field(default_factory=dict)
     segments: list[LongformSegment]
+
+    @field_validator("publish_hashtags", mode="before")
+    @classmethod
+    def normalize_publish_hashtags(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [item.strip() for item in re.split(r"[,\uff0c\s]+", value) if item.strip()]
+        return value
 
     @model_validator(mode="after")
     def validate_plan(self) -> "LongformPlan":
@@ -260,10 +270,10 @@ def _plan_prompt(
 {feedback}
 编辑原则:
 - 成片目标 18-28 分钟;如果原片不足 30 分钟,目标为原片 40%-65%。宁可稍长,也不能压缩到观众看不懂因果。
-- 第一个分段必须是 kind="cold_open" 的 original 冷开场:从本集后段挑 4-10 秒最有张力的画面/台词,直接抓住观众;不得泄露最终真凶、死亡对象或最大谜底;它可复制后文片段。LF02 起才是正片 story 分段。
-- LF02 起的 story 片段必须按原片时间升序、不能重叠;可以跳过拖沓情节,但每跳过一段影响理解的因果必须用解说补齐;开头必须建立人物和本集冲突,结尾必须收束本集结果,并用一句话引出后续悬念。
+- 第一个分段必须是 kind="cold_open" 的 original 冷开场:从本集后段挑 4-10 秒最有张力的画面/台词,前 2 秒内必须出现异常、冲突、威胁或强问题,前 5 秒必须让没看过原片的观众知道“有什么不对劲”;不得泄露最终真凶、死亡对象或最大谜底;它可复制后文片段。LF02 起才是正片 story 分段。
+- LF02 起的 story 片段必须按原片时间升序、不能重叠;可以跳过拖沓情节,但每跳过一段影响理解的因果必须用解说补齐;开头必须建立人物和本集冲突,中段持续升级,结尾必须收束本集结果,并用一句话引出后续悬念;没看过原片或前几集的新观众也必须不靠弹幕/评论区就能看懂。
 - original 片段保留原片真实音频,只选重要对白、冲突、反转、情绪高潮、核心金句、强音效动作戏和结局;原声时长占成片约 45%-65%。情绪爆发、毒舌金句、反转揭晓和动作音效必须优先原声,不要用解说盖住。
-- narration 片段只在过渡情节使用中文解说,解说要短、具体、口语化,每段 35-90 字,负责交代人物关系和因果,不要复述每一句台词;连续解说不能超过 2 段,关键反转前后要给原声留 2-3 秒呼吸感。
+- narration 片段只在过渡情节使用中文解说,解说要短、具体、口语化,每段 35-90 字,负责交代人物关系、心理动机和因果,不复述观众能直接看懂的台词;连续解说不能超过 2 段,关键反转前后要给原声留 2-3 秒呼吸感。解说过密会像流水账,过少又会断片,必须恰到好处。
 - 解说必须有自己的独立见解,不能只是剧情复读:至少 2 段 narration 要输出明确观点并标记 "viewpoint":true;若全片只有 1 段 narration,这一段也必须是观点输出。观点要基于已发生剧情,分布在开场后和中后段,至少 1 段必须出现在原片 40% 进度之后,不要堆在开头。可以使用“真正的问题不是…而是…”“关键不在…而在…”“这说明…”等自然表达,但不要机械重复模板。
 - 每段 narration 要么是必要因果桥,要么是重点剪辑后的观点输出;删掉没信息量的过渡句。original 片段的 reason 必须说清为什么这是重点戏(冲突升级、人物揭露、伏笔、反转或结局)。
 - 人物不要反复念英文长名。为重要角色建立 2-4 字中文代称(职业、关系或外形特征,如“落魄老爸”“毒舌闺蜜”“酒店经理”),解说里首次可写“原名(代称)”,之后统一用代称。已有代称必须原样复用:{alias_text}
@@ -273,6 +283,9 @@ def _plan_prompt(
 {{
   "episode_title":"本集一句话标题",
   "cover_title":"12 字内封面冲突标题",
+  "publish_title":"20 字内平台标题,明确集数和冲突,不标题党",
+  "publish_body":"45-80 字发布正文,告诉新观众剧名/集数、这一集从哪里讲起、核心冲突是什么、为什么值得看,不写话题标签",
+  "publish_hashtags":["剧名","美剧解说","剧集精剪","长视频"],
   "target_minutes":22,
   "character_aliases":{{"英文或中文原名":"中文代称"}},
   "segments":[
