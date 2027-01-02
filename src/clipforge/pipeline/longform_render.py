@@ -12,6 +12,7 @@ from clipforge.pipeline.analyze import parse_srt_entries
 from clipforge.pipeline.common import (
     ass_time,
     ffmpeg_escape_path,
+    find_bgm_file,
     load_font,
     media_duration,
     run_command,
@@ -249,15 +250,32 @@ def render_narration_segment(
 
 
 def _concat_segments(segment_paths: list[Path], output_path: Path) -> None:
+    bgm = find_bgm_file(get_settings().assets_dir / "bgm")
     command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
     for path in segment_paths:
         command.extend(["-i", str(path)])
+    bgm_index: int | None = None
+    if bgm is not None:
+        bgm_index = len(segment_paths)
+        command.extend(["-stream_loop", "-1", "-i", str(bgm)])
     concat_inputs = "".join(f"[{index}:v][{index}:a]" for index in range(len(segment_paths)))
     filters = [
         f"{concat_inputs}concat=n={len(segment_paths)}:v=1:a=1[catv][cata]",
         "[cata]aresample=44100,loudnorm=I=-14:TP=-1.5:LRA=11,"
-        "aformat=sample_fmts=fltp:channel_layouts=stereo:sample_rates=44100[aout]",
+        "aformat=sample_fmts=fltp:channel_layouts=stereo:sample_rates=44100[voice]",
     ]
+    if bgm_index is None:
+        filters.append("[voice]anull[aout]")
+    else:
+        filters.append(
+            f"[{bgm_index}:a]aresample=44100,"
+            "aformat=sample_fmts=fltp:channel_layouts=stereo:sample_rates=44100,"
+            "volume=-26dB[bgma]"
+        )
+        filters.append(
+            "[voice][bgma]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            "alimiter=limit=0.9[aout]"
+        )
     command.extend(
         [
             "-filter_complex",

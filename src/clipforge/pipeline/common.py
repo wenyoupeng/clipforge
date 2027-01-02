@@ -116,6 +116,16 @@ def video_info(path: Path) -> tuple[float, int, int, bool]:
     return duration, width, height, has_audio
 
 
+def find_bgm_file(bgm_dir: Path) -> Path | None:
+    candidates = sorted(
+        path for suffix in ("*.mp3", "*.wav", "*.m4a", "*.aac") for path in bgm_dir.glob(suffix)
+    )
+    if not candidates:
+        return None
+    custom = [path for path in candidates if path.name != "city-loop.mp3"]
+    return (custom or candidates)[0]
+
+
 def media_duration(path: Path) -> float:
     data = ffprobe_json(path)
     return float(data.get("format", {}).get("duration") or 0)
